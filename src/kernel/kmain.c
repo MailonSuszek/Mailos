@@ -26,6 +26,8 @@
 #include "rede.h"
 #include "usb.h"
 #include "usuario.h"
+#include "versao.h"
+#include "crypto.h"
 
 void kmain(void)
 {
@@ -35,16 +37,12 @@ void kmain(void)
     registro_iniciar();
 
     console_cor(COR_TITULO);
-    console_printf("Mailos Beta v0.1 Construção 0.6.2026\n");
+    console_printf(MAILOS_NOME " Construção " MAILOS_CONSTRUCAO "\n");
     console_cor(COR_PADRAO);
 
     pmm_iniciar();
     /* reserva a regiao onde o bootloader carregou o shell separado */
     pmm_reservar_faixa(0x00080000u, 0x00010000u);
-    /* reserva onde o bootloader da ISO carrega o pacote .auto: logo apos
-     * o BSS do nucleo (0x48000, conferido no build) ate o shell (0x80000);
-     * no boot pelo disco o tamanho fica 0 e nada e lido daqui */
-    pmm_reservar_faixa(0x00048000u, 0x00038000u);
     vmm_iniciar();
     heap_iniciar();
 
@@ -58,6 +56,17 @@ void kmain(void)
     pci_iniciar();
     usb_iniciar();
     relogio_iniciar();
+    /* semente do gerador criptografico: mistura data/hora do RTC com os ticks
+     * do timer (o TLS usa isso para o ClientHello e a chave X25519) */
+    {
+        data_hora_t agora;
+        u32 semente[2];
+        relogio_ler(&agora);
+        semente[0] = (u32)agora.segundo ^ ((u32)agora.minuto << 8) ^
+                     ((u32)agora.hora << 16) ^ ((u32)agora.dia << 24);
+        semente[1] = ((u32)agora.mes << 8) ^ (u32)agora.ano ^ timer_ticks();
+        crypto_semear(semente, sizeof(semente));
+    }
     energia_iniciar();
     if (rede_iniciar()) {
         registro_escrever(LOG_INFO, "pilha de rede inicializada");

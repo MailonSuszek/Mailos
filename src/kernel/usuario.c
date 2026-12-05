@@ -29,15 +29,21 @@ void usuario_shell_iniciar(void)
         for (;;) { }
     }
 
-    /* 1. mapeia o codigo/dados do shell (arquivo separado) em paginas U/S */
+    /* 1. mapeia o codigo/dados do shell (arquivo separado) em paginas U/S.
+     * O binario plano nao inclui o .bss: mapeia a reserva inteira (64 KB),
+     * copiando o arquivo e zerando o resto, senao qualquer variavel static
+     * do shell cairia em pagina nao mapeada. */
     u32 paginas = (tamanho + TAMANHO_PAGINA - 1) / TAMANHO_PAGINA;
-    for (u32 i = 0; i < paginas; i++) {
+    u32 total_paginas = (USUARIO_SHELL_RESERVA + TAMANHO_PAGINA - 1) / TAMANHO_PAGINA;
+    for (u32 i = 0; i < total_paginas; i++) {
         u32 fisico = pmm_alocar_pagina();
         if (!fisico) return;
         memset((void *)fisico, 0, TAMANHO_PAGINA);
-        u32 restante = tamanho - i * TAMANHO_PAGINA;
-        u32 pedaco = restante > TAMANHO_PAGINA ? TAMANHO_PAGINA : restante;
-        memcpy((void *)fisico, origem + i * TAMANHO_PAGINA, pedaco);
+        if (i < paginas) {
+            u32 restante = tamanho - i * TAMANHO_PAGINA;
+            u32 pedaco = restante > TAMANHO_PAGINA ? TAMANHO_PAGINA : restante;
+            memcpy((void *)fisico, origem + i * TAMANHO_PAGINA, pedaco);
+        }
         vmm_mapear_usuario(fisico, USUARIO_CODIGO_BASE + i * TAMANHO_PAGINA, VMM_ESCRITA);
     }
 

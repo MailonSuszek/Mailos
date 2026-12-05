@@ -32,5 +32,6 @@ typedef struct {
 void bootinfo_iniciar(void);
 const info_memoria_t *bootinfo_memoria(void);
 const info_video_t *bootinfo_video(void);
+int bootinfo_origem_iso(void);  /* 1=iniciado pela ISO, 0=pelo disco */
 
 #endif

@@ -15,6 +15,9 @@ int  rede_presente(void);
 int  rede_processar(void);
 void ip_para_texto(u32 ip, char *destino, u32 tamanho);
 
+/* Converte "a.b.c.d" em a<<24|b<<16|c<<8|d. Retorna 1 se valido. */
+int  rede_analisar_ip(const char *texto, u32 *ip);
+
 /* Informacoes da interface de rede (espelhada no shell de usuario) */
 typedef struct {
     int  presente;
@@ -31,15 +34,10 @@ typedef struct {
     u32  icmp;
     u32  udp;
     u32  tcp;
+    u32  dns;      /* servidor DNS em uso (0 = nenhum) */
 } info_rede_t;
 
 void rede_obter_info(info_rede_t *info);
-
-/* Envia um eco ICMP (ping) para destino (mesmo formato de REDE_IP_PADRAO:
- * octetos em a<<24|b<<16|c<<8|d), roteando pelo gateway quando o destino
- * nao esta na sub-rede local. Retorna o tempo em ms ou -1 se nao responder
- * dentro de timeout_ms. */
-int  rede_ping(u32 destino, u32 timeout_ms);
 
 /* Cliente DHCP (BOOTP/DHCP): DISCOVER -> OFFER -> REQUEST -> ACK com
  * retransmissoes ate timeout_ms. Em caso de sucesso, configura IP, mascara,
@@ -50,9 +48,14 @@ int  rede_dhcp_configurar(u32 timeout_ms);
 int  rede_dhcp_presente(void); /* 1 se o ultimo DHCP configurou a interface */
 u32  rede_servidor_dns(void);  /* DNS aprendido via DHCP (0 se nenhum) */
 
+/* Resolve um nome DNS (registro A) usando o servidor aprendido no DHCP.
+ * Retorna 1 e o IP em *saida; -1 sem rede; -2 sem servidor DNS;
+ * -3 nome nao encontrado; 0 sem resposta (timeout). */
+int  rede_resolver(const char *nome, u32 *saida, u32 timeout_ms);
+
 /* Cliente TCP do nucleo (sem comando no shell). As funcoes sao bloqueantes
- * com limite de tempo, no estilo de rede_ping(), para uso por tarefas e
- * daemons do nucleo. destino usa o mesmo formato de IP de rede_ping();
+ * com limite de tempo, para uso por tarefas e daemons do nucleo. destino
+ * usa o mesmo formato de IP de REDE_IP_PADRAO;
  * quando porta_local e 0, uma porta efemera (40000+) e escolhida.
  * rede_tcp_conectar() retorna a porta local (o identificador da conexao)
  * ou -1. rede_tcp_enviar() retorna os bytes enfileirados ou -1.

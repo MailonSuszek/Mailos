@@ -38,11 +38,19 @@ enum {
     SYS_INSTALAR_SISTEMA = 29,
     SYS_DISCO_ULTRA_MONTADO = 30,
     SYS_REDE_INFO = 31,
-    SYS_PING = 32,
-    SYS_LISTAR_ATUALIZACOES = 33,
-    SYS_APLICAR_ATUALIZACAO = 34,
+    SYS_LISTAR_ATUALIZACOES = 32,
+    SYS_APLICAR_ATUALIZACAO = 33,
+    SYS_SOBRE = 34,
     SYS_YIELD = SYS_CEDER
 };
+
+/* Dados do sistema para o comando "sobre" do shell (SYS_SOBRE). */
+typedef struct {
+    char versao[16];             /* versao do Mailos, ex.: "0.1" */
+    char construcao[16];         /* construcao atual, ex.: "0.7.2026" */
+    char ultima_atualizacao[64]; /* pacote aplicado; vazio = nunca atualizado */
+    u32 origem;                  /* 1=iniciado pela ISO, 2=iniciado pelo disco */
+} info_sistema_t;
 
 void syscall_despachar(registros_t *registros);
 

@@ -14,7 +14,7 @@ KERNEL_LOAD_SEG   equ 0x1000       ; 0x10000 fisico
 KERNEL_INFO       equ 0x4FF4       ; tamanho do nucleo carregado (para o comando instalar)
 MEM_MAP           equ 0x5000       ; magia + quantidade + entradas E820
 SHELL_INFO        equ 0x4FF8       ; tamanho do shell de usuario carregado
-PACOTE_INFO       equ 0x4FE0       ; pacote da ISO: boot de disco nao carrega (fica 0)
+ORIGEM_BOOT       equ 0x4FEC       ; 1=iniciado pela ISO, 2=iniciado pelo disco
 SHELL_LOAD_SEG    equ 0x8000       ; 0x00080000 fisico (fora do nucleo)
 SHELL_LOAD        equ 0x00080000
 VIDEO_INFO        equ 0x6000       ; informacoes VBE
@@ -152,7 +152,7 @@ disco_ler_setor:
 ; ---------------------------------------------------------------------------
 carregar_nucleo:
     mov dword [KERNEL_INFO], 0
-    mov dword [PACOTE_INFO], 0
+    mov dword [ORIGEM_BOOT], 2      ; iniciado pelo disco
     mov eax, BOOT_CABECALHO
     mov si, BUF_SEG
     xor di, di

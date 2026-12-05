@@ -146,9 +146,6 @@ static u32 rx_pacotes, tx_pacotes, rx_bytes, tx_bytes;
 static u32 falhas_tx, ultimo_estado_tx;
 static u32 contador_arp, contador_icmp, contador_udp, contador_tcp;
 static volatile int processando;
-static volatile int ping_recebido;
-static volatile u16 ping_ultima_sequencia;
-static u16 ping_proxima_sequencia = 1;
 
 /* Configuracao IPv4 da interface: comeca nos valores padrao e o DHCP pode
  * substituir IP/mascara/gateway/DNS (ver rede_dhcp_configurar). */
@@ -165,6 +162,15 @@ static volatile u32 dhcp_gateway_negociado;
 static volatile u32 dhcp_dns_negociado;
 static volatile u32 dhcp_servidor_negociado;
 static volatile u32 dhcp_concessao_segundos;
+
+/* Cliente DNS: uma consulta por vez; a resposta e tratada em processar_udp.
+ * O servidor vem do DHCP (servidor_dns_local). */
+#define PORTA_DNS_LOCAL 40053
+static volatile int dns_em_andamento;
+static volatile int dns_resposta_pronta;
+static u16 dns_id_atual;
+static volatile u32 dns_ip_resolvido;
+static u16 dns_proximo_id = 0x4D41;
 
 typedef struct {
     u32 ip;
@@ -192,6 +198,8 @@ typedef struct {
     u32 rx_inicio;
     u32 rx_fim;
     int fim_recebido;
+    int fin_enviado;
+    int fin_confirmado;
 } conexao_tcp_t;
 
 #define TCP_FECHADO 0
@@ -202,6 +210,9 @@ typedef struct {
 
 static conexao_tcp_t conexoes[4];
 static u32 sequencia_inicial;
+static u16 proxima_porta_efemera = 40000;
+
+static u32 tcp_rx_disponivel(const conexao_tcp_t *c);
 
 static u16 trocar16(u16 v)
 {
@@ -291,6 +302,32 @@ void ip_para_texto(u32 ip, char *destino, u32 tamanho)
     if (!destino || !tamanho) return;
     snprintf(destino, tamanho, "%u.%u.%u.%u",
              (ip >> 24) & 0xFF, (ip >> 16) & 0xFF, (ip >> 8) & 0xFF, ip & 0xFF);
+}
+
+/* Converte "a.b.c.d" em a<<24|b<<16|c<<8|d. Retorna 1 se valido. */
+int rede_analisar_ip(const char *texto, u32 *ip)
+{
+    u32 valor = 0;
+    if (!texto || !ip) return 0;
+    for (int parte = 0; parte < 4; parte++) {
+        u32 octeto = 0;
+        int digitos = 0;
+        while (*texto >= '0' && *texto <= '9') {
+            octeto = octeto * 10 + (u32)(*texto - '0');
+            if (octeto > 255) return 0;
+            texto++;
+            digitos++;
+        }
+        if (!digitos) return 0;
+        valor = (valor << 8) | octeto;
+        if (parte < 3) {
+            if (*texto != '.') return 0;
+            texto++;
+        }
+    }
+    if (*texto) return 0;
+    *ip = valor;
+    return 1;
 }
 
 static void arp_adicionar(u32 ip, const u8 *mac)
@@ -436,6 +473,21 @@ static void enviar_icmp_echo(u32 destino, u16 identificacao, u16 sequencia, int 
     contador_icmp++;
 }
 
+/* Monta um datagrama UDP em transporte_tx e envia (checksum 0: opcional no
+ * IPv4, como o cliente DHCP tambem faz). */
+static int enviar_udp(u32 destino, u16 porta_origem, u16 porta_destino,
+                      const u8 *dados, u32 tamanho)
+{
+    if (!dados || tamanho + 8 > sizeof(transporte_tx)) return 0;
+    cabecalho_udp_t *udp = (cabecalho_udp_t *)transporte_tx;
+    udp->origem = trocar16(porta_origem);
+    udp->destino = trocar16(porta_destino);
+    udp->comprimento = trocar16((u16)(8 + tamanho));
+    udp->checksum = 0;
+    memcpy(transporte_tx + 8, dados, tamanho);
+    return enviar_ip(destino, 17, transporte_tx, 8 + tamanho);
+}
+
 /* ------------------------------------------------------------------ */
 /* TCP                                                                */
 /* ------------------------------------------------------------------ */
@@ -452,7 +504,11 @@ static void tcp_enviar(conexao_tcp_t *c, u8 sinalizadores, const u8 *dados, u32 
     tcp->confirmacao = trocar32(c->confirmacao);
     tcp->deslocamento = (u8)((sizeof(cabecalho_tcp_t) / 4) << 4);
     tcp->sinalizadores = sinalizadores;
-    tcp->janela = trocar16(4096);
+    /* janela = espaco real que ainda cabe na fila de recepcao (cliente) */
+    u16 janela = 4096;
+    if (c->cliente)
+        janela = (u16)(TCP_RX_BUFFER - 1 - tcp_rx_disponivel(c));
+    tcp->janela = trocar16(janela);
     tcp->checksum = 0;
     if (tamanho && dados) memcpy(transporte_tx + sizeof(cabecalho_tcp_t), dados, tamanho);
 
@@ -476,11 +532,12 @@ static void tcp_enviar(conexao_tcp_t *c, u8 sinalizadores, const u8 *dados, u32 
     }
 }
 
-static conexao_tcp_t *tcp_obter_conexao(u32 ip, u16 porta_remota)
+static conexao_tcp_t *tcp_obter_conexao(u32 ip, u16 porta_remota, u16 porta_local)
 {
     for (int i = 0; i < 4; i++) {
         if (conexoes[i].usado && conexoes[i].ip_remoto == ip &&
-            conexoes[i].porta_remota == porta_remota) {
+            conexoes[i].porta_remota == porta_remota &&
+            conexoes[i].porta_local == porta_local) {
             return &conexoes[i];
         }
     }
@@ -550,7 +607,7 @@ static void tcp_receber(const u8 *dados, u32 tamanho, u32 ip_origem)
     u32 dados_tamanho = tamanho - cabecalho;
     const u8 *carga = dados + cabecalho;
 
-    conexao_tcp_t *c = tcp_obter_conexao(ip_origem, porta_origem);
+    conexao_tcp_t *c = tcp_obter_conexao(ip_origem, porta_origem, porta_destino);
     if (!c) {
         if (porta_destino != REDE_PORTA_TCP || !(sinalizadores & 0x02)) return;
         c = tcp_nova_conexao(ip_origem, porta_origem, porta_destino, 0);
@@ -564,6 +621,11 @@ static void tcp_receber(const u8 *dados, u32 tamanho, u32 ip_origem)
         c->usado = 0;
         c->estado = TCP_FECHADO;
         return;
+    }
+    /* ACK do nosso FIN (fechamento completo do 4-tuple) */
+    if (c->cliente && c->fin_enviado && (sinalizadores & 0x10) &&
+        confirmacao == c->sequencia) {
+        c->fin_confirmado = 1;
     }
     if (c->cliente && c->estado == TCP_SYN_ENVIADO) {
         /* SYN | ACK esperado em resposta ao nosso SYN */
@@ -597,11 +659,16 @@ static void tcp_receber(const u8 *dados, u32 tamanho, u32 ip_origem)
     }
     if (c->estado == TCP_ESTABELECIDO && dados_tamanho > 0) {
         if (sequencia == c->confirmacao) {
-            c->confirmacao += dados_tamanho;
             if (c->cliente) {
-                tcp_rx_enfileirar(c, carga, dados_tamanho);
-                tcp_enviar(c, 0x10, NULL, 0); /* ACK */
+                /* aceita so o que cabe na fila: o que nao coube NAO e
+                 * confirmado, entao o par retransmite depois */
+                u32 espaco = TCP_RX_BUFFER - 1 - tcp_rx_disponivel(c);
+                u32 aceito = dados_tamanho < espaco ? dados_tamanho : espaco;
+                tcp_rx_enfileirar(c, carga, aceito);
+                c->confirmacao += aceito;
+                tcp_enviar(c, 0x10, NULL, 0); /* ACK com a janela real */
             } else {
+                c->confirmacao += dados_tamanho;
                 tcp_enviar(c, 0x18, carga, dados_tamanho); /* PSH | ACK, eco */
             }
         } else {
@@ -649,9 +716,6 @@ static void processar_icmp(const u8 *dados, u32 tamanho, u32 ip_origem)
     if (icmp->tipo == 8) {
         enviar_icmp_echo(ip_origem, trocar16(icmp->identificacao),
                          trocar16(icmp->sequencia), 1);
-    } else if (icmp->tipo == 0 && trocar16(icmp->identificacao) == 0x4D41) {
-        ping_recebido = 1;
-        ping_ultima_sequencia = trocar16(icmp->sequencia);
     }
 }
 
@@ -696,6 +760,57 @@ static void processar_dhcp(const u8 *d, u32 tamanho)
     }
 }
 
+/* Resposta DNS (UDP 53): guarda o primeiro registro A do nome consultado.
+ * Qualquer resposta com o id certo encerra a espera (mesmo erro/NXDOMAIN):
+ * dns_ip_resolvido fica 0 quando o nome nao existe ou nao tem registro A. */
+static void processar_dns_resposta(const u8 *dados, u32 tamanho)
+{
+    if (tamanho < 12) return;
+    u16 id = (u16)(((u16)dados[0] << 8) | dados[1]);
+    if (id != dns_id_atual) return;
+    if (!(dados[2] & 0x80)) return;      /* nao e resposta */
+    if (dados[3] & 0x0F) {               /* rcode != 0: NXDOMAIN, falha... */
+        dns_resposta_pronta = 1;
+        return;
+    }
+    u32 perguntas = ((u32)dados[4] << 8) | dados[5];
+    u32 respostas = ((u32)dados[6] << 8) | dados[7];
+    u32 pos = 12;
+    /* pula as perguntas (nome + tipo + classe) */
+    for (u32 i = 0; i < perguntas; i++) {
+        while (pos < tamanho) {
+            u8 c = dados[pos++];
+            if (!c) break;
+            if ((c & 0xC0) == 0xC0) { pos++; break; } /* ponteiro de compressao */
+            pos += c;
+        }
+        pos += 4;
+    }
+    /* respostas: pega o primeiro A (tipo 1, classe IN, 4 bytes) */
+    for (u32 i = 0; i < respostas && pos + 10 <= tamanho; i++) {
+        while (pos < tamanho) {
+            u8 c = dados[pos++];
+            if (!c) break;
+            if ((c & 0xC0) == 0xC0) { pos++; break; }
+            pos += c;
+        }
+        if (pos + 10 > tamanho) return;
+        u16 tipo = (u16)(((u16)dados[pos] << 8) | dados[pos + 1]);
+        u16 classe = (u16)(((u16)dados[pos + 2] << 8) | dados[pos + 3]);
+        u16 tam = (u16)(((u16)dados[pos + 8] << 8) | dados[pos + 9]);
+        pos += 10;
+        if (pos + tam > tamanho) return;
+        if (tipo == 1 && classe == 1 && tam == 4) {
+            dns_ip_resolvido = ((u32)dados[pos] << 24) |
+                               ((u32)dados[pos + 1] << 16) |
+                               ((u32)dados[pos + 2] << 8) | dados[pos + 3];
+            dns_resposta_pronta = 1;
+            return;
+        }
+        pos += tam;
+    }
+}
+
 static void processar_udp(const u8 *dados, u32 tamanho, u32 ip_origem)
 {
     if (tamanho < 8) return;
@@ -709,6 +824,9 @@ static void processar_udp(const u8 *dados, u32 tamanho, u32 ip_origem)
     contador_udp++;
     if (porta_destino == 68) { /* cliente DHCP */
         processar_dhcp(carga, dados_tamanho);
+    } else if (porta_destino == PORTA_DNS_LOCAL && porta_origem == 53 &&
+               dns_em_andamento) {
+        processar_dns_resposta(carga, dados_tamanho);
     } else if (porta_destino == REDE_PORTA_UDP) {
         /* servidor de eco UDP */
         u8 resposta[1400];
@@ -944,8 +1062,6 @@ int rede_iniciar(void)
     contador_arp = contador_icmp = contador_udp = contador_tcp = 0;
     sequencia_inicial = 0x4D41494Cu;
     processando = 0;
-    ping_recebido = 0;
-    ping_ultima_sequencia = 0;
 
     const dispositivo_pci_t *pci = NULL;
     for (u32 i = 0; i < pci_total(); i++) {
@@ -1058,40 +1174,73 @@ void rede_obter_info(info_rede_t *info)
     info->icmp = contador_icmp;
     info->udp = contador_udp;
     info->tcp = contador_tcp;
+    info->dns = servidor_dns_local;
 }
 
-int rede_ping(u32 destino, u32 timeout_ms)
+/* Resolve um nome (registro A) pelo servidor DNS aprendido no DHCP. */
+int rede_resolver(const char *nome, u32 *saida, u32 timeout_ms)
 {
-    if (!presente || !destino) return -1;
+    if (!nome || !*nome || !saida) return -1;
+    if (!presente) return -1;
+    if (!servidor_dns_local) return -2;
     if (!timeout_ms) timeout_ms = 3000;
-    u16 sequencia = ping_proxima_sequencia++;
-    if (!ping_proxima_sequencia) ping_proxima_sequencia = 1;
-    ping_recebido = 0;
-    ping_ultima_sequencia = 0;
-    u32 alvo_arp = endereco_arp_para(destino);
-    u32 inicio = timer_ticks();
-    u32 limite = inicio + (timeout_ms + 9) / 10; /* timer a 100 Hz */
+
+    u8 consulta[512];
+    u32 pos = 0;
+    u16 id = dns_proximo_id++;
+    consulta[pos++] = (u8)(id >> 8);
+    consulta[pos++] = (u8)(id & 0xFF);
+    consulta[pos++] = 0x01; /* RD: pede recursao */
+    consulta[pos++] = 0x00;
+    consulta[pos++] = 0x00; consulta[pos++] = 0x01; /* 1 pergunta */
+    consulta[pos++] = 0x00; consulta[pos++] = 0x00;
+    consulta[pos++] = 0x00; consulta[pos++] = 0x00;
+    consulta[pos++] = 0x00; consulta[pos++] = 0x00;
+    const char *rotulo = nome;
+    while (*rotulo) {
+        const char *ponto = rotulo;
+        while (*ponto && *ponto != '.') ponto++;
+        u32 tamanho_rotulo = (u32)(ponto - rotulo);
+        if (!tamanho_rotulo || tamanho_rotulo > 63 ||
+            pos + 1 + tamanho_rotulo + 5 > sizeof(consulta)) return 0;
+        consulta[pos++] = (u8)tamanho_rotulo;
+        memcpy(consulta + pos, rotulo, tamanho_rotulo);
+        pos += tamanho_rotulo;
+        rotulo = *ponto ? ponto + 1 : ponto;
+    }
+    consulta[pos++] = 0;
+    consulta[pos++] = 0x00; consulta[pos++] = 0x01; /* A */
+    consulta[pos++] = 0x00; consulta[pos++] = 0x01; /* IN */
+
+    dns_id_atual = id;
+    dns_ip_resolvido = 0;
+    dns_resposta_pronta = 0;
+    dns_em_andamento = 1;
+    u32 alvo_arp = endereco_arp_para(servidor_dns_local);
+    u32 limite = timer_ticks() + (timeout_ms + 9) / 10;
     u32 ultima_acao = 0;
     int primeira = 1;
-    while ((s32)(timer_ticks() - limite) < 0) {
+    while ((s32)(timer_ticks() - limite) < 0 && !dns_resposta_pronta) {
         rede_processar();
-        if (ping_recebido && ping_ultima_sequencia == sequencia)
-            return (int)((timer_ticks() - inicio) * 10);
+        if (dns_resposta_pronta) break;
         u32 agora = timer_ticks();
         if (primeira || (s32)(agora - ultima_acao) >= 30) { /* a cada 300 ms */
             u8 mac[6];
             primeira = 0;
             ultima_acao = agora;
             if (arp_resolver(alvo_arp, mac))
-                enviar_icmp_echo(destino, 0x4D41, sequencia, 0);
+                enviar_udp(servidor_dns_local, PORTA_DNS_LOCAL, 53, consulta, pos);
             else
-                arp_solicitar(alvo_arp); /* sem ARP ainda: o eco sairia atrasado */
+                arp_solicitar(alvo_arp);
         }
         timer_esperar_ticks(1);
     }
-    return -1;
+    dns_em_andamento = 0;
+    if (!dns_resposta_pronta) return 0;  /* timeout: servidor nao respondeu */
+    if (!dns_ip_resolvido) return -3;    /* nome nao encontrado / sem registro A */
+    *saida = dns_ip_resolvido;
+    return 1;
 }
-
 /* ------------------------------------------------------------------ */
 /* cliente TCP do nucleo                                               */
 /* ------------------------------------------------------------------ */
@@ -1101,8 +1250,11 @@ int rede_tcp_conectar(u32 destino, u16 porta_destino, u16 porta_local, u32 timeo
     if (!presente || !destino || !porta_destino) return -1;
     if (!timeout_ms) timeout_ms = 3000;
     if (!porta_local) {
-        for (int i = 0; i < 4; i++) {
-            if (!conexoes[i].usado) { porta_local = (u16)(40000 + i); break; }
+        /* porta efemera rotativa: reusar o mesmo 4-tuple logo apos fechar
+         * esbarra no TIME_WAIT do servidor (SYN descartado) */
+        for (u32 tentativa = 0; tentativa < 1000; tentativa++) {
+            u16 candidata = (u16)(40000 + (proxima_porta_efemera++ % 1000));
+            if (!tcp_obter_cliente(candidata)) { porta_local = candidata; break; }
         }
         if (!porta_local) return -1;
     }
@@ -1166,6 +1318,8 @@ int rede_tcp_receber(u16 porta_local, u8 *buffer, u32 capacidade, u32 timeout_ms
                 buffer[i] = c->rx_buffer[c->rx_inicio];
                 c->rx_inicio = (c->rx_inicio + 1) % TCP_RX_BUFFER;
             }
+            if (c->estado == TCP_ESTABELECIDO)
+                tcp_enviar(c, 0x10, NULL, 0); /* avisa a janela que abriu */
             return (int)n;
         }
         if (c->fim_recebido || !c->usado || c->estado == TCP_FECHADO) return -1;
@@ -1178,10 +1332,15 @@ int rede_tcp_fechar(u16 porta_local)
 {
     conexao_tcp_t *c = tcp_obter_cliente(porta_local);
     if (!c) return -1;
-    if (!c->fim_recebido && c->estado == TCP_ESTABELECIDO)
+    /* Fecha dos dois lados: se o par ja enviou FIN (estado FECHANDO),
+     * ainda falta o nosso FIN - sem ele o par fica em FIN_WAIT_2 e a
+     * proxima conexao no mesmo 4-tuple pode ser recusada (RST). */
+    if (c->estado != TCP_FECHADO && !c->fin_enviado) {
         tcp_enviar(c, 0x11, NULL, 0); /* FIN | ACK */
-    u32 limite = timer_ticks() + 50; /* ate 500 ms pelo ACK/FIN do par */
-    while (!c->fim_recebido && (s32)(timer_ticks() - limite) < 0) {
+        c->fin_enviado = 1;
+    }
+    u32 limite = timer_ticks() + 100; /* ate 1 s pelo ACK do FIN */
+    while (!c->fin_confirmado && (s32)(timer_ticks() - limite) < 0) {
         rede_processar();
         timer_esperar_ticks(1);
     }

@@ -1,0 +1,13 @@
+MAILOS BETA v0.1 - PACOTE DE ATUALIZACAO
+pacote: 0_7_2026_v.auto
+versao: 0.7.2026
+data da compilacao: 2026-12-05
+conteudo:
+  manifesto.txt
+  nucleo/mailos.krn
+  usr/shell.usr
+  atualização/gere.atua
+  fontes/mailos-12x24.fnt
+  disco/inimin.disk
+  disco/inicio.disk
+Use o comando atualizar no Mailos para instalar este pacote.

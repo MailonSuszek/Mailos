@@ -6,6 +6,7 @@
 
 #define ENDERECO_MEMORIA 0x00005000
 #define ENDERECO_VIDEO   0x00006000
+#define ENDERECO_ORIGEM  0x00004FEC  /* 1=ISO, 2=disco (gravado pelo estagio 2) */
 
 static info_memoria_t mapa_memoria;
 static info_video_t   informacao_video;
@@ -60,5 +61,10 @@ const info_memoria_t *bootinfo_memoria(void)
 const info_video_t *bootinfo_video(void)
 {
     return &informacao_video;
+}
+
+int bootinfo_origem_iso(void)
+{
+    return *(volatile u32 *)ENDERECO_ORIGEM == 1;
 }
 

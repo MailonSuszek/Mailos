@@ -15,6 +15,8 @@
 #include "timer.h"
 #include "pmm.h"
 #include "heap.h"
+#include "versao.h"
+#include "bootinfo.h"
 
 #define VFS_INODE_DEV 0xFFFFFFFEu
 
@@ -587,7 +589,7 @@ static int instalar_arquivo(const char *caminho, const u8 *origem, u32 tamanho)
 
 /* ------------------------------------------------------------------ */
 /* Pacote de atualizacao (.auto): o "instalar" regenera no disco o     */
-/* mesmo tar ustar que o compilar.sh gera na ISO/projeto, a partir     */
+/* mesmo tar ustar que o compilar.sh gera na pasta do projeto, a partir */
 /* dos arquivos em memoria e embutidos. A leitura/aplicacao do pacote  */
 /* esta em vfs_aplicar_pacote logo abaixo (comando "atualizar").       */
 /* ------------------------------------------------------------------ */
@@ -603,6 +605,39 @@ static int escrever_tudo(int fd, const u8 *dados, u32 tamanho)
         deslocamento += (u32)escrito;
     }
     return 1;
+}
+
+/* Ultima atualizacao aplicada: um arquivo de texto no disco com o nome do
+ * pacote instalado (vazio/ausente = nunca recebeu atualizacao). */
+#define ULTIMA_ATUALIZACAO "/atualização/ULTIMA.TXT"
+
+static int registrar_atualizacao(const char *nome)
+{
+    if (vfs_existe(ULTIMA_ATUALIZACAO)) vfs_remover(ULTIMA_ATUALIZACAO);
+    if (!vfs_criar(ULTIMA_ATUALIZACAO, VFS_TIPO_ARQUIVO)) return 0;
+    int fd = vfs_abrir(ULTIMA_ATUALIZACAO, VFS_ESCREVER);
+    if (fd < 0) return 0;
+    int ok = escrever_tudo(fd, (const u8 *)nome, (u32)strlen(nome));
+    vfs_fechar(fd);
+    return ok;
+}
+
+int vfs_ultima_atualizacao(char *saida, u32 tamanho)
+{
+    if (!vfs_pronto || !disco_montado_global || !saida || tamanho < 2) return 0;
+    saida[0] = 0;
+    /* a ISO nunca recebe atualizacao: so o sistema instalado no disco */
+    if (bootinfo_origem_iso()) return 0;
+    if (!vfs_existe(ULTIMA_ATUALIZACAO)) return 0;
+    int fd = vfs_abrir(ULTIMA_ATUALIZACAO, VFS_LER);
+    if (fd < 0) return 0;
+    int lido = vfs_ler(fd, saida, tamanho - 1);
+    vfs_fechar(fd);
+    if (lido <= 0) { saida[0] = 0; return 0; }
+    saida[lido] = 0;
+    while (lido > 0 && (saida[lido - 1] == '\n' || saida[lido - 1] == '\r'))
+        saida[--lido] = 0;
+    return lido > 0;
 }
 
 static void tar_campo_octal(u8 *destino, u32 largura, u32 valor)
@@ -728,9 +763,11 @@ int vfs_instalar_sistema(const char *nome)
             return -2;
         }
     }
+    /* instalacao nova: nao ha atualizacao aplicada neste sistema */
+    if (vfs_existe("/atualização/ULTIMA.TXT")) vfs_remover("/atualização/ULTIMA.TXT");
 
     static const char leia_me[] =
-        "MAILOS BETA v0.1 - CONSTRUCAO 0.6.2026\n"
+        "MAILOS BETA v0.1 - CONSTRUCAO " MAILOS_CONSTRUCAO "\n"
         "Sistema operacional independente para arquitetura x86 (32 bits).\n"
         "Disco inicializavel com a mesma estrutura de pastas da ISO:\n"
         "  nucleo/   usr/   fontes/   disco/   docs/   atualização/\n"
@@ -750,8 +787,7 @@ int vfs_instalar_sistema(const char *nome)
                           (const u8 *)leia_me, (u32)strlen(leia_me))) return -2;
 
     /* pasta de atualizacao no disco: o gerenciador e o pacote .auto (tar
-     * regenerado aqui com os mesmos arquivos que o compilar.sh colocou
-     * na ISO) */
+     * regenerado aqui com os mesmos arquivos da pasta do projeto) */
     extern const u8 gere_atua[], gere_atua_fim[];
     extern const u8 pacote_nome[], pacote_nome_fim[];
     if (!instalar_arquivo("/atualização/gere.atua", gere_atua,
@@ -767,8 +803,6 @@ int vfs_instalar_sistema(const char *nome)
     if (!instalar_pacote(caminho_pacote,
                          (const u8 *)SISTEMA_NUCLEO_ENDERECO, tamanho_nucleo,
                          (const u8 *)SISTEMA_SHELL_ENDERECO, tamanho_shell)) return -2;
-    console_printf("Atualizacao no disco: /atualização/gere.atua e %s\n",
-                   caminho_pacote);
 
     vfs_sincronizar();
     return 0;
@@ -784,12 +818,10 @@ static int nome_eh_pacote(const char *nome)
     return tam > 5 && strcmp(nome + tam - 5, ".auto") == 0;
 }
 
-#define PACOTE_ISO_ENDERECO 0x00048000u
-#define PACOTE_ISO_MAX      0x00038000u
-#define PACOTE_ISO_INFO     0x00004FE0u /* tamanho gravado pelo bootloader da ISO */
-
 int vfs_listar_pacotes(pacote_atualizacao_t *saida, u32 maximo)
 {
+    /* atualizacao existe so no disco: iniciado pela ISO, nada a listar */
+    if (bootinfo_origem_iso()) return -2;
     if (!vfs_pronto || !disco_montado_global || !saida || !maximo) return -1;
     u32 qtd = 0;
     u32 diretorio, tipo;
@@ -808,34 +840,7 @@ int vfs_listar_pacotes(pacote_atualizacao_t *saida, u32 maximo)
                 memset(&saida[qtd], 0, sizeof(saida[qtd]));
                 strncpy(saida[qtd].nome, entrada.nome, sizeof(saida[qtd].nome) - 1);
                 saida[qtd].tamanho = arquivo.tamanho;
-                saida[qtd].origem = PACOTE_ORIGEM_DISCO;
                 qtd++;
-            }
-        }
-    }
-    /* Pacote da propria ISO (carregado em memoria pelo bootloader quando
-     * o boot veio do CD): entra na lista se nao for o mesmo do disco. */
-    {
-        extern const u8 pacote_nome[], pacote_nome_fim[];
-        u32 tam_iso = *(volatile u32 *)PACOTE_ISO_INFO;
-        if (tam_iso >= 1024 && tam_iso <= PACOTE_ISO_MAX &&
-            memcmp((const u8 *)(PACOTE_ISO_ENDERECO + 257), "ustar", 5) == 0) {
-            char nome_iso[64];
-            u32 tam_nome = (u32)(pacote_nome_fim - pacote_nome);
-            if (tam_nome && tam_nome < sizeof(nome_iso)) {
-                memcpy(nome_iso, pacote_nome, tam_nome);
-                nome_iso[tam_nome] = 0;
-                int ja_existe = 0;
-                for (u32 i = 0; i < qtd; i++) {
-                    if (strcmp(saida[i].nome, nome_iso) == 0) { ja_existe = 1; break; }
-                }
-                if (!ja_existe && qtd < maximo) {
-                    memset(&saida[qtd], 0, sizeof(saida[qtd]));
-                    strcpy(saida[qtd].nome, nome_iso);
-                    saida[qtd].tamanho = tam_iso;
-                    saida[qtd].origem = PACOTE_ORIGEM_ISO;
-                    qtd++;
-                }
             }
         }
     }
@@ -857,22 +862,13 @@ typedef struct {
     u32 tamanho;
 } entrada_tar_t;
 
-/* Fonte do tar: arquivo .auto no disco (fd) ou pacote da ISO em memoria */
+/* Fonte do tar: arquivo .auto no disco Ultra */
 typedef struct {
     int fd;
-    const u8 *mem;
-    u32 mem_tam;
-    u32 mem_pos;
 } fonte_tar_t;
 
 static int fonte_ler_tudo(fonte_tar_t *f, u8 *destino, u32 tamanho)
 {
-    if (f->mem) {
-        if (f->mem_pos + tamanho > f->mem_tam) return 0;
-        memcpy(destino, f->mem + f->mem_pos, tamanho);
-        f->mem_pos += tamanho;
-        return 1;
-    }
     u32 off = 0;
     while (off < tamanho) {
         int lido = vfs_ler(f->fd, destino + off, tamanho - off);
@@ -885,13 +881,6 @@ static int fonte_ler_tudo(fonte_tar_t *f, u8 *destino, u32 tamanho)
 /* le ate tamanho bytes; retorna quantos leu (0=EOF limpo) ou -1 */
 static int fonte_ler_ate(fonte_tar_t *f, u8 *destino, u32 tamanho)
 {
-    if (f->mem) {
-        u32 disponivel = f->mem_tam - f->mem_pos;
-        u32 n = disponivel < tamanho ? disponivel : tamanho;
-        memcpy(destino, f->mem + f->mem_pos, n);
-        f->mem_pos += n;
-        return (int)n;
-    }
     u32 off = 0;
     while (off < tamanho) {
         int lido = vfs_ler(f->fd, destino + off, tamanho - off);
@@ -904,11 +893,6 @@ static int fonte_ler_ate(fonte_tar_t *f, u8 *destino, u32 tamanho)
 
 static int fonte_pular_bytes(fonte_tar_t *f, u32 quantidade)
 {
-    if (f->mem) {
-        if (f->mem_pos + quantidade > f->mem_tam) return 0;
-        f->mem_pos += quantidade;
-        return 1;
-    }
     u8 buffer[512];
     while (quantidade) {
         u32 lote = quantidade < sizeof(buffer) ? quantidade : sizeof(buffer);
@@ -918,17 +902,9 @@ static int fonte_pular_bytes(fonte_tar_t *f, u32 quantidade)
     return 1;
 }
 
-static int fonte_abrir_pacote(const char *caminho, u32 origem, fonte_tar_t *f)
+static int fonte_abrir_pacote(const char *caminho, fonte_tar_t *f)
 {
-    memset(f, 0, sizeof(*f));
     f->fd = -1;
-    if (origem == PACOTE_ORIGEM_ISO) {
-        u32 tam = *(volatile u32 *)PACOTE_ISO_INFO;
-        if (!tam || tam > PACOTE_ISO_MAX) return 0;
-        f->mem = (const u8 *)PACOTE_ISO_ENDERECO;
-        f->mem_tam = tam;
-        return 1;
-    }
     if (!vfs_existe(caminho)) return 0;
     f->fd = vfs_abrir(caminho, VFS_LER);
     return f->fd >= 0;
@@ -1024,8 +1000,10 @@ static int pacote_entrada_boot(const char *nome, u32 tamanho, int *qual)
     return 0;
 }
 
-int vfs_aplicar_pacote(const char *nome, u32 origem)
+int vfs_aplicar_pacote(const char *nome)
 {
+    /* atualizacao existe so no disco: iniciado pela ISO, nao aplica */
+    if (bootinfo_origem_iso()) return -4;
     if (!vfs_pronto || !disco_montado_global || !nome || !*nome) return -1;
     if (strchr(nome, '/') || !nome_eh_pacote(nome)) return -1;
     char caminho[80];
@@ -1035,7 +1013,7 @@ int vfs_aplicar_pacote(const char *nome, u32 origem)
 
     /* passada 1: valida o tar inteiro e as entradas de boot, sem escrever */
     fonte_tar_t fonte;
-    if (!fonte_abrir_pacote(caminho, origem, &fonte)) return -1;
+    if (!fonte_abrir_pacote(caminho, &fonte)) return -1;
     int vistos = 0;
     int valido = 1;
     for (;;) {
@@ -1070,7 +1048,7 @@ int vfs_aplicar_pacote(const char *nome, u32 origem)
     u8 *buf_inimin = NULL, *buf_inicio = NULL, *buf_nucleo = NULL, *buf_shell = NULL;
     u32 tam_inimin = 0, tam_inicio = 0, tam_nucleo = 0, tam_shell = 0;
     int ok = 1;
-    if (!fonte_abrir_pacote(caminho, origem, &fonte)) return -3;
+    if (!fonte_abrir_pacote(caminho, &fonte)) return -3;
     for (;;) {
         entrada_tar_t entrada;
         int r = tar_ler_cabecalho(&fonte, &entrada);
@@ -1121,21 +1099,6 @@ int vfs_aplicar_pacote(const char *nome, u32 origem)
         if (resto && !fonte_pular_bytes(&fonte, resto)) { ok = 0; break; }
     }
     fonte_fechar(&fonte);
-    if (ok && origem == PACOTE_ORIGEM_ISO) {
-        /* veio da ISO: grava a copia do .auto no disco tambem, para ele
-         * continuar disponivel nos proximos boots (pelo disco) */
-        u32 tam_iso = *(volatile u32 *)PACOTE_ISO_INFO;
-        if (vfs_existe(caminho)) vfs_remover(caminho);
-        if (!vfs_criar(caminho, VFS_TIPO_ARQUIVO)) ok = 0;
-        else {
-            int saida = vfs_abrir(caminho, VFS_ESCREVER);
-            if (saida < 0) ok = 0;
-            else {
-                ok = escrever_tudo(saida, (const u8 *)PACOTE_ISO_ENDERECO, tam_iso);
-                vfs_fechar(saida);
-            }
-        }
-    }
     if (ok && buf_inimin && buf_inicio && buf_nucleo && buf_shell) {
         ok = ultra_instalar_boot(buf_inimin, tam_inimin, buf_inicio, tam_inicio,
                                  buf_nucleo, tam_nucleo, buf_shell, tam_shell);
@@ -1147,6 +1110,7 @@ int vfs_aplicar_pacote(const char *nome, u32 origem)
     kfree(buf_nucleo);
     kfree(buf_shell);
     if (!ok) return -3;
+    if (!registrar_atualizacao(nome)) return -3;
     vfs_sincronizar();
     return 0;
 }

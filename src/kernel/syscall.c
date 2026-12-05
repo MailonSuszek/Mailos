@@ -15,6 +15,8 @@
 #include "energia.h"
 #include "vmm.h"
 #include "rede.h"
+#include "versao.h"
+#include "bootinfo.h"
 
 static int ponteiro_valido(u32 ponteiro)
 {
@@ -187,11 +189,6 @@ void syscall_despachar(registros_t *r)
             } else
                 r->eax = (u32)-1;
             break;
-        case SYS_PING:
-            /* ebx = IP destino (a<<24|b<<16|c<<8|d), ecx = timeout em ms;
-             * retorno em eax: ms ate a resposta ou -1 (sem resposta) */
-            r->eax = (u32)rede_ping(r->ebx, r->ecx ? r->ecx : 3000);
-            break;
         case SYS_LISTAR_ATUALIZACOES: {
             u32 maximo = r->ecx > ATUALIZACOES_MAXIMO ? ATUALIZACOES_MAXIMO : r->ecx;
             if (!maximo ||
@@ -202,12 +199,28 @@ void syscall_despachar(registros_t *r)
             break;
         }
         case SYS_APLICAR_ATUALIZACAO:
-            /* ebx = nome do pacote (ex.: "0_6_2026_e.auto"), ecx = origem
-             * (0=disco, 1=ISO em memoria) */
+            /* ebx = nome do pacote (ex.: "0_7_2026_e.auto") */
             if (ponteiro_valido(r->ebx))
-                r->eax = (u32)vfs_aplicar_pacote((const char *)r->ebx, r->ecx);
+                r->eax = (u32)vfs_aplicar_pacote((const char *)r->ebx);
             else
                 r->eax = (u32)-1;
+            break;
+        case SYS_SOBRE:
+            /* ebx = info_sistema_t: versao, construcao, ultima atualizacao
+             * e origem do boot */
+            if (ponteiro_escrevivel(r->ebx, sizeof(info_sistema_t))) {
+                info_sistema_t *info = (info_sistema_t *)r->ebx;
+                memset(info, 0, sizeof(*info));
+                strncpy(info->versao, MAILOS_BETA, sizeof(info->versao) - 1);
+                strncpy(info->construcao, MAILOS_CONSTRUCAO,
+                        sizeof(info->construcao) - 1);
+                vfs_ultima_atualizacao(info->ultima_atualizacao,
+                                       sizeof(info->ultima_atualizacao));
+                info->origem = bootinfo_origem_iso() ? 1u : 2u;
+                r->eax = 0;
+            } else {
+                r->eax = (u32)-1;
+            }
             break;
         default:
             r->eax = (u32)-1;

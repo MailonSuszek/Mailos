@@ -1,6 +1,6 @@
 ; Mailos - dados da atualizacao embutidos no nucleo.
 ; O compilar.sh gera antes da ligacao: build/pacote_nome.txt (ex.:
-; "0_6_2026_a.auto"), build/pacote_manifesto.txt e build/gere.atua.
+; "0_7_2026_a.auto"), build/pacote_manifesto.txt e build/gere.atua.
 ; O comando "instalar" usa estes bytes para gravar /atualizacao no disco
 ; Ultra (gere.atua e o pacote .auto regenerado em tar).
 BITS 32
