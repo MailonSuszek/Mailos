@@ -35,6 +35,20 @@ int  vfs_info_disco(u32 indice, info_disco_t *saida);
 int  vfs_disco_montado(char *saida, u32 tamanho);
 int  vfs_formatar_disco(const char *alvo);       /* 0 ok, -1 nao encontrado, -2 erro */
 int  vfs_instalar_sistema(const char *nome);      /* 0 ok, -1 nao montado, -2 erro */
+
+/* Pacotes de atualizacao (.auto): do disco montado (/atualizacao) e,
+ * no boot pela ISO, tambem o pacote carregado em memoria pelo bootloader. */
+#define ATUALIZACOES_MAXIMO 16
+#define PACOTE_ORIGEM_DISCO 0
+#define PACOTE_ORIGEM_ISO   1
+typedef struct {
+    char nome[64];
+    u32  tamanho;
+    u32  origem; /* PACOTE_ORIGEM_DISCO ou PACOTE_ORIGEM_ISO */
+} pacote_atualizacao_t;
+
+int  vfs_listar_pacotes(pacote_atualizacao_t *saida, u32 maximo); /* qtd, 0=nenhum, -1=sem disco */
+int  vfs_aplicar_pacote(const char *nome, u32 origem); /* 0 ok, -1 sem disco/pacote, -2 pacote invalido, -3 erro ao gravar */
 int  vfs_abrir(const char *caminho, u32 flags);
 int  vfs_fechar(int descritor);
 int  vfs_ler(int descritor, void *destino, u32 tamanho);

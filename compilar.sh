@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================================
-# Mailos Beta v0.1 - Construcao 0.5.2026
+# Mailos Beta v0.1 - Construcao 0.6.2026
 # Compila o nucleo, cria a imagem de disquete, gera a ISO com genisoimage e
 # executa o QEMU com a ISO.
 #
@@ -28,7 +28,7 @@ for arg in "$@"; do
     esac
 done
 
-for ferramenta in gcc ld nasm objcopy genisoimage qemu-system-i386; do
+for ferramenta in gcc ld nasm objcopy genisoimage qemu-system-i386 tar; do
     if ! command -v "$ferramenta" >/dev/null 2>&1; then
         echo "ERRO: ferramenta '$ferramenta' nao encontrada." >&2
         echo "Instale com: sudo apt install build-essential nasm genisoimage qemu-system-x86" >&2
@@ -37,11 +37,61 @@ for ferramenta in gcc ld nasm objcopy genisoimage qemu-system-i386; do
 done
 
 echo "=============================================================="
-echo " Mailos Beta v0.1 - Construcao 0.5.2026"
+echo " Mailos Beta v0.1 - Construcao 0.6.2026"
 echo "=============================================================="
 
-rm -rf build/obj build/iso
-mkdir -p build/obj build/iso/iso build/iso/nucleo build/iso/usr build/iso/docs build/iso/disco
+rm -rf build/obj build/iso build/pacote_tmp
+mkdir -p build/obj build/iso/iso build/iso/nucleo build/iso/usr build/iso/docs build/iso/disco "build/iso/atualização"
+
+# --- pacote de atualizacao: a letra do sufixo avanca a cada compilacao ---
+# 0_6_2026_a.auto, 0_6_2026_b.auto, ..., 0_6_2026_z.auto, 0_6_2026_aa.auto...
+# O contador fica em atualização/contador.txt (pasta do projeto); cada
+# compilacao gera um pacote novo la, na ISO (atualização/) e, via o comando
+# "instalar" dentro do Mailos, tambem no disco Ultra.
+# Quando a construcao muda (CONSTRUCAO_PACOTE), a letra volta para _a:
+# o ultimo valor usado fica em atualização/construcao.txt e, se for outro,
+# o contador e zerado automaticamente.
+mkdir -p "atualização"
+CONSTRUCAO_PACOTE="0_6_2026"
+CONTADOR_ARQ="atualização/contador.txt"
+CONSTRUCAO_ARQ="atualização/construcao.txt"
+CONTADOR=0
+if [ "$(cat "$CONSTRUCAO_ARQ" 2>/dev/null || true)" = "$CONSTRUCAO_PACOTE" ] && [ -f "$CONTADOR_ARQ" ]; then
+    LIDO=$(cat "$CONTADOR_ARQ" 2>/dev/null || true)
+    case "$LIDO" in
+        (*[!0-9]*|'') CONTADOR=0 ;;
+        (*) CONTADOR=$LIDO ;;
+    esac
+fi
+printf '%s\n' "$CONSTRUCAO_PACOTE" > "$CONSTRUCAO_ARQ"
+LETRAS="abcdefghijklmnopqrstuvwxyz"
+SUFIXO=""
+_n=$CONTADOR
+while :; do
+    SUFIXO="${LETRAS:$((_n % 26)):1}${SUFIXO}"
+    if [ "$_n" -lt 26 ]; then break; fi
+    _n=$(( _n / 26 - 1 ))
+done
+printf '%s\n' "$((CONTADOR + 1))" > "$CONTADOR_ARQ"
+PACOTE="${CONSTRUCAO_PACOTE}_${SUFIXO}.auto"
+echo "      pacote de atualizacao: atualização/$PACOTE"
+mkdir -p build build/pacote_tmp
+printf %s "$PACOTE" > build/pacote_nome.txt
+cat > build/pacote_manifesto.txt <<EOF
+MAILOS BETA v0.1 - PACOTE DE ATUALIZACAO
+pacote: $PACOTE
+versao: 0.6.2026
+data da compilacao: $(date +%Y-%m-%d)
+conteudo:
+  manifesto.txt
+  nucleo/mailos.krn
+  usr/shell.usr
+  atualização/gere.atua
+  fontes/mailos-12x24.fnt
+  disco/inimin.disk
+  disco/inicio.disk
+Use o comando atualizar no Mailos para instalar este pacote.
+EOF
 
 # bootloaders (disco e CD): montados ANTES do nucleo; os de disco sao embutidos
 # no nucleo (src/kernel/bootdisk.asm) para o "instalar" gravar a area de boot.
@@ -89,6 +139,15 @@ ld -m elf_i386 -T src/userspace/shell.ld -o build/userspace/shell.elf build/user
 objcopy -O binary build/userspace/shell.elf build/shell.usr
 # shell de usuario como ARQUIVO SEPARADO na ISO (/usr), NAO embutido no nucleo
 
+echo "      gcc atualização/gerenciador.c (espaco de usuario ring 3)"
+gcc -m32 -std=gnu11 -O2 -ffreestanding -fno-pie -fno-pic -fno-stack-protector \
+    -fno-builtin -mno-sse -mno-mmx -mno-80387 -msoft-float -nostdlib \
+    -c "atualização/gerenciador.c" -o build/userspace/gerenciador.o
+ld -m elf_i386 -T src/userspace/shell.ld -o build/userspace/gerenciador.elf build/userspace/gerenciador.o
+objcopy -O binary build/userspace/gerenciador.elf build/gere.atua
+# gerenciador de atualizacoes: binario separado, vai para a pasta
+# atualização/ da ISO e do disco (a aplicacao e pelo comando atualizar)
+
 echo "[2/6] Montando assembly..."
 for asm in src/boot/entrada.asm src/kernel/*.asm; do
     nome="$(basename "$asm" .asm)"
@@ -102,6 +161,16 @@ objcopy -O binary build/mailos.elf build/mailos.krn
 TAMANHO_NUCLEO=$(stat -c %s build/mailos.krn)
 echo "      nucleo: $TAMANHO_NUCLEO bytes"
 
+# O pacote .auto da ISO e carregado em 0x48000 (apos o BSS, antes do shell
+# em 0x80000). Se o BSS crescer alem disso, o boot da ISO corromperia o
+# nucleo: falha o build avisando para ajustar os tres lugares.
+BSS_END_HEX=$(nm build/mailos.elf | awk '$3 == "__bss_end" {print $1}')
+if [ -n "$BSS_END_HEX" ] && [ $((16#$BSS_END_HEX)) -gt $((0x48000)) ]; then
+    echo "ERRO: __bss_end (0x$BSS_END_HEX) passou de 0x48000 (area do pacote da ISO)." >&2
+    echo "      Ajuste PACOTE_LOAD_SEG (src/boot/estagio2.asm), PACOTE_ISO_ENDERECO (src/kernel/vfs.c) e a reserva em src/kernel/kmain.c." >&2
+    exit 1
+fi
+
 echo "[4/6] Bootloader do CD (El Torito sem emulacao) ja montado na etapa inicial..."
 
 echo "[5/6] Gerando ISO com genisoimage (cada arquivo separado, sem imagem dentro)..."
@@ -114,8 +183,27 @@ cp build/shell.usr build/iso/usr/shell.usr
 cp build/inimin.disk build/iso/disco/inimin.disk
 cp build/inicio.disk build/iso/disco/inicio.disk
 cp src/fonts/mailos-12x24.fnt build/iso/fontes/mailos-12x24.fnt
+# pacote de atualizacao (.auto): tar ustar com tudo para o gerenciador usar
+# na pasta do projeto (atualização/), na ISO (atualização/) e, via o comando
+# "instalar" dentro do Mailos, tambem no disco Ultra (ver vfs.c).
+mkdir -p build/pacote_tmp/nucleo build/pacote_tmp/usr build/pacote_tmp/fontes \
+         build/pacote_tmp/disco "build/pacote_tmp/atualização"
+cp build/pacote_manifesto.txt build/pacote_tmp/manifesto.txt
+cp build/mailos.krn build/pacote_tmp/nucleo/mailos.krn
+cp build/shell.usr build/pacote_tmp/usr/shell.usr
+cp build/gere.atua "build/pacote_tmp/atualização/gere.atua"
+cp src/fonts/mailos-12x24.fnt build/pacote_tmp/fontes/mailos-12x24.fnt
+cp build/inimin.disk build/pacote_tmp/disco/inimin.disk
+cp build/inicio.disk build/pacote_tmp/disco/inicio.disk
+tar --format=ustar --owner=0 --group=0 --numeric-owner --mode='0644' --mtime='1970-01-01 00:00:00' \
+    -cf "atualização/$PACOTE" -C build/pacote_tmp \
+    manifesto.txt nucleo/mailos.krn usr/shell.usr "atualização/gere.atua" \
+    fontes/mailos-12x24.fnt disco/inimin.disk disco/inicio.disk
+cp "atualização/$PACOTE" "build/iso/atualização/$PACOTE"
+cp build/gere.atua "build/iso/atualização/gere.atua"
+echo "      pacote: atualização/$PACOTE ($(stat -c %s "atualização/$PACOTE") bytes, tar)"
 cat > build/iso/docs/LEIAME.TXT <<'EOF'
-MAILOS BETA v0.1 - CONSTRUCAO 0.5.2026
+MAILOS BETA v0.1 - CONSTRUCAO 0.6.2026
 Sistema operacional independente para arquitetura x86 (32 bits).
 ISO inicializavel (El Torito sem emulacao) lendo arquivos do CD-ROM.
 Layout (cada arquivo separado, sem imagens .img):
@@ -126,6 +214,8 @@ Layout (cada arquivo separado, sem imagens .img):
   disco/inimin.disk        estagio 1 de boot por disco (setor 0 do disco.img)
   disco/inicio.disk        estagio 2 de boot por disco (bloco 275 do disco.img)
   fontes/mailos-12x24.fnt  fonte bitmap 12x24 usada no modo de video
+  atualização/gere.atua  gerenciador de atualizacoes (comando atualizar)
+  atualização/0_6_2026_X.auto pacote de atualizacao gerado nesta compilacao (tar)
   docs/LEIAME.TXT          este arquivo
 O bootloader Mailos carrega os arquivos diretamente do CD-ROM (ISO9660).
 A interface inicia sempre em modo de video (framebuffer VBE), sem modo texto,
@@ -159,7 +249,7 @@ QEMU=(
     -drive file=disco.img,format=raw,if=ide
     -device ich9-ahci,id=ahci
     -device qemu-xhci
-    -netdev user,id=net0,hostfwd=tcp::5555-:5555
+    -netdev user,id=net0,hostfwd=tcp::5555-:5555,hostfwd=udp::5556-:5556
     -device e1000,netdev=net0
     -serial stdio
     -monitor none

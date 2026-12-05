@@ -7,6 +7,9 @@
  *   formatar disco <nome>   formata o disco em Ultra, vazio, sem arquivos
  *   instalar                instala o sistema no disco Ultra montado,
  *                           pedindo confirmacao ("s" + Enter)
+ *   rede                    mostra MAC, IP, gateway e contadores da rede
+ *   ping <ip>               envia eco ICMP para um IP (ex.: ping 10.0.2.2)
+ *   atualizar               lista os pacotes disponiveis e instala o escolhido
  *   ajuda                   mostra estes comandos
  */
 
@@ -20,6 +23,11 @@ typedef unsigned char u8;
 #define SYS_FORMATAR_DISCO      28
 #define SYS_INSTALAR_SISTEMA    29
 #define SYS_DISCO_ULTRA_MONTADO 30
+#define SYS_REINICIAR           19
+#define SYS_REDE_INFO           31
+#define SYS_PING                32
+#define SYS_LISTAR_ATUALIZACOES 33
+#define SYS_APLICAR_ATUALIZACAO 34
 
 /* espelho de info_disco_t (src/include/disco.h): layout identico */
 typedef struct {
@@ -35,6 +43,33 @@ typedef struct {
 } info_disco_t;
 
 #define DISCOS_MAXIMO 8
+
+/* espelho de info_rede_t (src/include/rede.h): layout identico */
+typedef struct {
+    int  presente;
+    u8   mac[6];
+    u32  ip;
+    u32  mascara;
+    u32  gateway;
+    u32  rx_pacotes;
+    u32  tx_pacotes;
+    u32  rx_bytes;
+    u32  tx_bytes;
+    u32  falhas_tx;
+    u32  arp;
+    u32  icmp;
+    u32  udp;
+    u32  tcp;
+} info_rede_t;
+
+/* espelho de pacote_atualizacao_t (src/include/vfs.h): layout identico */
+typedef struct {
+    char nome[64];
+    u32  tamanho;
+    u32  origem; /* 0=disco, 1=ISO (memoria) */
+} pacote_atualizacao_t;
+
+#define ATUALIZACOES_MAXIMO 16
 
 static int syscall(u32 num, u32 a1, u32 a2, u32 a3)
 {
@@ -216,12 +251,202 @@ static void comando_instalar(void)
     }
 }
 
+static void imprimir_ip(u32 ip)
+{
+    print_numero((ip >> 24) & 0xFF); print(".");
+    print_numero((ip >> 16) & 0xFF); print(".");
+    print_numero((ip >> 8) & 0xFF); print(".");
+    print_numero(ip & 0xFF);
+}
+
+static void imprimir_mac(const u8 *mac)
+{
+    static const char hex[] = "0123456789abcdef";
+    int i;
+    for (i = 0; i < 6; i++) {
+        char s[3];
+        s[0] = hex[(mac[i] >> 4) & 0xF];
+        s[1] = hex[mac[i] & 0xF];
+        s[2] = 0;
+        if (i) print(":");
+        print(s);
+    }
+}
+
+/* Converte "a.b.c.d" para a<<24|b<<16|c<<8|d. Retorna 1 se valido. */
+static int analisar_ipv4(const char *texto, u32 *ip)
+{
+    u32 valor = 0;
+    int parte;
+    for (parte = 0; parte < 4; parte++) {
+        u32 octeto = 0;
+        int digitos = 0;
+        while (*texto >= '0' && *texto <= '9') {
+            octeto = octeto * 10 + (u32)(*texto - '0');
+            if (octeto > 255) return 0;
+            texto++;
+            digitos++;
+        }
+        if (!digitos) return 0;
+        valor = (valor << 8) | octeto;
+        if (parte < 3) {
+            if (*texto != '.') return 0;
+            texto++;
+        }
+    }
+    if (*texto) return 0;
+    *ip = valor;
+    return 1;
+}
+
+static void comando_rede(void)
+{
+    info_rede_t info;
+    if (syscall(SYS_REDE_INFO, (u32)&info, 0, 0) != 0) {
+        print("Rede indisponivel.\n");
+        return;
+    }
+    if (!info.presente) {
+        print("Rede: nenhuma placa e1000 encontrada.\n");
+        return;
+    }
+    print("Rede (e1000):\n  MAC: ");
+    imprimir_mac(info.mac);
+    print("\n  IP: ");
+    imprimir_ip(info.ip);
+    print("  Mascara: ");
+    imprimir_ip(info.mascara);
+    print("\n  Gateway: ");
+    imprimir_ip(info.gateway);
+    print("\n  Pacotes RX: ");
+    print_numero(info.rx_pacotes);
+    print(" (");
+    print_numero(info.rx_bytes);
+    print(" bytes)  TX: ");
+    print_numero(info.tx_pacotes);
+    print(" (");
+    print_numero(info.tx_bytes);
+    print(" bytes)\n  Falhas de TX: ");
+    print_numero(info.falhas_tx);
+    print("\n  ARP/ICMP/UDP/TCP: ");
+    print_numero(info.arp);
+    print("/");
+    print_numero(info.icmp);
+    print("/");
+    print_numero(info.udp);
+    print("/");
+    print_numero(info.tcp);
+    print("\n");
+}
+
+static void comando_ping(const char *nome)
+{
+    u32 ip;
+    int r;
+    if (!analisar_ipv4(nome, &ip)) {
+        print("Uso: ping <ip>  (ex.: ping 10.0.2.2)\n");
+        return;
+    }
+    print("Ping ");
+    imprimir_ip(ip);
+    print(" ...\n");
+    r = syscall(SYS_PING, ip, 3000, 0);
+    if (r >= 0) {
+        print("Resposta de ");
+        imprimir_ip(ip);
+        print(" em ");
+        print_numero((u32)r);
+        print(" ms\n");
+    } else {
+        print("Sem resposta de ");
+        imprimir_ip(ip);
+        print(" (tempo esgotado)\n");
+    }
+}
+
+/* Converte decimal simples; retorna -1 se nao for so digitos. */
+static int analisar_numero(const char *texto)
+{
+    int valor = 0;
+    if (!*texto) return -1;
+    for (; *texto; texto++) {
+        if (*texto < '0' || *texto > '9') return -1;
+        valor = valor * 10 + (*texto - '0');
+        if (valor > 100000) return -1;
+    }
+    return valor;
+}
+
+static void comando_atualizar(void)
+{
+    pacote_atualizacao_t pacotes[ATUALIZACOES_MAXIMO];
+    int total = syscall(SYS_LISTAR_ATUALIZACOES, (u32)pacotes,
+                        ATUALIZACOES_MAXIMO, 0);
+    if (total < 0) {
+        print("Atualizacoes indisponiveis (nenhum disco montado).\n");
+        print("Rode formatar disco <nome> e instalar primeiro.\n");
+        return;
+    }
+    if (!total) {
+        print("Nenhum pacote de atualizacao encontrado em /atualizacao.\n");
+        print("Rode instalar primeiro para copiar o pacote desta compilacao para o disco.\n");
+        return;
+    }
+    print("Pacotes de atualizacao disponiveis:\n");
+    int i;
+    for (i = 0; i < total; i++) {
+        print_numero((u32)(i + 1));
+        print(" - ");
+        print(pacotes[i].nome);
+        print(" (");
+        print_numero(pacotes[i].tamanho);
+        print(" bytes)");
+        if (pacotes[i].origem == 1) print(" [ISO]");
+        print("\n");
+    }
+    char resposta[32];
+    print("Qual pacote deseja instalar? (numero + Enter, ou Enter para cancelar): ");
+    ler_linha(resposta, sizeof(resposta), 0);
+    if (!resposta[0]) {
+        print("Atualizacao cancelada.\n");
+        return;
+    }
+    int numero = analisar_numero(resposta);
+    if (numero < 1 || numero > total) {
+        print("Numero invalido. Atualizacao cancelada.\n");
+        return;
+    }
+    print("Instalando ");
+    print(pacotes[numero - 1].nome);
+    print(" ...\n");
+    int r = syscall(SYS_APLICAR_ATUALIZACAO,
+                    (u32)pacotes[numero - 1].nome, pacotes[numero - 1].origem, 0);
+    if (r != 0) {
+        print("Falha ao instalar o pacote (erro ");
+        print_numero((u32)(-r));
+        print(").\n");
+        return;
+    }
+    print("Pacote instalado com sucesso.\n");
+    print("Reiniciar agora? Digite s e aperte Enter para reiniciar, ou Enter para sair sem reiniciar: ");
+    ler_linha(resposta, sizeof(resposta), 0);
+    if (texto_igual(resposta, "s") || texto_igual(resposta, "S")) {
+        print("Reiniciando...\n");
+        syscall(SYS_REINICIAR, 0, 0, 0);
+        return;
+    }
+    print("Atualizacao instalada. Reinicie manualmente quando quiser para usar a nova versao.\n");
+}
+
 static void comando_ajuda(void)
 {
     print("Comandos disponiveis:\n");
     print("  discos                  lista os discos disponiveis, com nome\n");
     print("  formatar disco <nome>   formata o disco em Ultra (vazio, sem arquivos)\n");
     print("  instalar                instala o sistema no disco Ultra (pede confirmacao)\n");
+    print("  rede                    mostra MAC, IP, gateway e contadores da rede\n");
+    print("  ping <ip>               envia eco ICMP para um IP (ex.: ping 10.0.2.2)\n");
+    print("  atualizar               lista os pacotes e instala o numero escolhido\n");
     print("  ajuda                   mostra esta lista\n");
 }
 
@@ -235,6 +460,7 @@ void _start(void)
     for (;;) {
         ler_linha(linha, sizeof(linha), "Mailos:/> ");
         extrair_palavra(linha, 0, palavra1, sizeof(palavra1));
+        extrair_palavra(linha, 1, palavra2, sizeof(palavra2));
         if (!palavra1[0]) continue;
 
         if (texto_igual(palavra1, "discos")) {
@@ -249,6 +475,12 @@ void _start(void)
             }
         } else if (texto_igual(palavra1, "instalar")) {
             comando_instalar();
+        } else if (texto_igual(palavra1, "rede")) {
+            comando_rede();
+        } else if (texto_igual(palavra1, "ping")) {
+            comando_ping(palavra2);
+        } else if (texto_igual(palavra1, "atualizar")) {
+            comando_atualizar();
         } else if (texto_igual(palavra1, "ajuda")) {
             comando_ajuda();
         } else {

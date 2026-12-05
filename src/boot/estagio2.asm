@@ -13,6 +13,9 @@ MEM_MAP           equ 0x5000       ; magia + quantidade + entradas E820
 SHELL_INFO        equ 0x4FF8       ; tamanho do shell de usuario carregado
 SHELL_LOAD_SEG    equ 0x8000       ; 0x00080000 fisico (fora do nucleo)
 SHELL_LOAD        equ 0x00080000
+PACOTE_INFO       equ 0x4FE0       ; tamanho do pacote .auto da ISO carregado
+PACOTE_LOAD_SEG   equ 0x4800       ; 0x00048000 fisico (apos o BSS do nucleo, antes do shell)
+PACOTE_MAX        equ 0x38000      ; ate 0x80000 (inicio do shell)
 VIDEO_INFO        equ 0x6000       ; informacoes VBE
 BOOT_STACK        equ 0x7000
 
@@ -35,6 +38,7 @@ inicio:
     call obter_mapa_memoria
     call carregar_nucleo
     call carregar_shell
+    call carregar_pacote
     call configurar_video
     call entrar_protegido
 
@@ -322,8 +326,60 @@ carregar_shell:
 .fim:
     ret
 
+; ---------------------------------------------------------------------------
+; Le o pacote de atualizacao (/ATUALIZA/0_6_2026.AUT no ISO9660 primario,
+; nomes truncados 8.3) para 0x00200000. Guarda tamanho em PACOTE_INFO.
+; Assim o comando "atualizar" enxerga o pacote da propria ISO mesmo com
+; um disco antigo sem a pasta atualizacao. Nao falha o boot se ausente.
+; ---------------------------------------------------------------------------
+carregar_pacote:
+    mov dword [PACOTE_INFO], 0
+    mov eax, 16
+    mov si, CD_BUF_SEG
+    xor di, di
+    call cd_ler_setor
+    jc .fim
+    mov eax, [CD_BUF + 156 + 2]
+    mov ecx, [CD_BUF + 156 + 10]
+    mov esi, nome_pasta_pacote
+    call iso9660_buscar              ; -> /ATUALIZA
+    jc .fim
+    mov esi, nome_pacote_iso
+    call iso9660_buscar              ; -> 0_6_2026.AUT (pacote atual)
+    jc .fim
+    cmp ecx, PACOTE_MAX
+    ja .fim
+    test ecx, ecx
+    jz .fim
+    mov [PACOTE_INFO], ecx           ; tamanho em bytes
+    mov dword [k_nucleo_lba], eax    ; reusa k_*
+    add ecx, CD_SETOR - 1
+    shr ecx, 11
+    mov dword [k_restantes], ecx
+    mov word [k_dest_seg], PACOTE_LOAD_SEG
+.ler_setor:
+    cmp dword [k_restantes], 0
+    je .ok
+    mov eax, [k_nucleo_lba]
+    mov si, [k_dest_seg]
+    xor di, di
+    call cd_ler_setor
+    jnc .proximo
+    mov dword [PACOTE_INFO], 0
+    jmp .fim
+.proximo:
+    add word [k_dest_seg], CD_SETOR / 16
+    inc dword [k_nucleo_lba]
+    dec dword [k_restantes]
+    jmp .ler_setor
+.ok:
+.fim:
+    ret
+
 nome_bin      db "USR", 0
 nome_shell    db "SHELL.USR", 0
+nome_pasta_pacote db "ATUALIZA", 0
+nome_pacote_iso   db "0_6_2026.AUT", 0
 
 ; ---------------------------------------------------------------------------
 ; VBE 1024x768x32 (fallback 640x480x32; senao modo texto 80x25)

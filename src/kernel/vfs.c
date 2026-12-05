@@ -585,6 +585,106 @@ static int instalar_arquivo(const char *caminho, const u8 *origem, u32 tamanho)
     return 1;
 }
 
+/* ------------------------------------------------------------------ */
+/* Pacote de atualizacao (.auto): o "instalar" regenera no disco o     */
+/* mesmo tar ustar que o compilar.sh gera na ISO/projeto, a partir     */
+/* dos arquivos em memoria e embutidos. A leitura/aplicacao do pacote  */
+/* esta em vfs_aplicar_pacote logo abaixo (comando "atualizar").       */
+/* ------------------------------------------------------------------ */
+
+static int escrever_tudo(int fd, const u8 *dados, u32 tamanho)
+{
+    u32 deslocamento = 0;
+    while (deslocamento < tamanho) {
+        u32 lote = tamanho - deslocamento;
+        if (lote > TAMANHO_SETOR) lote = TAMANHO_SETOR;
+        int escrito = vfs_escrever(fd, dados + deslocamento, lote);
+        if (escrito <= 0) return 0;
+        deslocamento += (u32)escrito;
+    }
+    return 1;
+}
+
+static void tar_campo_octal(u8 *destino, u32 largura, u32 valor)
+{
+    destino[largura - 1] = 0;
+    for (int i = (int)largura - 2; i >= 0; i--) {
+        destino[i] = (u8)('0' + (valor & 7u));
+        valor >>= 3;
+    }
+}
+
+static int tar_adicionar(int fd, const char *nome, const u8 *dados, u32 tamanho)
+{
+    u8 cabecalho[512];
+    u32 nome_tam = (u32)strlen(nome);
+    if (nome_tam == 0 || nome_tam > 100) return 0;
+    memset(cabecalho, 0, sizeof(cabecalho));
+    memcpy(cabecalho, nome, nome_tam);
+    tar_campo_octal(cabecalho + 100, 8, 0644);  /* modo */
+    tar_campo_octal(cabecalho + 108, 8, 0);     /* uid */
+    tar_campo_octal(cabecalho + 116, 8, 0);     /* gid */
+    tar_campo_octal(cabecalho + 124, 12, tamanho);
+    tar_campo_octal(cabecalho + 136, 12, 0);    /* mtime (deterministico) */
+    memset(cabecalho + 148, ' ', 8);            /* soma de verificacao */
+    cabecalho[156] = '0';                       /* tipo: arquivo regular */
+    memcpy(cabecalho + 257, "ustar", 5);
+    memcpy(cabecalho + 263, "00", 2);
+    tar_campo_octal(cabecalho + 329, 8, 0);     /* devmajor */
+    tar_campo_octal(cabecalho + 337, 8, 0);     /* devminor */
+    u32 soma = 0;
+    for (u32 i = 0; i < sizeof(cabecalho); i++) soma += cabecalho[i];
+    for (int i = 5; i >= 0; i--) {
+        cabecalho[148 + i] = (u8)('0' + (soma & 7u));
+        soma >>= 3;
+    }
+    cabecalho[154] = 0;
+    cabecalho[155] = ' ';
+    if (!escrever_tudo(fd, cabecalho, sizeof(cabecalho))) return 0;
+    if (tamanho && !escrever_tudo(fd, dados, tamanho)) return 0;
+    u32 resto = tamanho % 512u;
+    if (resto) {
+        u8 zeros[512];
+        memset(zeros, 0, sizeof(zeros));
+        if (!escrever_tudo(fd, zeros, 512u - resto)) return 0;
+    }
+    return 1;
+}
+
+static int instalar_pacote(const char *caminho, const u8 *nucleo, u32 tam_nucleo,
+                           const u8 *shell, u32 tam_shell)
+{
+    extern const u8 pacote_manifesto[], pacote_manifesto_fim[];
+    extern const u8 gere_atua[], gere_atua_fim[];
+    extern const u8 fonte_mailos_12x24[];
+    extern const u8 disco_inimin[], disco_inimin_fim[];
+    extern const u8 disco_inicio[], disco_inicio_fim[];
+    if (vfs_existe(caminho)) vfs_remover(caminho);
+    if (!vfs_criar(caminho, VFS_TIPO_ARQUIVO)) return 0;
+    int fd = vfs_abrir(caminho, VFS_ESCREVER);
+    if (fd < 0) return 0;
+    int ok =
+        tar_adicionar(fd, "manifesto.txt", pacote_manifesto,
+                      (u32)(pacote_manifesto_fim - pacote_manifesto)) &&
+        tar_adicionar(fd, "nucleo/mailos.krn", nucleo, tam_nucleo) &&
+        tar_adicionar(fd, "usr/shell.usr", shell, tam_shell) &&
+        tar_adicionar(fd, "atualização/gere.atua", gere_atua,
+                      (u32)(gere_atua_fim - gere_atua)) &&
+        tar_adicionar(fd, "fontes/mailos-12x24.fnt", fonte_mailos_12x24,
+                      256u * 24u * 2u) &&
+        tar_adicionar(fd, "disco/inimin.disk", disco_inimin,
+                      (u32)(disco_inimin_fim - disco_inimin)) &&
+        tar_adicionar(fd, "disco/inicio.disk", disco_inicio,
+                      (u32)(disco_inicio_fim - disco_inicio));
+    if (ok) {
+        u8 zeros[1024];
+        memset(zeros, 0, sizeof(zeros));
+        ok = escrever_tudo(fd, zeros, sizeof(zeros));
+    }
+    vfs_fechar(fd);
+    return ok;
+}
+
 int vfs_instalar_sistema(const char *nome)
 {
     if (!vfs_pronto || !disco_montado_global || !nome) return -1;
@@ -616,11 +716,11 @@ int vfs_instalar_sistema(const char *nome)
 
     /* estrutura de pastas do disco igual a da ISO, sem a pasta iso/ (o boot
      * do CD fica so na ISO, nao vai para o disco): nucleo/, usr/, fontes/,
-     * disco/ e docs/ */
+     * disco/, docs/ e atualização/ (gerenciador + pacote .auto) */
     if (vfs_existe("/mailos.krn")) vfs_remover("/mailos.krn");
     if (vfs_existe("/shell.usr")) vfs_remover("/shell.usr");
     static const char *const pastas[] = {
-        "/nucleo", "/usr", "/fontes", "/disco", "/docs"
+        "/nucleo", "/usr", "/fontes", "/disco", "/docs", "/atualização"
     };
     for (u32 i = 0; i < sizeof(pastas) / sizeof(pastas[0]); i++) {
         if (!vfs_existe(pastas[i]) &&
@@ -630,10 +730,10 @@ int vfs_instalar_sistema(const char *nome)
     }
 
     static const char leia_me[] =
-        "MAILOS BETA v0.1 - CONSTRUCAO 0.5.2026\n"
+        "MAILOS BETA v0.1 - CONSTRUCAO 0.6.2026\n"
         "Sistema operacional independente para arquitetura x86 (32 bits).\n"
         "Disco inicializavel com a mesma estrutura de pastas da ISO:\n"
-        "  nucleo/   usr/   fontes/   disco/   docs/\n"
+        "  nucleo/   usr/   fontes/   disco/   docs/   atualização/\n"
         "O setor 0 (inimin.disk) e os blocos reservados iniciam o sistema sem a ISO.\n";
 
     if (!instalar_arquivo("/nucleo/mailos.krn",
@@ -649,6 +749,404 @@ int vfs_instalar_sistema(const char *nome)
     if (!instalar_arquivo("/docs/LEIAME.TXT",
                           (const u8 *)leia_me, (u32)strlen(leia_me))) return -2;
 
+    /* pasta de atualizacao no disco: o gerenciador e o pacote .auto (tar
+     * regenerado aqui com os mesmos arquivos que o compilar.sh colocou
+     * na ISO) */
+    extern const u8 gere_atua[], gere_atua_fim[];
+    extern const u8 pacote_nome[], pacote_nome_fim[];
+    if (!instalar_arquivo("/atualização/gere.atua", gere_atua,
+                          (u32)(gere_atua_fim - gere_atua))) return -2;
+    char caminho_pacote[64];
+    char nome_pacote[32];
+    u32 tam_nome = (u32)(pacote_nome_fim - pacote_nome);
+    if (!tam_nome || tam_nome >= sizeof(nome_pacote)) return -2;
+    memcpy(nome_pacote, pacote_nome, tam_nome);
+    nome_pacote[tam_nome] = 0;
+    strcpy(caminho_pacote, "/atualização/");
+    strcat(caminho_pacote, nome_pacote);
+    if (!instalar_pacote(caminho_pacote,
+                         (const u8 *)SISTEMA_NUCLEO_ENDERECO, tamanho_nucleo,
+                         (const u8 *)SISTEMA_SHELL_ENDERECO, tamanho_shell)) return -2;
+    console_printf("Atualizacao no disco: /atualização/gere.atua e %s\n",
+                   caminho_pacote);
+
+    vfs_sincronizar();
+    return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* Gerenciador de atualizacoes: listar e aplicar pacotes .auto         */
+/* ------------------------------------------------------------------ */
+
+static int nome_eh_pacote(const char *nome)
+{
+    u32 tam = (u32)strlen(nome);
+    return tam > 5 && strcmp(nome + tam - 5, ".auto") == 0;
+}
+
+#define PACOTE_ISO_ENDERECO 0x00048000u
+#define PACOTE_ISO_MAX      0x00038000u
+#define PACOTE_ISO_INFO     0x00004FE0u /* tamanho gravado pelo bootloader da ISO */
+
+int vfs_listar_pacotes(pacote_atualizacao_t *saida, u32 maximo)
+{
+    if (!vfs_pronto || !disco_montado_global || !saida || !maximo) return -1;
+    u32 qtd = 0;
+    u32 diretorio, tipo;
+    if (resolver("/atualização", &diretorio, &tipo) && tipo == VFS_TIPO_DIR) {
+        inode_ultra_t info;
+        if (ultra_ler_inode(diretorio, &info)) {
+            u32 total = info.tamanho / ULTRA_TAMANHO_ENTRADA;
+            for (u32 i = 0; i < total && qtd < maximo; i++) {
+                entrada_ultra_t entrada;
+                if (!ultra_listar(diretorio, i, &entrada) || !entrada.inode) continue;
+                if (entrada.tipo != VFS_TIPO_ARQUIVO) continue;
+                entrada.nome[sizeof(entrada.nome) - 1] = 0;
+                if (!nome_eh_pacote(entrada.nome)) continue;
+                inode_ultra_t arquivo;
+                if (!ultra_ler_inode(entrada.inode, &arquivo)) continue;
+                memset(&saida[qtd], 0, sizeof(saida[qtd]));
+                strncpy(saida[qtd].nome, entrada.nome, sizeof(saida[qtd].nome) - 1);
+                saida[qtd].tamanho = arquivo.tamanho;
+                saida[qtd].origem = PACOTE_ORIGEM_DISCO;
+                qtd++;
+            }
+        }
+    }
+    /* Pacote da propria ISO (carregado em memoria pelo bootloader quando
+     * o boot veio do CD): entra na lista se nao for o mesmo do disco. */
+    {
+        extern const u8 pacote_nome[], pacote_nome_fim[];
+        u32 tam_iso = *(volatile u32 *)PACOTE_ISO_INFO;
+        if (tam_iso >= 1024 && tam_iso <= PACOTE_ISO_MAX &&
+            memcmp((const u8 *)(PACOTE_ISO_ENDERECO + 257), "ustar", 5) == 0) {
+            char nome_iso[64];
+            u32 tam_nome = (u32)(pacote_nome_fim - pacote_nome);
+            if (tam_nome && tam_nome < sizeof(nome_iso)) {
+                memcpy(nome_iso, pacote_nome, tam_nome);
+                nome_iso[tam_nome] = 0;
+                int ja_existe = 0;
+                for (u32 i = 0; i < qtd; i++) {
+                    if (strcmp(saida[i].nome, nome_iso) == 0) { ja_existe = 1; break; }
+                }
+                if (!ja_existe && qtd < maximo) {
+                    memset(&saida[qtd], 0, sizeof(saida[qtd]));
+                    strcpy(saida[qtd].nome, nome_iso);
+                    saida[qtd].tamanho = tam_iso;
+                    saida[qtd].origem = PACOTE_ORIGEM_ISO;
+                    qtd++;
+                }
+            }
+        }
+    }
+    /* ordena por nome (a data/letra do pacote vem no nome) */
+    for (u32 i = 0; i < qtd; i++) {
+        for (u32 j = i + 1; j < qtd; j++) {
+            if (strcmp(saida[j].nome, saida[i].nome) < 0) {
+                pacote_atualizacao_t tmp = saida[i];
+                saida[i] = saida[j];
+                saida[j] = tmp;
+            }
+        }
+    }
+    return (int)qtd;
+}
+
+typedef struct {
+    char nome[101];
+    u32 tamanho;
+} entrada_tar_t;
+
+/* Fonte do tar: arquivo .auto no disco (fd) ou pacote da ISO em memoria */
+typedef struct {
+    int fd;
+    const u8 *mem;
+    u32 mem_tam;
+    u32 mem_pos;
+} fonte_tar_t;
+
+static int fonte_ler_tudo(fonte_tar_t *f, u8 *destino, u32 tamanho)
+{
+    if (f->mem) {
+        if (f->mem_pos + tamanho > f->mem_tam) return 0;
+        memcpy(destino, f->mem + f->mem_pos, tamanho);
+        f->mem_pos += tamanho;
+        return 1;
+    }
+    u32 off = 0;
+    while (off < tamanho) {
+        int lido = vfs_ler(f->fd, destino + off, tamanho - off);
+        if (lido <= 0) return 0;
+        off += (u32)lido;
+    }
+    return 1;
+}
+
+/* le ate tamanho bytes; retorna quantos leu (0=EOF limpo) ou -1 */
+static int fonte_ler_ate(fonte_tar_t *f, u8 *destino, u32 tamanho)
+{
+    if (f->mem) {
+        u32 disponivel = f->mem_tam - f->mem_pos;
+        u32 n = disponivel < tamanho ? disponivel : tamanho;
+        memcpy(destino, f->mem + f->mem_pos, n);
+        f->mem_pos += n;
+        return (int)n;
+    }
+    u32 off = 0;
+    while (off < tamanho) {
+        int lido = vfs_ler(f->fd, destino + off, tamanho - off);
+        if (lido < 0) return -1;
+        if (lido == 0) break;
+        off += (u32)lido;
+    }
+    return (int)off;
+}
+
+static int fonte_pular_bytes(fonte_tar_t *f, u32 quantidade)
+{
+    if (f->mem) {
+        if (f->mem_pos + quantidade > f->mem_tam) return 0;
+        f->mem_pos += quantidade;
+        return 1;
+    }
+    u8 buffer[512];
+    while (quantidade) {
+        u32 lote = quantidade < sizeof(buffer) ? quantidade : sizeof(buffer);
+        if (!fonte_ler_tudo(f, buffer, lote)) return 0;
+        quantidade -= lote;
+    }
+    return 1;
+}
+
+static int fonte_abrir_pacote(const char *caminho, u32 origem, fonte_tar_t *f)
+{
+    memset(f, 0, sizeof(*f));
+    f->fd = -1;
+    if (origem == PACOTE_ORIGEM_ISO) {
+        u32 tam = *(volatile u32 *)PACOTE_ISO_INFO;
+        if (!tam || tam > PACOTE_ISO_MAX) return 0;
+        f->mem = (const u8 *)PACOTE_ISO_ENDERECO;
+        f->mem_tam = tam;
+        return 1;
+    }
+    if (!vfs_existe(caminho)) return 0;
+    f->fd = vfs_abrir(caminho, VFS_LER);
+    return f->fd >= 0;
+}
+
+static void fonte_fechar(fonte_tar_t *f)
+{
+    if (f->fd >= 0) vfs_fechar(f->fd);
+    f->fd = -1;
+}
+
+static u32 tar_ler_octal(const u8 *campo, u32 largura)
+{
+    u32 valor = 0;
+    for (u32 i = 0; i < largura; i++) {
+        u8 c = campo[i];
+        if (c == 0 || c == ' ') break;
+        if (c < '0' || c > '7') break;
+        valor = valor * 8u + (u32)(c - '0');
+    }
+    return valor;
+}
+
+/* 1=entrada lida, 0=fim (blocos zerados ou EOF limpo), -1=invalido/truncado */
+static int tar_ler_cabecalho(fonte_tar_t *f, entrada_tar_t *entrada)
+{
+    u8 cabecalho[512];
+    int lidos = fonte_ler_ate(f, cabecalho, sizeof(cabecalho));
+    if (lidos < 0) return -1;
+    if (lidos == 0) return 0;
+    if (lidos < (int)sizeof(cabecalho)) return -1;
+    int zerado = 1;
+    for (u32 i = 0; i < sizeof(cabecalho); i++) {
+        if (cabecalho[i]) { zerado = 0; break; }
+    }
+    if (zerado) return 0;
+    if (memcmp(cabecalho + 257, "ustar", 5) != 0) return -1;
+    if (cabecalho[156] != 0 && cabecalho[156] != '0') return -1;
+    u32 soma = 0;
+    for (u32 i = 0; i < sizeof(cabecalho); i++)
+        soma += (i >= 148 && i < 156) ? (u32)' ' : cabecalho[i];
+    if (soma != tar_ler_octal(cabecalho + 148, 8)) return -1;
+    memset(entrada, 0, sizeof(*entrada));
+    memcpy(entrada->nome, cabecalho, 100);
+    entrada->tamanho = tar_ler_octal(cabecalho + 124, 12);
+    if (entrada->tamanho > ULTRA_BOOT_NUCLEO_MAX * TAMANHO_SETOR) return -1;
+    return 1;
+}
+
+static int tar_pular_entrada(fonte_tar_t *f, u32 tamanho)
+{
+    u32 resto = (512u - (tamanho % 512u)) % 512u;
+    return fonte_pular_bytes(f, tamanho) && fonte_pular_bytes(f, resto);
+}
+
+static const char *destino_do_pacote(const char *nome)
+{
+    if (strcmp(nome, "nucleo/mailos.krn") == 0) return "/nucleo/mailos.krn";
+    if (strcmp(nome, "usr/shell.usr") == 0) return "/usr/shell.usr";
+    if (strcmp(nome, "atualização/gere.atua") == 0) return "/atualização/gere.atua";
+    if (strcmp(nome, "fontes/mailos-12x24.fnt") == 0) return "/fontes/mailos-12x24.fnt";
+    if (strcmp(nome, "disco/inimin.disk") == 0) return "/disco/inimin.disk";
+    if (strcmp(nome, "disco/inicio.disk") == 0) return "/disco/inicio.disk";
+    return NULL; /* manifesto.txt e desconhecidos: nao sao copiados */
+}
+
+#define PACOTE_VIU_INIMIN  0x01
+#define PACOTE_VIU_INICIO  0x02
+#define PACOTE_VIU_NUCLEO  0x04
+#define PACOTE_VIU_SHELL   0x08
+#define PACOTE_VIU_BOOT    0x0F
+
+static int pacote_entrada_boot(const char *nome, u32 tamanho, int *qual)
+{
+    /* qual: 1=inimin.disk 2=inicio.disk 3=mailos.krn 4=shell.usr; 0=outra */
+    *qual = 0;
+    if (strcmp(nome, "disco/inimin.disk") == 0) {
+        if (tamanho != TAMANHO_SETOR) return 0;
+        *qual = 1; return PACOTE_VIU_INIMIN;
+    }
+    if (strcmp(nome, "disco/inicio.disk") == 0) {
+        if (tamanho == 0 || tamanho > ULTRA_BOOT_ESTAGIO2_SETORES * TAMANHO_SETOR) return 0;
+        *qual = 2; return PACOTE_VIU_INICIO;
+    }
+    if (strcmp(nome, "nucleo/mailos.krn") == 0) {
+        if (tamanho == 0 || tamanho > ULTRA_BOOT_NUCLEO_MAX * TAMANHO_SETOR) return 0;
+        *qual = 3; return PACOTE_VIU_NUCLEO;
+    }
+    if (strcmp(nome, "usr/shell.usr") == 0) {
+        if (tamanho == 0 || tamanho > ULTRA_BOOT_SHELL_MAX * TAMANHO_SETOR) return 0;
+        *qual = 4; return PACOTE_VIU_SHELL;
+    }
+    return 0;
+}
+
+int vfs_aplicar_pacote(const char *nome, u32 origem)
+{
+    if (!vfs_pronto || !disco_montado_global || !nome || !*nome) return -1;
+    if (strchr(nome, '/') || !nome_eh_pacote(nome)) return -1;
+    char caminho[80];
+    if (strlen(nome) + 16 >= sizeof(caminho)) return -1;
+    strcpy(caminho, "/atualização/");
+    strcat(caminho, nome);
+
+    /* passada 1: valida o tar inteiro e as entradas de boot, sem escrever */
+    fonte_tar_t fonte;
+    if (!fonte_abrir_pacote(caminho, origem, &fonte)) return -1;
+    int vistos = 0;
+    int valido = 1;
+    for (;;) {
+        entrada_tar_t entrada;
+        int r = tar_ler_cabecalho(&fonte, &entrada);
+        if (r < 0) { valido = 0; break; }
+        if (r == 0) break;
+        int qual;
+        int mascara = pacote_entrada_boot(entrada.nome, entrada.tamanho, &qual);
+        int eh_boot =
+            strcmp(entrada.nome, "disco/inimin.disk") == 0 ||
+            strcmp(entrada.nome, "disco/inicio.disk") == 0 ||
+            strcmp(entrada.nome, "nucleo/mailos.krn") == 0 ||
+            strcmp(entrada.nome, "usr/shell.usr") == 0;
+        if (eh_boot && !mascara) { valido = 0; break; } /* tamanho fora do limite de boot */
+        vistos |= mascara;
+        if (!tar_pular_entrada(&fonte, entrada.tamanho)) { valido = 0; break; }
+    }
+    fonte_fechar(&fonte);
+    if (!valido || vistos != PACOTE_VIU_BOOT) return -2;
+
+    /* pastas de destino (mesmas do instalar) */
+    static const char *const pastas[] = {
+        "/nucleo", "/usr", "/fontes", "/disco", "/docs", "/atualização"
+    };
+    for (u32 i = 0; i < sizeof(pastas) / sizeof(pastas[0]); i++) {
+        if (!vfs_existe(pastas[i]) && !vfs_criar(pastas[i], VFS_TIPO_DIR))
+            return -3;
+    }
+
+    /* passada 2: substitui os arquivos e captura as imagens de boot */
+    u8 *buf_inimin = NULL, *buf_inicio = NULL, *buf_nucleo = NULL, *buf_shell = NULL;
+    u32 tam_inimin = 0, tam_inicio = 0, tam_nucleo = 0, tam_shell = 0;
+    int ok = 1;
+    if (!fonte_abrir_pacote(caminho, origem, &fonte)) return -3;
+    for (;;) {
+        entrada_tar_t entrada;
+        int r = tar_ler_cabecalho(&fonte, &entrada);
+        if (r < 0) { ok = 0; break; }
+        if (r == 0) break;
+        const char *destino = destino_do_pacote(entrada.nome);
+        int qual;
+        pacote_entrada_boot(entrada.nome, entrada.tamanho, &qual);
+        u8 **captura = NULL;
+        u32 *tam_captura = NULL;
+        if (qual == 1) { captura = &buf_inimin; tam_captura = &tam_inimin; }
+        else if (qual == 2) { captura = &buf_inicio; tam_captura = &tam_inicio; }
+        else if (qual == 3) { captura = &buf_nucleo; tam_captura = &tam_nucleo; }
+        else if (qual == 4) { captura = &buf_shell; tam_captura = &tam_shell; }
+        if (!destino && !captura) {
+            if (!tar_pular_entrada(&fonte, entrada.tamanho)) { ok = 0; break; }
+            continue;
+        }
+        if (captura) {
+            if (*captura) kfree(*captura);
+            *captura = (u8 *)kmalloc(entrada.tamanho ? entrada.tamanho : 1);
+            if (!*captura) { ok = 0; break; }
+            *tam_captura = entrada.tamanho;
+        }
+        int saida = -1;
+        if (destino) {
+            if (vfs_existe(destino)) vfs_remover(destino);
+            if (!vfs_criar(destino, VFS_TIPO_ARQUIVO)) { ok = 0; break; }
+            saida = vfs_abrir(destino, VFS_ESCREVER);
+            if (saida < 0) { ok = 0; break; }
+        }
+        u8 buffer[512];
+        u32 restante = entrada.tamanho;
+        u32 capturados = 0;
+        while (restante && ok) {
+            u32 lote = restante < sizeof(buffer) ? restante : sizeof(buffer);
+            if (!fonte_ler_tudo(&fonte, buffer, lote)) { ok = 0; break; }
+            if (saida >= 0 && !escrever_tudo(saida, buffer, lote)) { ok = 0; break; }
+            if (captura) {
+                memcpy(*captura + capturados, buffer, lote);
+                capturados += lote;
+            }
+            restante -= lote;
+        }
+        if (saida >= 0) vfs_fechar(saida);
+        if (!ok) break;
+        u32 resto = (512u - (entrada.tamanho % 512u)) % 512u;
+        if (resto && !fonte_pular_bytes(&fonte, resto)) { ok = 0; break; }
+    }
+    fonte_fechar(&fonte);
+    if (ok && origem == PACOTE_ORIGEM_ISO) {
+        /* veio da ISO: grava a copia do .auto no disco tambem, para ele
+         * continuar disponivel nos proximos boots (pelo disco) */
+        u32 tam_iso = *(volatile u32 *)PACOTE_ISO_INFO;
+        if (vfs_existe(caminho)) vfs_remover(caminho);
+        if (!vfs_criar(caminho, VFS_TIPO_ARQUIVO)) ok = 0;
+        else {
+            int saida = vfs_abrir(caminho, VFS_ESCREVER);
+            if (saida < 0) ok = 0;
+            else {
+                ok = escrever_tudo(saida, (const u8 *)PACOTE_ISO_ENDERECO, tam_iso);
+                vfs_fechar(saida);
+            }
+        }
+    }
+    if (ok && buf_inimin && buf_inicio && buf_nucleo && buf_shell) {
+        ok = ultra_instalar_boot(buf_inimin, tam_inimin, buf_inicio, tam_inicio,
+                                 buf_nucleo, tam_nucleo, buf_shell, tam_shell);
+    } else {
+        ok = 0;
+    }
+    kfree(buf_inimin);
+    kfree(buf_inicio);
+    kfree(buf_nucleo);
+    kfree(buf_shell);
+    if (!ok) return -3;
     vfs_sincronizar();
     return 0;
 }

@@ -14,6 +14,7 @@
 #include "relogio.h"
 #include "energia.h"
 #include "vmm.h"
+#include "rede.h"
 
 static int ponteiro_valido(u32 ponteiro)
 {
@@ -178,6 +179,35 @@ void syscall_despachar(registros_t *r)
                 r->eax = vfs_disco_montado((char *)r->ebx, 16) ? 1 : 0;
             else
                 r->eax = 0;
+            break;
+        case SYS_REDE_INFO:
+            if (ponteiro_escrevivel(r->ebx, sizeof(info_rede_t))) {
+                rede_obter_info((info_rede_t *)r->ebx);
+                r->eax = 0;
+            } else
+                r->eax = (u32)-1;
+            break;
+        case SYS_PING:
+            /* ebx = IP destino (a<<24|b<<16|c<<8|d), ecx = timeout em ms;
+             * retorno em eax: ms ate a resposta ou -1 (sem resposta) */
+            r->eax = (u32)rede_ping(r->ebx, r->ecx ? r->ecx : 3000);
+            break;
+        case SYS_LISTAR_ATUALIZACOES: {
+            u32 maximo = r->ecx > ATUALIZACOES_MAXIMO ? ATUALIZACOES_MAXIMO : r->ecx;
+            if (!maximo ||
+                !ponteiro_escrevivel(r->ebx, maximo * sizeof(pacote_atualizacao_t)))
+                r->eax = (u32)-1;
+            else
+                r->eax = (u32)vfs_listar_pacotes((pacote_atualizacao_t *)r->ebx, maximo);
+            break;
+        }
+        case SYS_APLICAR_ATUALIZACAO:
+            /* ebx = nome do pacote (ex.: "0_6_2026_e.auto"), ecx = origem
+             * (0=disco, 1=ISO em memoria) */
+            if (ponteiro_valido(r->ebx))
+                r->eax = (u32)vfs_aplicar_pacote((const char *)r->ebx, r->ecx);
+            else
+                r->eax = (u32)-1;
             break;
         default:
             r->eax = (u32)-1;

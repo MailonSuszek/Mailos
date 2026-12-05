@@ -33,8 +33,12 @@
 #define E1000_TDLEN  0x3808
 #define E1000_TDH    0x3810
 #define E1000_TDT    0x3818
+#define E1000_TIPG   0x0410
+#define E1000_FCTRL  0x0800
+#define E1000_MTA    0x5200
 #define E1000_RAL0   0x5400
 #define E1000_RAH0   0x5404
+#define E1000_RAH_AV 0x80000000u /* bit AV: endereco valido no RAH0 */
 
 #define E1000_CTRL_RST 0x04000000u
 #define E1000_CTRL_SLU 0x00000040u
@@ -144,6 +148,23 @@ static u32 contador_arp, contador_icmp, contador_udp, contador_tcp;
 static volatile int processando;
 static volatile int ping_recebido;
 static volatile u16 ping_ultima_sequencia;
+static u16 ping_proxima_sequencia = 1;
+
+/* Configuracao IPv4 da interface: comeca nos valores padrao e o DHCP pode
+ * substituir IP/mascara/gateway/DNS (ver rede_dhcp_configurar). */
+static u32 mascara_local = REDE_MASCARA_PADRAO;
+static u32 gateway_local = REDE_GATEWAY_PADRAO;
+static u32 servidor_dns_local;
+static volatile int dhcp_presente;
+static volatile int dhcp_em_andamento;
+static volatile int dhcp_mensagem_tipo; /* 0=nenhuma, 2=OFFER, 5=ACK, 6=NAK */
+static u32 dhcp_xid_atual;
+static volatile u32 dhcp_ip_negociado;
+static volatile u32 dhcp_mascara_negociada;
+static volatile u32 dhcp_gateway_negociado;
+static volatile u32 dhcp_dns_negociado;
+static volatile u32 dhcp_servidor_negociado;
+static volatile u32 dhcp_concessao_segundos;
 
 typedef struct {
     u32 ip;
@@ -154,21 +175,30 @@ typedef struct {
 
 static entrada_arp_t arp_cache[8];
 
+#define TCP_RX_BUFFER 2048
+
 typedef struct {
     int usado;
     int estado;
+    int cliente; /* 1 = conexao iniciada pelo cliente TCP do nucleo */
     u32 ip_remoto;
     u16 porta_remota;
     u16 porta_local;
     u32 sequencia;
+    u32 sequencia_inicial_conexao;
     u32 confirmacao;
     u32 ultimo_uso;
+    u8  rx_buffer[TCP_RX_BUFFER]; /* fila circular (so o cliente le) */
+    u32 rx_inicio;
+    u32 rx_fim;
+    int fim_recebido;
 } conexao_tcp_t;
 
 #define TCP_FECHADO 0
 #define TCP_SIN_RECEBIDO 1
 #define TCP_ESTABELECIDO 2
 #define TCP_FECHANDO 3
+#define TCP_SYN_ENVIADO 4
 
 static conexao_tcp_t conexoes[4];
 static u32 sequencia_inicial;
@@ -357,11 +387,21 @@ static void arp_solicitar(u32 ip)
     enviar_arp(1, difusao, ip);
 }
 
+/* Endereco cujo MAC deve ser resolvido por ARP: o proprio destino quando
+ * esta na sub-rede local; caso contrario, o gateway padrao (roteamento). */
+static u32 endereco_arp_para(u32 destino)
+{
+    if ((destino & mascara_local) == (ip_local & mascara_local))
+        return destino;
+    return gateway_local;
+}
+
 static int enviar_ip(u32 destino, u8 protocolo, const u8 *dados, u32 tamanho)
 {
     u8 mac[6];
-    if (!arp_resolver(destino, mac)) {
-        arp_solicitar(destino);
+    u32 alvo_arp = endereco_arp_para(destino);
+    if (!arp_resolver(alvo_arp, mac)) {
+        arp_solicitar(alvo_arp);
         return 0;
     }
     if (tamanho + 20 + 14 > 1514) return 0;
@@ -447,20 +487,50 @@ static conexao_tcp_t *tcp_obter_conexao(u32 ip, u16 porta_remota)
     return NULL;
 }
 
-static conexao_tcp_t *tcp_nova_conexao(u32 ip, u16 porta_remota, u16 porta_local)
+static conexao_tcp_t *tcp_nova_conexao(u32 ip, u16 porta_remota, u16 porta_local, int cliente)
 {
     for (int i = 0; i < 4; i++) {
         if (!conexoes[i].usado) {
             conexao_tcp_t *c = &conexoes[i];
             memset(c, 0, sizeof(*c));
             c->usado = 1;
-            c->estado = TCP_SIN_RECEBIDO;
+            c->cliente = cliente;
+            c->estado = cliente ? TCP_SYN_ENVIADO : TCP_SIN_RECEBIDO;
             c->ip_remoto = ip;
             c->porta_remota = porta_remota;
             c->porta_local = porta_local;
             c->sequencia = sequencia_inicial + timer_ticks() * 37 + i * 101;
+            c->sequencia_inicial_conexao = c->sequencia;
             c->ultimo_uso = timer_ticks();
             return c;
+        }
+    }
+    return NULL;
+}
+
+/* Fila circular de recepcao das conexoes do cliente TCP. Um slot fica
+ * sempre livre para distinguir fila cheia de fila vazia. */
+static u32 tcp_rx_disponivel(const conexao_tcp_t *c)
+{
+    return (c->rx_fim + TCP_RX_BUFFER - c->rx_inicio) % TCP_RX_BUFFER;
+}
+
+static void tcp_rx_enfileirar(conexao_tcp_t *c, const u8 *dados, u32 tamanho)
+{
+    for (u32 i = 0; i < tamanho; i++) {
+        u32 proximo = (c->rx_fim + 1) % TCP_RX_BUFFER;
+        if (proximo == c->rx_inicio) break; /* cheia: descarta o resto */
+        c->rx_buffer[c->rx_fim] = dados[i];
+        c->rx_fim = proximo;
+    }
+}
+
+static conexao_tcp_t *tcp_obter_cliente(u16 porta_local)
+{
+    for (int i = 0; i < 4; i++) {
+        if (conexoes[i].usado && conexoes[i].cliente &&
+            conexoes[i].porta_local == porta_local) {
+            return &conexoes[i];
         }
     }
     return NULL;
@@ -483,7 +553,7 @@ static void tcp_receber(const u8 *dados, u32 tamanho, u32 ip_origem)
     conexao_tcp_t *c = tcp_obter_conexao(ip_origem, porta_origem);
     if (!c) {
         if (porta_destino != REDE_PORTA_TCP || !(sinalizadores & 0x02)) return;
-        c = tcp_nova_conexao(ip_origem, porta_origem, porta_destino);
+        c = tcp_nova_conexao(ip_origem, porta_origem, porta_destino, 0);
         if (!c) return;
         c->confirmacao = sequencia + 1;
         tcp_enviar(c, 0x12, NULL, 0); /* SYN | ACK */
@@ -495,7 +565,24 @@ static void tcp_receber(const u8 *dados, u32 tamanho, u32 ip_origem)
         c->estado = TCP_FECHADO;
         return;
     }
-    if (sinalizadores & 0x02) { /* SYN repetido */
+    if (c->cliente && c->estado == TCP_SYN_ENVIADO) {
+        /* SYN | ACK esperado em resposta ao nosso SYN */
+        if ((sinalizadores & 0x02) && (sinalizadores & 0x10) &&
+            confirmacao == c->sequencia) {
+            c->confirmacao = sequencia + 1;
+            c->estado = TCP_ESTABELECIDO;
+            tcp_enviar(c, 0x10, NULL, 0); /* ACK */
+            if (!dados_tamanho) return;
+            /* dados junto com o SYN|ACK seguem para o tratamento abaixo */
+        } else {
+            return;
+        }
+    } else if (c->cliente && (sinalizadores & 0x02) &&
+               c->estado == TCP_ESTABELECIDO) {
+        /* SYN|ACK retransmitido pelo par: so reenvia o ACK */
+        tcp_enviar(c, 0x10, NULL, 0);
+        return;
+    } else if (sinalizadores & 0x02) { /* SYN repetido (servidor) */
         c->confirmacao = sequencia + 1;
         c->sequencia = sequencia_inicial + timer_ticks() * 37;
         tcp_enviar(c, 0x12, NULL, 0);
@@ -511,16 +598,29 @@ static void tcp_receber(const u8 *dados, u32 tamanho, u32 ip_origem)
     if (c->estado == TCP_ESTABELECIDO && dados_tamanho > 0) {
         if (sequencia == c->confirmacao) {
             c->confirmacao += dados_tamanho;
-            tcp_enviar(c, 0x18, carga, dados_tamanho); /* PSH | ACK, eco */
+            if (c->cliente) {
+                tcp_rx_enfileirar(c, carga, dados_tamanho);
+                tcp_enviar(c, 0x10, NULL, 0); /* ACK */
+            } else {
+                tcp_enviar(c, 0x18, carga, dados_tamanho); /* PSH | ACK, eco */
+            }
         } else {
             tcp_enviar(c, 0x10, NULL, 0); /* ACK */
         }
     }
     if (sinalizadores & 0x01) { /* FIN */
         c->confirmacao++;
-        tcp_enviar(c, 0x11, NULL, 0); /* FIN | ACK */
-        c->estado = TCP_FECHADO;
-        c->usado = 0;
+        if (c->cliente) {
+            /* Cliente: ACK do FIN e guarda os dados ja recebidos para
+             * leitura; o slot so e liberado em rede_tcp_fechar(). */
+            c->fim_recebido = 1;
+            if (c->estado == TCP_ESTABELECIDO) c->estado = TCP_FECHANDO;
+            tcp_enviar(c, 0x10, NULL, 0); /* ACK */
+        } else {
+            tcp_enviar(c, 0x11, NULL, 0); /* FIN | ACK */
+            c->estado = TCP_FECHADO;
+            c->usado = 0;
+        }
     }
 }
 
@@ -555,6 +655,47 @@ static void processar_icmp(const u8 *dados, u32 tamanho, u32 ip_origem)
     }
 }
 
+static u32 ler32_rede(const u8 *p)
+{
+    return ((u32)p[0] << 24) | ((u32)p[1] << 16) | ((u32)p[2] << 8) | (u32)p[3];
+}
+
+/* Cliente DHCP: recebe OFFER/ACK/NAK (BOOTP) destinados a porta 68. */
+static void processar_dhcp(const u8 *d, u32 tamanho)
+{
+    if (tamanho < 240) return;
+    if (d[0] != 2 || d[1] != 1 || d[2] != 6) return; /* reply, ethernet, 6B */
+    if (ler32_rede(d + 4) != dhcp_xid_atual) return;
+    if (d[236] != 99 || d[237] != 130 || d[238] != 83 || d[239] != 99) return;
+    int tipo = 0;
+    for (u32 i = 240; i < tamanho;) {
+        u8 codigo = d[i];
+        if (codigo == 0) { i++; continue; } /* padding */
+        if (codigo == 255) break;           /* fim das opcoes */
+        if (i + 1 >= tamanho) break;
+        u32 tl = d[i + 1];
+        if (i + 2 + tl > tamanho) break;
+        const u8 *op = d + i + 2;
+        switch (codigo) {
+            case 53: if (tl >= 1) tipo = op[0]; break;
+            case 54: if (tl >= 4) dhcp_servidor_negociado = ler32_rede(op); break;
+            case 1:  if (tl >= 4) dhcp_mascara_negociada = ler32_rede(op); break;
+            case 3:  if (tl >= 4) dhcp_gateway_negociado = ler32_rede(op); break;
+            case 6:  if (tl >= 4) dhcp_dns_negociado = ler32_rede(op); break;
+            case 51: if (tl >= 4) dhcp_concessao_segundos = ler32_rede(op); break;
+            default: break;
+        }
+        i += 2 + tl;
+    }
+    if (tipo == 2 || tipo == 5) { /* OFFER / ACK */
+        u32 yiaddr = ler32_rede(d + 16); /* BOOTP: yiaddr no deslocamento 16 */
+        if (yiaddr) dhcp_ip_negociado = yiaddr;
+        dhcp_mensagem_tipo = tipo;
+    } else if (tipo == 6) {       /* NAK */
+        dhcp_mensagem_tipo = 6;
+    }
+}
+
 static void processar_udp(const u8 *dados, u32 tamanho, u32 ip_origem)
 {
     if (tamanho < 8) return;
@@ -566,7 +707,9 @@ static void processar_udp(const u8 *dados, u32 tamanho, u32 ip_origem)
     u32 dados_tamanho = comprimento - 8;
     const u8 *carga = dados + 8;
     contador_udp++;
-    if (porta_destino == REDE_PORTA_UDP) {
+    if (porta_destino == 68) { /* cliente DHCP */
+        processar_dhcp(carga, dados_tamanho);
+    } else if (porta_destino == REDE_PORTA_UDP) {
         /* servidor de eco UDP */
         u8 resposta[1400];
         if (dados_tamanho > sizeof(resposta)) dados_tamanho = sizeof(resposta);
@@ -593,7 +736,11 @@ static void processar_ip(const u8 *dados, u32 tamanho)
     if (comprimento < cabecalho || comprimento > tamanho) return;
     u32 origem = trocar32(ip->origem);
     u32 destino = trocar32(ip->destino);
-    if (destino != ip_local && destino != 0xFFFFFFFFu) return;
+    /* Durante o DHCP o IP ainda pode ser o provisorio: ofertas/ACKs UDP
+     * sao aceitos mesmo destinados ao endereco negociado (o parser DHCP
+     * valida xid, cookie e porta antes de aceitar). */
+    if (destino != ip_local && destino != 0xFFFFFFFFu &&
+        !(dhcp_em_andamento && ip->protocolo == 17)) return;
     const u8 *carga = dados + cabecalho;
     u32 carga_tamanho = comprimento - cabecalho;
 
@@ -651,6 +798,139 @@ int rede_processar(void)
 }
 
 /* ------------------------------------------------------------------ */
+/* cliente DHCP (BOOTP/DHCP, UDP 68 -> 67 em broadcast)                */
+/* ------------------------------------------------------------------ */
+
+static u8 pacote_dhcp[360];
+
+static void dhcp_opcao_ip(u8 *bootp, u32 *pos, u8 codigo, u32 ip)
+{
+    bootp[(*pos)++] = codigo;
+    bootp[(*pos)++] = 4;
+    bootp[(*pos)++] = (u8)((ip >> 24) & 0xFF);
+    bootp[(*pos)++] = (u8)((ip >> 16) & 0xFF);
+    bootp[(*pos)++] = (u8)((ip >> 8) & 0xFF);
+    bootp[(*pos)++] = (u8)(ip & 0xFF);
+}
+
+static int enviar_dhcp(u8 tipo_mensagem, u32 ip_pedido, u32 servidor)
+{
+    static const u8 difusao[6] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
+    memset(pacote_dhcp, 0, sizeof(pacote_dhcp));
+    u8 *bootp = pacote_dhcp + 28;
+    bootp[0] = 1; /* request */
+    bootp[1] = 1; /* ethernet */
+    bootp[2] = 6;
+    bootp[3] = 0;
+    bootp[4] = (u8)((dhcp_xid_atual >> 24) & 0xFF);
+    bootp[5] = (u8)((dhcp_xid_atual >> 16) & 0xFF);
+    bootp[6] = (u8)((dhcp_xid_atual >> 8) & 0xFF);
+    bootp[7] = (u8)(dhcp_xid_atual & 0xFF);
+    bootp[10] = 0x80; /* flags: resposta em broadcast */
+    memcpy(bootp + 28, mac_local, 6); /* chaddr */
+    bootp[236] = 99; bootp[237] = 130; bootp[238] = 83; bootp[239] = 99;
+    u32 pos = 240;
+    bootp[pos++] = 53; bootp[pos++] = 1; bootp[pos++] = tipo_mensagem;
+    if (tipo_mensagem == 3 && ip_pedido) dhcp_opcao_ip(bootp, &pos, 50, ip_pedido);
+    if (tipo_mensagem == 3 && servidor) dhcp_opcao_ip(bootp, &pos, 54, servidor);
+    bootp[pos++] = 55; bootp[pos++] = 3;
+    bootp[pos++] = 1; bootp[pos++] = 3; bootp[pos++] = 6; /* mascara, gateway, DNS */
+    bootp[pos++] = 12; bootp[pos++] = 6;
+    memcpy(bootp + pos, "mailos", 6);
+    pos += 6;
+    bootp[pos++] = 255;
+    u32 bootp_tam = pos;
+    u32 udp_tam = 8 + bootp_tam;
+    u32 ip_tam = 20 + udp_tam;
+
+    cabecalho_ip_t *ip = (cabecalho_ip_t *)pacote_dhcp;
+    ip->versao_ihl = 0x45;
+    ip->tos = 0;
+    ip->comprimento = trocar16((u16)ip_tam);
+    ip->identificacao = trocar16((u16)(timer_ticks() & 0xFFFF));
+    ip->fragmento = 0;
+    ip->ttl = 64;
+    ip->protocolo = 17;
+    ip->origem = trocar32(0);
+    ip->destino = trocar32(0xFFFFFFFFu);
+    ip->checksum = trocar16(checksum(pacote_dhcp, 20));
+    cabecalho_udp_t *udp = (cabecalho_udp_t *)(pacote_dhcp + 20);
+    udp->origem = trocar16(68);
+    udp->destino = trocar16(67);
+    udp->comprimento = trocar16((u16)udp_tam);
+    udp->checksum = 0;
+    return enviar_ethernet(difusao, 0x0800, pacote_dhcp, ip_tam);
+}
+
+int rede_dhcp_configurar(u32 timeout_ms)
+{
+    if (!presente) return 0;
+    if (!timeout_ms) timeout_ms = 3000;
+    dhcp_xid_atual = 0x4D41494Cu ^
+        (((u32)mac_local[0] << 24) | ((u32)mac_local[1] << 16) |
+         ((u32)mac_local[2] << 8) | (u32)mac_local[3]);
+    if (!dhcp_xid_atual) dhcp_xid_atual = 0x4D41494Cu;
+    dhcp_mascara_negociada = REDE_MASCARA_PADRAO;
+    dhcp_gateway_negociado = REDE_GATEWAY_PADRAO;
+    dhcp_dns_negociado = 0;
+    dhcp_servidor_negociado = 0;
+    dhcp_ip_negociado = 0;
+    dhcp_concessao_segundos = 0;
+    dhcp_mensagem_tipo = 0;
+    dhcp_presente = 0;
+    dhcp_em_andamento = 1;
+    int etapa = 1; /* 1=DISCOVER, 3=REQUEST */
+    int primeira = 1;
+    u32 ip_pedido = 0;
+    u32 servidor = 0;
+    u32 ultima = 0;
+    u32 limite = timer_ticks() + (timeout_ms + 9) / 10;
+    while ((s32)(timer_ticks() - limite) < 0) {
+        rede_processar();
+        if (dhcp_mensagem_tipo == 2 && etapa == 1) { /* OFFER */
+            ip_pedido = dhcp_ip_negociado;
+            servidor = dhcp_servidor_negociado;
+            etapa = 3;
+            primeira = 1;
+        } else if (dhcp_mensagem_tipo == 5 && etapa == 3) { /* ACK */
+            if (dhcp_ip_negociado) {
+                ip_local = dhcp_ip_negociado;
+                mascara_local = dhcp_mascara_negociada;
+                if (dhcp_gateway_negociado) gateway_local = dhcp_gateway_negociado;
+                servidor_dns_local = dhcp_dns_negociado;
+                dhcp_presente = 1;
+                dhcp_em_andamento = 0;
+                /* Pre-popula o cache ARP do gateway: quem aprende nosso
+                 * IP via DHCP (ex.: o servidor do QEMU) pode pular o ARP
+                 * e o primeiro SYN-ACK/eco se perderia por cache vazio. */
+                arp_solicitar(gateway_local);
+                return 1;
+            }
+            dhcp_mensagem_tipo = 0;
+        } else if (dhcp_mensagem_tipo == 6) { /* NAK: recomeca */
+            etapa = 1;
+            ip_pedido = 0;
+            servidor = 0;
+            dhcp_mensagem_tipo = 0;
+            primeira = 1;
+        }
+        u32 agora = timer_ticks();
+        if (primeira || (s32)(agora - ultima) >= 50) { /* retransmite a cada 500 ms */
+            enviar_dhcp((u8)etapa, ip_pedido, servidor);
+            ultima = agora;
+            primeira = 0;
+            dhcp_mensagem_tipo = 0;
+        }
+        timer_esperar_ticks(1);
+    }
+    dhcp_em_andamento = 0;
+    return 0;
+}
+
+int rede_dhcp_presente(void) { return dhcp_presente; }
+u32 rede_servidor_dns(void) { return servidor_dns_local; }
+
+/* ------------------------------------------------------------------ */
 /* interface publica                                                  */
 /* ------------------------------------------------------------------ */
 
@@ -697,6 +977,20 @@ int rede_iniciar(void)
 
     ler_mac();
 
+    /* Registra o MAC local no RAL0/RAH0 (com o bit AV). Sem isso, apos o
+     * reset do controlador, o e1000 pode descartar os quadros unicast
+     * destinados a esta placa (ex.: o SYN do servidor TCP de eco). */
+    escrever_reg(E1000_RAL0, (u32)mac_local[0] | ((u32)mac_local[1] << 8) |
+                 ((u32)mac_local[2] << 16) | ((u32)mac_local[3] << 24));
+    escrever_reg(E1000_RAH0, (u32)mac_local[4] | ((u32)mac_local[5] << 8) |
+                 E1000_RAH_AV);
+    /* Limpa a tabela de enderecos multicast (128 registradores). */
+    for (u32 i = 0; i < 128; i++) escrever_reg(E1000_MTA + i * 4, 0);
+    /* Sem controle de fluxo (pause) e com o intervalo entre pacotes TX
+     * padrao da folha de dados (IPGT=10, IPGR1=8, IPGR2=6). */
+    escrever_reg(E1000_FCTRL, 0);
+    escrever_reg(E1000_TIPG, 10u | (8u << 10) | (6u << 20));
+
     anel_rx = (descritor_e1000_t *)pmm_alocar_pagina();
     anel_tx = (descritor_e1000_t *)pmm_alocar_pagina();
     if (!anel_rx || !anel_tx) return 0;
@@ -735,12 +1029,166 @@ int rede_iniciar(void)
     escrever_reg(E1000_TCTL, E1000_TCTL_EN | E1000_TCTL_PSP | E1000_TCTL_CT | E1000_TCTL_COLD);
 
     presente = 1;
+    /* DHCP logo no boot (ate 3 s): se nao houver servidor, a interface
+     * continua com o IP fixo padrao. Sem linhas de rede no console: o
+     * estado fica apenas no registro interno do kernel. */
+    rede_dhcp_configurar(3000);
     ip_para_texto(ip_local, ip_texto, sizeof(ip_texto));
     registro_escrever(LOG_INFO, "rede e1000 pronta: %s, IP %s", mac_texto, ip_texto);
     return 1;
 }
 
 int rede_presente(void) { return presente; }
+
+void rede_obter_info(info_rede_t *info)
+{
+    if (!info) return;
+    memset(info, 0, sizeof(*info));
+    info->presente = presente;
+    memcpy(info->mac, mac_local, 6);
+    info->ip = ip_local;
+    info->mascara = mascara_local;
+    info->gateway = gateway_local;
+    info->rx_pacotes = rx_pacotes;
+    info->tx_pacotes = tx_pacotes;
+    info->rx_bytes = rx_bytes;
+    info->tx_bytes = tx_bytes;
+    info->falhas_tx = falhas_tx;
+    info->arp = contador_arp;
+    info->icmp = contador_icmp;
+    info->udp = contador_udp;
+    info->tcp = contador_tcp;
+}
+
+int rede_ping(u32 destino, u32 timeout_ms)
+{
+    if (!presente || !destino) return -1;
+    if (!timeout_ms) timeout_ms = 3000;
+    u16 sequencia = ping_proxima_sequencia++;
+    if (!ping_proxima_sequencia) ping_proxima_sequencia = 1;
+    ping_recebido = 0;
+    ping_ultima_sequencia = 0;
+    u32 alvo_arp = endereco_arp_para(destino);
+    u32 inicio = timer_ticks();
+    u32 limite = inicio + (timeout_ms + 9) / 10; /* timer a 100 Hz */
+    u32 ultima_acao = 0;
+    int primeira = 1;
+    while ((s32)(timer_ticks() - limite) < 0) {
+        rede_processar();
+        if (ping_recebido && ping_ultima_sequencia == sequencia)
+            return (int)((timer_ticks() - inicio) * 10);
+        u32 agora = timer_ticks();
+        if (primeira || (s32)(agora - ultima_acao) >= 30) { /* a cada 300 ms */
+            u8 mac[6];
+            primeira = 0;
+            ultima_acao = agora;
+            if (arp_resolver(alvo_arp, mac))
+                enviar_icmp_echo(destino, 0x4D41, sequencia, 0);
+            else
+                arp_solicitar(alvo_arp); /* sem ARP ainda: o eco sairia atrasado */
+        }
+        timer_esperar_ticks(1);
+    }
+    return -1;
+}
+
+/* ------------------------------------------------------------------ */
+/* cliente TCP do nucleo                                               */
+/* ------------------------------------------------------------------ */
+
+int rede_tcp_conectar(u32 destino, u16 porta_destino, u16 porta_local, u32 timeout_ms)
+{
+    if (!presente || !destino || !porta_destino) return -1;
+    if (!timeout_ms) timeout_ms = 3000;
+    if (!porta_local) {
+        for (int i = 0; i < 4; i++) {
+            if (!conexoes[i].usado) { porta_local = (u16)(40000 + i); break; }
+        }
+        if (!porta_local) return -1;
+    }
+    if (tcp_obter_cliente(porta_local)) return -1;
+    conexao_tcp_t *c = tcp_nova_conexao(destino, porta_destino, porta_local, 1);
+    if (!c) return -1;
+    u32 alvo_arp = endereco_arp_para(destino);
+    u32 limite = timer_ticks() + (timeout_ms + 9) / 10;
+    u32 ultima = 0;
+    int primeira = 1;
+    while ((s32)(timer_ticks() - limite) < 0) {
+        rede_processar();
+        if (c->estado == TCP_ESTABELECIDO) return porta_local;
+        if (!c->usado) return -1; /* RST do par */
+        u32 agora = timer_ticks();
+        if (primeira || (s32)(agora - ultima) >= 30) { /* SYN a cada 300 ms */
+            u8 mac[6];
+            primeira = 0;
+            ultima = agora;
+            if (arp_resolver(alvo_arp, mac)) {
+                c->sequencia = c->sequencia_inicial_conexao;
+                c->confirmacao = 0;
+                tcp_enviar(c, 0x02, NULL, 0); /* SYN */
+            } else {
+                arp_solicitar(alvo_arp);
+            }
+        }
+        timer_esperar_ticks(1);
+    }
+    c->usado = 0;
+    c->estado = TCP_FECHADO;
+    return -1;
+}
+
+int rede_tcp_enviar(u16 porta_local, const u8 *dados, u32 tamanho)
+{
+    conexao_tcp_t *c = tcp_obter_cliente(porta_local);
+    if (!c || c->estado != TCP_ESTABELECIDO || !dados || !tamanho) return -1;
+    u32 offset = 0;
+    while (offset < tamanho) {
+        u32 parte = tamanho - offset;
+        if (parte > 1400) parte = 1400;
+        tcp_enviar(c, 0x18, dados + offset, parte); /* PSH | ACK */
+        offset += parte;
+    }
+    return (int)tamanho;
+}
+
+int rede_tcp_receber(u16 porta_local, u8 *buffer, u32 capacidade, u32 timeout_ms)
+{
+    conexao_tcp_t *c = tcp_obter_cliente(porta_local);
+    if (!c || !buffer || !capacidade) return -1;
+    u32 limite = timer_ticks() + (timeout_ms + 9) / 10;
+    if (!timeout_ms) limite = timer_ticks(); /* so o que ja chegou */
+    for (;;) {
+        rede_processar();
+        u32 disponivel = tcp_rx_disponivel(c);
+        if (disponivel) {
+            u32 n = disponivel < capacidade ? disponivel : capacidade;
+            for (u32 i = 0; i < n; i++) {
+                buffer[i] = c->rx_buffer[c->rx_inicio];
+                c->rx_inicio = (c->rx_inicio + 1) % TCP_RX_BUFFER;
+            }
+            return (int)n;
+        }
+        if (c->fim_recebido || !c->usado || c->estado == TCP_FECHADO) return -1;
+        if ((s32)(timer_ticks() - limite) >= 0) return 0;
+        timer_esperar_ticks(1);
+    }
+}
+
+int rede_tcp_fechar(u16 porta_local)
+{
+    conexao_tcp_t *c = tcp_obter_cliente(porta_local);
+    if (!c) return -1;
+    if (!c->fim_recebido && c->estado == TCP_ESTABELECIDO)
+        tcp_enviar(c, 0x11, NULL, 0); /* FIN | ACK */
+    u32 limite = timer_ticks() + 50; /* ate 500 ms pelo ACK/FIN do par */
+    while (!c->fim_recebido && (s32)(timer_ticks() - limite) < 0) {
+        rede_processar();
+        timer_esperar_ticks(1);
+    }
+    c->usado = 0;
+    c->estado = TCP_FECHADO;
+    return 0;
+}
 
 
 

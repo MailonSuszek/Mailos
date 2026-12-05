@@ -1,4 +1,4 @@
-MAILOS BETA v0.1 - CONSTRUCAO 0.5.2026
+MAILOS BETA v0.1 - CONSTRUCAO 0.6.2026
 Sistema operacional independente para arquitetura x86 (32 bits).
 ISO inicializavel (El Torito sem emulacao) lendo arquivos do CD-ROM.
 Layout (cada arquivo separado, sem imagens .img):
@@ -9,6 +9,8 @@ Layout (cada arquivo separado, sem imagens .img):
   disco/inimin.disk        estagio 1 de boot por disco (setor 0 do disco.img)
   disco/inicio.disk        estagio 2 de boot por disco (bloco 275 do disco.img)
   fontes/mailos-12x24.fnt  fonte bitmap 12x24 usada no modo de video
+  atualização/gere.atua  gerenciador de atualizacoes (comando atualizar)
+  atualização/0_6_2026_X.auto pacote de atualizacao gerado nesta compilacao (tar)
   docs/LEIAME.TXT          este arquivo
 O bootloader Mailos carrega os arquivos diretamente do CD-ROM (ISO9660).
 A interface inicia sempre em modo de video (framebuffer VBE), sem modo texto,

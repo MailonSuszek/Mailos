@@ -1,4 +1,4 @@
-# Mailos Beta v0.1 — Construção 0.5.2026
+# Mailos Beta v0.1 — Construção 0.6.2026
 
 Sistema operacional experimental escrito do zero para **x86 de 32 bits**, com
 bootloader próprio, kernel monolítico, sistema de arquivos **UltraFS**, pilha
@@ -26,6 +26,7 @@ arquivos, as mensagens e a interface estão em português.
 | Arquivos | VFS + UltraFS com inodes, diretórios e dispositivos em `/dev` |
 | Discos | ATA PIO, SATA AHCI e NVMe por polling/DMA |
 | Rede | Intel e1000, ARP, IPv4, ICMP, UDP e TCP |
+| Atualização | Pasta `atualização/` na ISO e no disco; pacote `0_6_2026_<letra>.auto` a cada compilação; comando `atualizar` lista e aplica pacotes |
 | Entrada | Teclado e mouse PS/2, serial e framebuffer VBE |
 | USB | Detecção e inicialização de UHCI, OHCI, EHCI e xHCI |
 | Energia | ACPI com fallback para os métodos do QEMU |
@@ -205,9 +206,14 @@ Chamadas implementadas em `syscall.c`:
 | 28 | `SYS_FORMATAR_DISCO` | formata um disco em Ultra vazio, pelo nome ou índice |
 | 29 | `SYS_INSTALAR_SISTEMA` | instala o sistema no disco Ultra montado |
 | 30 | `SYS_DISCO_ULTRA_MONTADO` | nome do disco Ultra montado (1) ou nenhum (0) |
+| 31 | `SYS_REDE_INFO` | preenche `info_rede_t` (MAC, IP, gateway e contadores) |
+| 32 | `SYS_PING` | eco ICMP para um IP; retorna o tempo em ms ou -1 |
+| 33 | `SYS_LISTAR_ATUALIZACOES` | lista os pacotes `.auto` de `/atualização` no disco |
+| 34 | `SYS_APLICAR_ATUALIZACAO` | aplica um pacote pelo nome (substitui arquivos + área de boot) |
 
 O shell de usuário usa estas chamadas para escrever, ler teclas e executar
-`discos` (27), `formatar disco <nome>` (28) e `instalar` (29/30).
+`discos` (27), `formatar disco <nome>` (28), `instalar` (29/30), `rede` (31),
+`ping <ip>` (32) e `atualizar` (33/34).
 
 ---
 
@@ -276,7 +282,7 @@ expõe dispositivos sintéticos em `/dev`:
 O shell de usuário atual não expõe comandos de arquivo: abrir/ler/escrever/
 criar/remover/estat e mudar diretório existem como syscalls e são usados pelo
 kernel (ex.: daemons que gravam no UltraFS). A interface interativa é
-`discos`, `formatar disco <nome>`, `instalar` e `ajuda` (ver Interface).
+`discos`, `formatar disco <nome>`, `instalar`, `rede`, `ping <ip>` e `ajuda` (ver Interface).
 
 ---
 
@@ -286,10 +292,21 @@ O driver `e1000` usa DMA por MMIO e processa as filas por polling. A pilha
 implementa:
 
 - ARP com cache de vizinhos;
-- IPv4 com IP fixo `10.0.2.15/24` e gateway `10.0.2.2`;
-- ICMP de eco (`ping`);
+- IPv4 com IP fixo inicial `10.0.2.15/24` e gateway `10.0.2.2`, substituídos
+  pelo cliente DHCP no boot quando há servidor; destinos fora da sub-rede
+  são roteados pelo gateway (o ARP é resolvido para o gateway);
+- ICMP de eco (responde a ping e tem o cliente do comando `ping`);
 - UDP com servidor de eco na porta **5556**;
 - TCP com servidor de eco na porta **5555**.
+
+Logo no boot, depois que o driver sobe, o cliente DHCP roda (DISCOVER →
+OFFER → REQUEST → ACK, com retransmissões por até 3 s) e configura IP,
+máscara, gateway, DNS e tempo de concessão — sem linhas de rede no
+console (o estado fica no registro interno do kernel). Sem resposta de
+servidor DHCP, a interface mantém o IP fixo padrão. O DNS
+aprendido fica no kernel (`rede_servidor_dns()`); ainda não há resolvedor.
+A função `rede_dhcp_configurar(timeout_ms)` pode ser chamada de novo pelo
+kernel a qualquer momento.
 
 O `compilar.sh` já cria os redirecionamentos de porta:
 
@@ -298,9 +315,13 @@ tcp::5555 -> 10.0.2.15:5555
 udp::5556 -> 10.0.2.15:5556
 ```
 
-Não há comandos de rede no shell de usuário nesta construção. O teste é
-feito pelo hospedeiro, com o QEMU em execução (o daemon de rede processa os
-pacotes e responde nos servidores de eco):
+Dentro do Mailos, o shell tem dois comandos de rede: `rede` mostra MAC, IP,
+gateway e contadores (RX/TX, falhas e ARP/ICMP/UDP/TCP), e `ping <ip>` envia
+eco ICMP para um IP da sub-rede ou da Internet (via gateway), por exemplo
+`ping 10.0.2.2` e `ping 1.1.1.1`.
+
+O outro teste é feito pelo hospedeiro, com o QEMU em execução (a pilha de
+rede processa os pacotes e responde nos servidores de eco):
 
 ```python
 import socket
@@ -316,8 +337,30 @@ udp.sendto(b"ola mailos udp", ("127.0.0.1", 5556))
 print(udp.recvfrom(64))
 ```
 
-O daemon de rede executa `rede_processar()` a cada 20 ms, então o sistema
-atende os pacotes enquanto o shell está ocioso.
+Os pacotes são processados pela IRQ do timer a cada 20 ms — esta construção
+não ativa o escalonador preemptivo (o shell de ring 3 é a tarefa principal),
+então o polling na IRQ garante o atendimento mesmo com o shell ocioso.
+
+**Cliente TCP do kernel (sem comando de shell):** tarefas e daemons do
+kernel podem abrir conexões TCP de saída com `rede_tcp_conectar(destino,
+porta_destino, porta_local, timeout_ms)` (porta local 0 = efêmera 40000+;
+retorno é a porta local ou -1), enviar com `rede_tcp_enviar(porta_local,
+dados, tamanho)` e receber com `rede_tcp_receber(porta_local, buffer,
+capacidade, timeout_ms)` (retorna bytes lidos, 0 em timeout ou -1 se o par
+fechou), além de `rede_tcp_fechar(porta_local)` (FIN e libera o slot). As
+chamadas são bloqueantes com limite de tempo, no estilo de `rede_ping()`,
+e dividem os 4 slots de conexão com o servidor de eco. Cada conexão do
+cliente tem uma fila de recepção circular de 2048 bytes. Não há comando no
+shell para isso — é uma API do kernel, como o `ping` já era.
+
+```c
+int porta = rede_tcp_conectar(ip_destino, 80, 0, 3000);
+if (porta > 0) {
+    rede_tcp_enviar((u16)porta, pedido, strlen(pedido));
+    int n = rede_tcp_receber((u16)porta, buffer, sizeof(buffer), 3000);
+    rede_tcp_fechar((u16)porta);
+}
+```
 
 ---
 
@@ -382,7 +425,7 @@ Daemons de kernel:
 - **registro** — grava o log em `/registro.log` a cada 2 segundos;
 - **relógio** — mantém a hora atual e registra a sincronização;
 - **dispositivos** — acompanha discos e estado do sistema;
-- **rede** — processa pacotes a cada 20 ms.
+- **rede** — tarefa de rede (a pilha também é processada a cada 20 ms na IRQ do timer; ver Rede).
 
 A `libc` do kernel oferece `qsort` e utilitários de string (`string.c`) e
 `printf` (`printf.c`) sobre o heap (`kmalloc`/`kzalloc`/`krealloc`/`kfree`).
@@ -401,9 +444,12 @@ comandos:
 | `discos` | lista os discos disponíveis, com nome, modelo, tamanho e estado |
 | `formatar disco <nome>` | formata o disco em Ultra, vazio |
 | `instalar` | instala o sistema no disco Ultra montado, após confirmação (`s` + Enter) |
+| `rede` | mostra MAC, IP, máscara, gateway e contadores da rede e1000 |
+| `ping <ip>` | envia eco ICMP para um IP (sub-rede ou Internet, via gateway) |
+| `atualizar` | lista os pacotes `.auto` numerados e instala o número escolhido (Enter cancela; depois pergunta se reinicia) |
 | `ajuda` | mostra estes comandos |
 
-Não há outros comandos interativos nesta construção (arquivos, rede, USB,
+Não há outros comandos interativos nesta construção (arquivos, USB,
 energia etc. existem como serviços de kernel/syscalls, sem comando de shell).
 
 ### Comandos do shell de usuário (ring 3)
@@ -425,6 +471,21 @@ Sistema instalado no disco ata0m.
 O disco agora inicia o sistema sozinho (boot pelo disco).
 ```
 
+```text
+Mailos:/> rede
+Rede (e1000):
+  MAC: 52:54:00:12:34:56
+  IP: 10.0.2.15  Mascara: 255.255.255.0
+  Gateway: 10.0.2.2
+  Pacotes RX: 7 (428 bytes)  TX: 5 (322 bytes)
+  Falhas de TX: 0
+  ARP/ICMP/UDP/TCP: 1/0/1/3
+
+Mailos:/> ping 1.1.1.1
+Ping 1.1.1.1 ...
+Resposta de 1.1.1.1 em 40 ms
+```
+
 Depois do `instalar`, o mesmo disco inicia sem a ISO:
 
 ```bash
@@ -439,9 +500,91 @@ qemu-system-i386 -m 256M -boot c \
   nenhum arquivo, e passa a montá-lo. Aceita também o índice (`formatar disco 0`).
 - `instalar` — pega o disco Ultra montado, pede confirmação e **só instala se
   você digitar `s` e apertar Enter** (Enter sozinho cancela). A instalação
-  espelha no disco a estrutura de pastas da ISO e a área de boot (setor 0 +
-  blocos 274–2321), de modo que o disco passa a iniciar o sistema sozinho.
+  espelha no disco a estrutura de pastas da ISO (incluindo `atualização/`,
+  com o gerenciador e o pacote `.auto` da compilação) e a área de boot
+  (setor 0 + blocos 274–2321), de modo que o disco passa a iniciar o
+  sistema sozinho.
+- `atualizar` — lista os pacotes `.auto` de `/atualização` numerados,
+  pede o número (ou Enter para cancelar), substitui os arquivos e a área
+  de boot pelo pacote escolhido e pergunta se reinicia na hora (`s`) ou
+  depois (Enter) — ver "Atualização" abaixo.
 - `ajuda` — lista estes comandos.
+
+---
+
+## Atualização
+
+A pasta **`atualização/`** existe em três lugares, sempre com a mesma coisa:
+
+- **No projeto** (`Mailos/Desenvolvimento/atualização/`): `gerenciador.c`
+  (código-fonte do gerenciador), `contador.txt` (conta as compilações) e os
+  pacotes gerados (`0_6_2026_a.auto`, `0_6_2026_b.auto`, ...);
+- **Na ISO**, na pasta `atualização/`: o `gere.atua` compilado e o
+  pacote da compilação atual;
+- **No disco Ultra**, na pasta `/atualização/`, gravados pelo comando
+  `instalar`: o `gere.atua` e o mesmo pacote (regenerado no disco a
+  partir dos arquivos em memória/embutidos, nos mesmos moldes de tar).
+
+Cada compilação gera um pacote novo `0_6_2026_<letra>.auto` — a letra vem
+do contador (`a`, `b`, `c`, ..., `z`, `aa`, ...) e avança sempre dentro da
+mesma construção, então nunca sobrescreve o pacote da compilação anterior
+no projeto. **Quando a construção muda** (a base do nome em `compilar.sh`),
+o contador é zerado automaticamente e a letra **volta para o `_a`**
+(arquivo `atualização/construcao.txt` guarda a construção do último
+pacote). O pacote é
+um **tar ustar** com tudo de que o gerenciador vai precisar para atualizar
+o sistema:
+
+```text
+manifesto.txt                     nome/versão/data e lista do conteúdo
+nucleo/mailos.krn                 núcleo novo
+usr/shell.usr                     shell novo
+atualização/gere.atua       o próprio gerenciador
+fontes/mailos-12x24.fnt           fonte do vídeo
+disco/inimin.disk                 boot de disco
+disco/inicio.disk                 estágio 2 de disco
+```
+
+O primeiro comando do gerenciador é o **`atualizar`** no prompt. Como
+esta construção ainda não tem `exec` de programas de usuário, o binário
+`gere.atua` continua apenas avisando e saindo; quem lista e aplica os
+pacotes é o serviço do kernel (`vfs_listar_pacotes`/`vfs_aplicar_pacote`)
+chamado pelo shell. O fluxo é:
+
+```text
+Mailos:/> atualizar
+Pacotes de atualizacao disponiveis:
+1 - 0_6_2026_e.auto (113152 bytes)
+Qual pacote deseja instalar? (numero + Enter, ou Enter para cancelar): 1
+Instalando 0_6_2026_e.auto ...
+Pacote instalado com sucesso.
+Reiniciar agora? Digite s e aperte Enter para reiniciar, ou Enter para sair sem reiniciar:
+```
+
+- A lista junta os pacotes de `/atualização` do disco montado com o
+  pacote da própria ISO quando o boot veio do CD: o bootloader carrega o
+  `.auto` em memória (`0x48000` até o shell em `0x80000`; o build falha
+  se o BSS do núcleo passar desse endereço). O pacote da ISO aparece
+  marcado `[ISO]`; se o mesmo pacote já está no disco, aparece uma vez
+  só. A lista é numerada a partir de 1 em ordem de nome; **Enter sozinho
+  cancela** (número inválido também). Aplicar um pacote da ISO também
+  grava a cópia do `.auto` em `/atualização` do disco, para continuar
+  disponível nos próximos boots pelo disco.
+- Aplicar é **substituição de arquivos**: o kernel valida o tar inteiro
+  (checksums e entradas de boot), substitui cada arquivo conhecido pelo
+  seu destino (`/nucleo`, `/usr`, `/fontes`, `/disco`, `/atualização`) e
+  por último **reescreve a área de boot** (setor 0 + reserva) com kernel,
+  shell e estágios 2 do pacote — sem isso o disco continuaria iniciando
+  a versão antiga. Entradas fora da lista conhecida e o `manifesto.txt`
+  não são copiados.
+- Depois vem o **aviso de reiniciar**: `s` + Enter reinicia na hora;
+  Enter deixa o sistema atual rodando (a versão nova só entra no próximo
+  boot, pois kernel/shell em execução ficam na RAM).
+- Detalhe: o `.auto` gravado no disco pelo `instalar` é regenerado pelo
+  kernel a partir da memória, então variáveis de estado do núcleo em
+  execução (cursor de vídeo, próximo PID) podem diferir em poucos bytes
+  do `mailos.krn` original — o mesmo já acontecia com o
+  `/nucleo/mailos.krn` instalado.
 
 ---
 
@@ -520,6 +663,7 @@ comando de shell para USB).
 ```text
 Mailos/Desenvolvimento/
 ├── compilar.sh              # build, ISO, disco e QEMU
+├── atualização/             # gerenciador.c, contador.txt, construcao.txt e pacotes 0_6_2026_<letra>.auto
 ├── .vscode/tasks.json       # tarefas do VS Code (Ctrl+Shift+B)
 ├── disco.img                # disco de 16 MB (criado vazio se não existir; o build nunca o apaga)
 ├── src/
@@ -552,6 +696,7 @@ Mailos/Desenvolvimento/
 │   │   ├── video.c          # VBE/framebuffer + renderização da fonte 12x24
 │   │   ├── fonte.asm        # fonte 12x24 embutida (incbin)
 │   │   ├── bootdisk.asm     # inimin.disk/inicio.disk embutidos (para "instalar")
+│   │   ├── atualiza.asm     # nome/manifesto do pacote .auto e gere.atua embutidos
 │   │   ├── teclado.c, entrada.c # teclado PS/2 e fila de entrada
 │   │   ├── mouse.c          # mouse PS/2
 │   │   ├── serial.c         # porta serial
@@ -579,9 +724,16 @@ Mailos/Desenvolvimento/
 - Sem paginação sob demanda, swap ou isolamento de memória entre tarefas.
 - UltraFS usa alocação contígua, não tem journaling, permissões, links ou
   carimbos de data completos.
-- O TCP implementa o servidor de eco e o básico de handshake/ACK, sem
-  retransmissão, controle de janela completo ou múltiplas conexões simultâneas.
-- A rede usa IP fixo; não há DHCP.
+- O TCP implementa o básico de handshake/ACK nos dois sentidos (servidor
+  de eco e cliente do kernel), sem retransmissão nem controle de janela
+  completo; são no máximo 4 conexões simultâneas.
+- O DHCP é cliente só no boot (sem renovação da concessão) e não há
+  resolvedor DNS — o endereço do servidor DNS fica disponível no kernel.
+  No shell, o cliente de rede é o `ping` (ICMP); TCP/UDP do shell são
+  servidores de eco, e o cliente TCP é uma API apenas do kernel.
+- O TCP (servidor e cliente) não retransmite segmentos perdidos nem faz
+  controle de janela completo; a fila de recepção do cliente tem 2048
+  bytes por conexão.
 - O driver USB inicializa as controladoras e conta portas/dispositivos, mas
   ainda não enumera descritores nem faz transferências; teclado e mouse são
   PS/2.
@@ -598,6 +750,6 @@ Mailos/Desenvolvimento/
 
 ---
 
-**Mailos Beta v0.1 — Construção 0.5.2026**
+**Mailos Beta v0.1 — Construção 0.6.2026**
 
 Sistema operacional independente para x86 de 32 bits.
