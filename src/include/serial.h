@@ -9,7 +9,6 @@
 void serial_iniciar(void);
 void serial_escrever_caractere(char c);
 void serial_escrever(const char *texto);
-void serial_escrever_bytes(const void *dados, u32 tamanho);
 int  serial_recebeu(void);
 char serial_ler(void);
 void serial_habilitar_interrupcao(void);

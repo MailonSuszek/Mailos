@@ -63,16 +63,6 @@ int disco_escrever(dispositivo_bloco_t *dispositivo, u32 lba, u32 quantidade, co
     return dispositivo->escrever(dispositivo, lba, quantidade, origem);
 }
 
-void disco_listar(void)
-{
-    console_printf("Dispositivos de bloco: %u\n", total_dispositivos);
-    for (u32 i = 0; i < total_dispositivos; i++) {
-        dispositivo_bloco_t *d = dispositivos[i];
-        if (!d) continue;
-        console_printf("  %s  %u setores (%u KB)  %s\n",
-                       d->nome, d->setores, d->setores / 2, d->modelo);
-    }
-}
 
 /* ------------------------------------------------------------------ */
 /* cache de buffers: 64 quadros com mapeamento direto                  */
@@ -203,11 +193,3 @@ void cache_invalidar(dispositivo_bloco_t *dispositivo)
     restaurar_flags(flags);
 }
 
-void cache_estatisticas(u32 *acertos, u32 *erros, u32 *sujos)
-{
-    if (acertos) *acertos = acertos_cache;
-    if (erros) *erros = erros_cache;
-    u32 s = 0;
-    for (u32 i = 0; i < QUADROS_CACHE; i++) if (cache[i].sujo) s++;
-    if (sujos) *sujos = s;
-}

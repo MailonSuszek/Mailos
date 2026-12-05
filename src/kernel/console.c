@@ -237,10 +237,6 @@ static void emitir_codigo(u32 cp)
     else vga_emitir_cp(cp);
 }
 
-void console_escrever_codigo(u32 codigo)
-{
-    emitir_codigo(codigo);
-}
 
 void console_escrever_caractere(char c)
 {
@@ -303,10 +299,6 @@ void console_cor(u8 cor)
     atributo_atual = cor;
 }
 
-u8 console_cor_atual(void)
-{
-    return atributo_atual;
-}
 
 static void atualizar_cursor_hardware(void)
 {
@@ -317,50 +309,8 @@ static void atualizar_cursor_hardware(void)
     porta_escrever_b(0x3D5, (u8)((pos >> 8) & 0xFF));
 }
 
-void console_atualizar_cursor(void)
-{
-    if (video_ativo()) cursor_video_mostrar();
-    else atualizar_cursor_hardware();
-}
 
-void console_rolar(void)
-{
-    if (video_ativo()) {
-        cursor_video_limpar();
-        video_rolar(atributo_atual);
-        cursor_video_mostrar();
-        return;
-    }
-    for (int l = 1; l < ALTURA_VGA; l++) {
-        for (int c = 0; c < LARGURA_VGA; c++) {
-            tela_vga[(l - 1) * LARGURA_VGA + c] = tela_vga[l * LARGURA_VGA + c];
-        }
-    }
-    for (int c = 0; c < LARGURA_VGA; c++) {
-        tela_vga[(ALTURA_VGA - 1) * LARGURA_VGA + c] =
-            (u16)' ' | ((u16)atributo_atual << 8);
-    }
-    linha = ALTURA_VGA - 1;
-    coluna = 0;
-    atualizar_cursor_hardware();
-}
 
-void console_titulo(const char *texto)
-{
-    int antigo_linha = linha;
-    int antigo_coluna = coluna;
-    u8 antigo = atributo_atual;
-    cursor_video_limpar();
-    linha = 0;
-    coluna = 0;
-    atributo_atual = COR_TITULO;
-    if (texto) console_escrever(texto);
-    atributo_atual = antigo;
-    linha = antigo_linha;
-    coluna = antigo_coluna;
-    atualizar_cursor_hardware();
-    cursor_video_mostrar();
-}
 
 void console_iniciar(void)
 {

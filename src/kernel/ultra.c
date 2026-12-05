@@ -33,7 +33,8 @@ static int gravar_bloco(u32 bloco, const void *origem)
 static int gravar_superbloco(void)
 {
     superbloco.blocos_livres = informacao.blocos_livres;
-    return gravar_bloco(0, &superbloco);
+    /* bloco 1: o bloco 0 e o setor de boot (inimin.disk), nunca o superbloco */
+    return gravar_bloco(ULTRA_BLOCO_SUPERBLOCO, &superbloco);
 }
 
 static int ler_bitmap(u32 indice_bloco, u8 *mapa)
@@ -433,24 +434,7 @@ void ultra_sincronizar(void)
     cache_sincronizar();
 }
 
-const info_ultra_t *ultra_info(void)
-{
-    if (!montado) return NULL;
-    informacao.total_blocos = superbloco.total_blocos;
-    informacao.blocos_livres = superbloco.blocos_livres;
-    informacao.total_inodes = superbloco.total_inodes;
-    informacao.tamanho_bloco = superbloco.tamanho_bloco;
-    strncpy(informacao.nome, superbloco.nome, sizeof(informacao.nome) - 1);
-    u32 usados = 0;
-    for (u32 i = 2; i < superbloco.total_inodes; i++) {
-        inode_ultra_t inode;
-        if (ultra_ler_inode(i, &inode) && inode.tipo != ULTRA_LIVRE) usados++;
-    }
-    informacao.inodes_livres = superbloco.total_inodes > usados ? superbloco.total_inodes - usados : 0;
-    return &informacao;
-}
 
-int ultra_montado(void) { return montado; }
 u32 ultra_raiz(void) { return superbloco.raiz; }
 
 static int geometria_valida(const superbloco_ultra_t *sb, dispositivo_bloco_t *d)
@@ -458,9 +442,10 @@ static int geometria_valida(const superbloco_ultra_t *sb, dispositivo_bloco_t *d
     if (sb->magia != ULTRA_MAGIA || sb->versao != ULTRA_VERSAO) return 0;
     if (sb->tamanho_bloco != TAMANHO_SETOR) return 0;
     if (sb->total_blocos != d->setores) return 0;
-    if (sb->inicio_bitmap < 1 || sb->blocos_bitmap < 1) return 0;
+    if (sb->inicio_bitmap < 2 || sb->blocos_bitmap < 1) return 0;
     if (sb->inicio_inodes < sb->inicio_bitmap + sb->blocos_bitmap) return 0;
-    if (sb->inicio_dados < sb->inicio_inodes + sb->blocos_inodes) return 0;
+    if (sb->inicio_inodes + sb->blocos_inodes != ULTRA_BOOT_INICIO) return 0;
+    if (sb->inicio_dados != ULTRA_BOOT_INICIO + ULTRA_BOOT_RESERVA) return 0;
     if (sb->inicio_dados >= sb->total_blocos) return 0;
     if (sb->raiz < 1 || sb->raiz >= sb->total_inodes) return 0;
     return 1;
@@ -471,7 +456,7 @@ int ultra_montar(dispositivo_bloco_t *dispositivo)
     if (!dispositivo) return 0;
     dispositivo_ultra = dispositivo;
     montado = 0;
-    if (!ler_bloco(0, &superbloco)) return 0;
+    if (!ler_bloco(ULTRA_BLOCO_SUPERBLOCO, &superbloco)) return 0;
     if (!geometria_valida(&superbloco, dispositivo)) return 0;
 
     informacao.total_blocos = superbloco.total_blocos;
@@ -491,12 +476,15 @@ int ultra_formatar(dispositivo_bloco_t *dispositivo)
     montado = 0;
 
     u32 total = dispositivo->setores;
-    u32 inicio_bitmap = 1;
+    u32 inicio_bitmap = ULTRA_BLOCO_SUPERBLOCO + 1;
     u32 blocos_bitmap = 16;
     u32 inicio_inodes = inicio_bitmap + blocos_bitmap;
     u32 total_inodes = 1024;
     u32 blocos_inodes = (total_inodes * ULTRA_TAMANHO_INODE + TAMANHO_SETOR - 1) / TAMANHO_SETOR;
-    u32 inicio_dados = inicio_inodes + blocos_inodes;
+    /* reserva de boot (cabecalho + estagio 2 + nucleo + shell) entre os
+     * inodes e os dados: os arquivos nunca ocupam esses blocos */
+    u32 inicio_boot = inicio_inodes + blocos_inodes;
+    u32 inicio_dados = inicio_boot + ULTRA_BOOT_RESERVA;
     if (inicio_dados + 8 >= total) return 0;
 
     memset(&superbloco, 0, sizeof(superbloco));
@@ -515,9 +503,9 @@ int ultra_formatar(dispositivo_bloco_t *dispositivo)
     superbloco.modificado = superbloco.criado;
     strcpy(superbloco.nome, "Ultra");
 
-    /* bitmap: marca superbloco, bitmap, inodes, raiz e leia-me */
+    /* bitmap: marca superbloco, bitmap, inodes e raiz (disco vazio, sem arquivos) */
     u8 mapa[TAMANHO_SETOR];
-    u32 usados_iniciais = inicio_dados + 5;
+    u32 usados_iniciais = inicio_dados + 4;
     for (u32 grupo = 0; grupo < blocos_bitmap; grupo++) {
         memset(mapa, 0, sizeof(mapa));
         for (u32 i = 0; i < TAMANHO_SETOR * 8; i++) {
@@ -540,8 +528,14 @@ int ultra_formatar(dispositivo_bloco_t *dispositivo)
         disco_escrever(dispositivo, bloco, lote, zeros);
     }
 
-    /* dados da raiz e do arquivo de boas-vindas zerados */
-    disco_escrever(dispositivo, inicio_dados, 5, zeros);
+    /* setor de boot e cabecalho/estagio 2 zerados: disco recem-formatado
+     * nao inicia o sistema (sem assinatura AA55) ate o comando "instalar" */
+    disco_escrever(dispositivo, ULTRA_BLOCO_BOOT, 1, zeros);
+    disco_escrever(dispositivo, ULTRA_BOOT_CABECALHO_BLOCO, 8, zeros);
+    disco_escrever(dispositivo, ULTRA_BOOT_CABECALHO_BLOCO + 8, 1, zeros);
+
+    /* dados da raiz zerados (nenhum arquivo criado na formatacao) */
+    disco_escrever(dispositivo, inicio_dados, 4, zeros);
     cache_invalidar(dispositivo);
 
     inode_ultra_t raiz;
@@ -555,27 +549,83 @@ int ultra_formatar(dispositivo_bloco_t *dispositivo)
     strcpy(raiz.nome, "/");
 
     montado = 1;
-    dica_blocos = inicio_dados + 5;
+    dica_blocos = inicio_dados + 4;
     if (!ultra_gravar_inode(ULTRA_INODE_RAIZ, &raiz)) { montado = 0; return 0; }
     gravar_superbloco();
 
-    const char *boas_vindas =
-        "Bem-vindo ao Ultra, o sistema de arquivos do Mailos.\n"
-        "\n"
-        "O Ultra organiza o disco em blocos de 512 bytes, com bitmap de\n"
-        "blocos, tabela de inodes e arquivos de alocacao contigua.\n"
-        "Cada arquivo e diretorio possui um inode com nome, tamanho,\n"
-        "proprietario logico e datas de criacao e modificacao.\n"
-        "\n"
-        "Experimente os comandos:\n"
-        "  ls, cd, cat, escrever, mkdir, rm, df, info\n"
-        "\n"
-        "Mailos Beta v0.1 - Construcao 0.4.2026\n";
+    /* disco formatado e deixado vazio: nenhum arquivo e criado aqui */
+    ultra_sincronizar();
+    return 1;
+}
 
-    u32 arquivo;
-    if (ultra_criar(ULTRA_INODE_RAIZ, "leia-me.txt", ULTRA_ARQUIVO, &arquivo)) {
-        ultra_escrever(arquivo, 0, boas_vindas, (u32)strlen(boas_vindas));
+int ultra_disco_tem_ultra(dispositivo_bloco_t *dispositivo)
+{
+    if (!dispositivo || !dispositivo->presente) return 0;
+    u8 buffer[TAMANHO_SETOR];
+    if (!cache_ler(dispositivo, ULTRA_BLOCO_SUPERBLOCO, buffer)) return 0;
+    superbloco_ultra_t sb;
+    memcpy(&sb, buffer, sizeof(sb));
+    return geometria_valida(&sb, dispositivo);
+}
+
+int ultra_disco_tem_boot(dispositivo_bloco_t *dispositivo)
+{
+    if (!dispositivo || !dispositivo->presente) return 0;
+    u8 setor[TAMANHO_SETOR];
+    if (!cache_ler(dispositivo, ULTRA_BLOCO_BOOT, setor)) return 0;
+    if (setor[510] != 0x55 || setor[511] != 0xAA) return 0;
+    if (!cache_ler(dispositivo, ULTRA_BOOT_CABECALHO_BLOCO, setor)) return 0;
+    cabecalho_boot_t cab;
+    memcpy(&cab, setor, sizeof(cab));
+    if (cab.magia != ULTRA_BOOT_MAGIA) return 0;
+    if (!cab.nucleo_setores || cab.nucleo_setores > ULTRA_BOOT_NUCLEO_MAX) return 0;
+    if (!cab.shell_setores || cab.shell_setores > ULTRA_BOOT_SHELL_MAX) return 0;
+    if (!cab.estagio2_setores || cab.estagio2_setores > ULTRA_BOOT_ESTAGIO2_SETORES) return 0;
+    return 1;
+}
+
+static int gravar_bytes_boot(u32 bloco_inicial, const u8 *origem, u32 tamanho)
+{
+    if (!tamanho) return 0;
+    u32 setores = (tamanho + TAMANHO_SETOR - 1) / TAMANHO_SETOR;
+    for (u32 i = 0; i < setores; i++) {
+        u8 buffer[TAMANHO_SETOR];
+        memset(buffer, 0, sizeof(buffer));
+        u32 lote = tamanho - i * TAMANHO_SETOR;
+        if (lote > TAMANHO_SETOR) lote = TAMANHO_SETOR;
+        memcpy(buffer, origem + i * TAMANHO_SETOR, lote);
+        if (!gravar_bloco(bloco_inicial + i, buffer)) return 0;
     }
+    return 1;
+}
+
+int ultra_instalar_boot(const u8 *inimin, u32 tam_inimin,
+                        const u8 *inicio, u32 tam_inicio,
+                        const u8 *nucleo, u32 tam_nucleo,
+                        const u8 *shell, u32 tam_shell)
+{
+    if (!montado) return 0;
+    if (!inimin || tam_inimin != TAMANHO_SETOR) return 0;
+    if (!inicio || !tam_inicio || tam_inicio > ULTRA_BOOT_ESTAGIO2_SETORES * TAMANHO_SETOR) return 0;
+    if (!nucleo || !tam_nucleo || tam_nucleo > ULTRA_BOOT_NUCLEO_MAX * TAMANHO_SETOR) return 0;
+    if (!shell || !tam_shell || tam_shell > ULTRA_BOOT_SHELL_MAX * TAMANHO_SETOR) return 0;
+
+    cabecalho_boot_t cab;
+    memset(&cab, 0, sizeof(cab));
+    cab.magia = ULTRA_BOOT_MAGIA;
+    cab.nucleo_setores = (tam_nucleo + TAMANHO_SETOR - 1) / TAMANHO_SETOR;
+    cab.nucleo_tamanho = tam_nucleo;
+    cab.shell_setores = (tam_shell + TAMANHO_SETOR - 1) / TAMANHO_SETOR;
+    cab.shell_tamanho = tam_shell;
+    cab.estagio2_setores = (tam_inicio + TAMANHO_SETOR - 1) / TAMANHO_SETOR;
+    cab.estagio2_tamanho = tam_inicio;
+
+    if (!gravar_bloco(ULTRA_BOOT_CABECALHO_BLOCO, &cab)) return 0;
+    if (!gravar_bytes_boot(ULTRA_BOOT_ESTAGIO2_BLOCO, inicio, tam_inicio)) return 0;
+    if (!gravar_bytes_boot(ULTRA_BOOT_NUCLEO_BLOCO, nucleo, tam_nucleo)) return 0;
+    if (!gravar_bytes_boot(ULTRA_BOOT_SHELL_BLOCO, shell, tam_shell)) return 0;
+    /* por ultimo o setor de boot: antes disso o disco nao e inicializavel */
+    if (!gravar_bloco(ULTRA_BLOCO_BOOT, inimin)) return 0;
 
     ultra_sincronizar();
     return 1;
@@ -583,24 +633,10 @@ int ultra_formatar(dispositivo_bloco_t *dispositivo)
 
 int ultra_iniciar(dispositivo_bloco_t *dispositivo)
 {
+    /* Apenas monta se ja houver UltraFS valido. Um disco vazio ou sem
+     * Ultra apenas nao monta: nada e formatado automaticamente no boot.
+     * Formatar e uma acao explicita do usuario (comando "formatar disco x"). */
     if (!dispositivo) return 0;
-    if (ultra_montar(dispositivo)) {
-        return 1;
-    }
-    if (ultra_formatar(dispositivo)) {
-        return ultra_montar(dispositivo);
-    }
-    return 0;
+    return ultra_montar(dispositivo);
 }
 
-void ultra_estatisticas(void)
-{
-    const info_ultra_t *i = ultra_info();
-    if (!i) { console_printf("UltraFS nao montado.\n"); return; }
-    console_printf("UltraFS: %u blocos de %u bytes (%u KB)\n",
-                   i->total_blocos, i->tamanho_bloco,
-                   i->total_blocos * i->tamanho_bloco / 1024);
-    console_printf("  livres: %u blocos (%u KB), inodes livres: %u/%u\n",
-                   i->blocos_livres, i->blocos_livres * i->tamanho_bloco / 1024,
-                   i->inodes_livres, i->total_inodes);
-}

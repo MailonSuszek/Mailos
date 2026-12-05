@@ -160,26 +160,4 @@ void *krealloc(void *ponteiro, tamanho_t tamanho)
     return novo;
 }
 
-static void contabilizar(u32 *total, u32 *livre, u32 *usado, u32 *blocos)
-{
-    u32 t = 0, l = 0;
-    u32 n = 0;
-    for (bloco_heap_t *b = primeiro_bloco; b; b = b->proximo) {
-        n++;
-        t += b->tamanho;
-        if (b->livre) l += b->tamanho;
-    }
-    if (total) *total = t;
-    if (livre) *livre = l;
-    if (usado) *usado = t - l;
-    if (blocos) *blocos = n;
-}
 
-u32 heap_total(void) { u32 t; contabilizar(&t, NULL, NULL, NULL); return t; }
-u32 heap_livre(void) { u32 l; contabilizar(NULL, &l, NULL, NULL); return l; }
-u32 heap_usado(void) { u32 u; contabilizar(NULL, NULL, &u, NULL); return u; }
-
-void heap_estatisticas(u32 *total, u32 *livre, u32 *usado, u32 *blocos)
-{
-    contabilizar(total, livre, usado, blocos);
-}

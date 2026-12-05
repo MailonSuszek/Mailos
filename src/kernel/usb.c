@@ -36,17 +36,6 @@ static controladora_usb_t controladoras[USB_MAX_CONTROLADORAS];
 static u32 total_controladoras;
 static u32 total_conectados;
 
-static const char *nome_tipo(u8 tipo)
-{
-    switch (tipo) {
-        case 0: return "UHCI (USB 1.1)";
-        case 1: return "OHCI (USB 1.1)";
-        case 2: return "EHCI (USB 2.0)";
-        case 3: return "xHCI (USB 3.x)";
-        default: return "desconhecida";
-    }
-}
-
 static void esperar_milissegundos(u32 ms)
 {
     u32 alvo = timer_ticks() + (ms / 10) + 1;
@@ -294,24 +283,4 @@ void usb_iniciar(void)
     }
 }
 
-int usb_presente(void) { return total_controladoras > 0; }
-u32 usb_controladoras(void) { return total_controladoras; }
-u32 usb_dispositivos(void) { return total_conectados; }
 
-void usb_listar(void)
-{
-    if (!total_controladoras) {
-        console_printf("USB: nenhuma controladora encontrada\n");
-        return;
-    }
-    console_printf("USB: %u controladora(s), %u dispositivo(s) conectado(s)\n",
-                   total_controladoras, total_conectados);
-    for (u32 i = 0; i < total_controladoras; i++) {
-        controladora_usb_t *c = &controladoras[i];
-        console_printf("  %s  PCI %02x:%02x.%u  %04x:%04x  portas=%u conectados=%u\n",
-                       nome_tipo(c->tipo), c->barramento, c->slot, c->funcao,
-                       c->fornecedor, c->dispositivo, c->portas, c->conectados);
-        if (c->tipo == 1 && c->revisao)
-            console_printf("         revisao OHCI %u.%u\n", c->revisao >> 4, c->revisao & 0xF);
-    }
-}

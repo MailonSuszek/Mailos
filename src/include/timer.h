@@ -10,7 +10,6 @@ void timer_iniciar(void);
 void timer_interrupcao(void);
 u32  timer_ticks(void);
 u32  timer_segundos(void);
-u64  timer_milissegundos(void);
 void timer_esperar_ticks(u32 ticks);
 
 #endif

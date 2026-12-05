@@ -5,8 +5,5 @@
 #include "tipos.h"
 
 void nvme_iniciar(void);
-int  nvme_presente(void);
-u32  nvme_discos(void);
-void nvme_listar(void);
 
 #endif

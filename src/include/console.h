@@ -35,12 +35,7 @@ void console_iniciar(void);
 void console_limpar(void);
 void console_escrever(const char *texto);
 void console_escrever_caractere(char c);
-void console_escrever_codigo(u32 codigo);
 void console_printf(const char *formato, ...);
 void console_cor(u8 cor);
-u8   console_cor_atual(void);
-void console_atualizar_cursor(void);
-void console_rolar(void);
-void console_titulo(const char *texto);
 
 #endif

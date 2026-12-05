@@ -31,6 +31,5 @@ typedef struct {
 
 void gdt_iniciar(void);
 void gdt_definir_esp0(u32 esp0);
-tss_t *gdt_tss(void);
 
 #endif

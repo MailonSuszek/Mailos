@@ -33,11 +33,13 @@ enum {
     SYS_IPC_RECEBER = 24,
     SYS_HORA_TEXTO = 25,
     SYS_LIMPAR = 26,
+    SYS_LISTAR_DISCOS = 27,
+    SYS_FORMATAR_DISCO = 28,
+    SYS_INSTALAR_SISTEMA = 29,
+    SYS_DISCO_ULTRA_MONTADO = 30,
     SYS_YIELD = SYS_CEDER
 };
 
 void syscall_despachar(registros_t *registros);
-int  syscall_escrever(const char *texto);
-int  syscall_chamar(u32 numero, u32 a1, u32 a2, u32 a3);
 
 #endif

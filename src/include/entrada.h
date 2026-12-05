@@ -8,9 +8,7 @@
 
 void entrada_iniciar(void);
 void entrada_inserir(char c);
-int  entrada_disponivel(void);
 int  entrada_ler(void);
-void entrada_limpar(void);
 
 /* teclas especiais entregues como bytes acima de 0x7F */
 #define TECLA_ACIMA  0x90

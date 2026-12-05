@@ -32,6 +32,5 @@ typedef struct {
 void bootinfo_iniciar(void);
 const info_memoria_t *bootinfo_memoria(void);
 const info_video_t *bootinfo_video(void);
-void bootinfo_imprimir(void);
 
 #endif

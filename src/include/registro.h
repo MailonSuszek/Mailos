@@ -18,8 +18,6 @@ void registro_escrever(int nivel, const char *formato, ...);
 void registro_texto(int nivel, const char *texto);
 u32  registro_total(void);
 int  registro_obter(u32 sequencia, u32 *segundos, int *nivel, char *texto, u32 tamanho);
-void registro_recentes(u32 quantidade);
 const char *registro_nivel_nome(int nivel);
-void registro_limpar(void);
 
 #endif

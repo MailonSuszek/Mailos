@@ -6,9 +6,5 @@
 
 void mouse_iniciar(void);
 void mouse_interrupcao(void);
-int  mouse_x(void);
-int  mouse_y(void);
-int  mouse_botoes(void);
-int  mouse_presente(void);
 
 #endif

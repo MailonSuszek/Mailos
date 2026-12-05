@@ -17,10 +17,6 @@ int   strcmp(const char *a, const char *b);
 int   strncmp(const char *a, const char *b, tamanho_t n);
 char *strchr(const char *s, int c);
 char *strrchr(const char *s, int c);
-char *strstr(const char *palheiro, const char *agulha);
-char *strdup(const char *s);
-int   strpara_numero(const char *s, u32 *resultado, u32 base);
 void  numero_para_str(u32 valor, char *buf, u32 base, int largura, int zeros);
-void  inteiro_para_str(int valor, char *buf);
 
 #endif

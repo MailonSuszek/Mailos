@@ -123,8 +123,6 @@ typedef struct {
 static volatile u8 *mmio;
 static u8 mac_local[6];
 static u32 ip_local = REDE_IP_PADRAO;
-static u32 mascara_local = REDE_MASCARA_PADRAO;
-static u32 gateway_local = REDE_GATEWAY_PADRAO;
 static char mac_texto[20];
 static char ip_texto[20];
 static int presente;
@@ -257,24 +255,6 @@ static void ler_mac(void)
              mac_local[3], mac_local[4], mac_local[5]);
 }
 
-u32 texto_para_ip(const char *texto)
-{
-    u32 partes[4] = { 0, 0, 0, 0 };
-    int parte = 0;
-    if (!texto) return 0;
-    for (const char *p = texto; *p && parte < 4; p++) {
-        if (*p >= '0' && *p <= '9') {
-            partes[parte] = partes[parte] * 10 + (u32)(*p - '0');
-            if (partes[parte] > 255) return 0;
-        } else if (*p == '.') {
-            parte++;
-        } else {
-            return 0;
-        }
-    }
-    if (parte != 3) return 0;
-    return (partes[0] << 24) | (partes[1] << 16) | (partes[2] << 8) | partes[3];
-}
 
 void ip_para_texto(u32 ip, char *destino, u32 tamanho)
 {
@@ -761,92 +741,8 @@ int rede_iniciar(void)
 }
 
 int rede_presente(void) { return presente; }
-u32 rede_ip(void) { return ip_local; }
-u32 rede_gateway(void) { return gateway_local; }
-u32 rede_mascara(void) { return mascara_local; }
-const char *rede_mac_texto(void) { return mac_texto; }
-const char *rede_ip_texto(void) { return ip_texto; }
 
-int rede_ping(u32 destino, u32 *milissegundos)
-{
-    if (!presente) return 0;
-    ping_recebido = 0;
-    ping_ultima_sequencia = 0;
-    u32 inicio = timer_ticks();
-    for (int tentativa = 0; tentativa < 300; tentativa++) {
-        if (tentativa == 0 || (tentativa % 20) == 0) {
-            enviar_icmp_echo(destino, 0x4D41, (u16)(tentativa / 20 + 1), 0);
-        }
-        rede_processar();
-        if (ping_recebido) {
-            if (milissegundos) *milissegundos = (timer_ticks() - inicio) * 10;
-            return 1;
-        }
-        timer_esperar_ticks(1);
-    }
-    return 0;
-}
 
-int rede_enviar_udp(u32 destino, u16 porta, const void *dados, u32 tamanho)
-{
-    if (!presente || tamanho > 1400) return 0;
-    cabecalho_udp_t *udp = (cabecalho_udp_t *)transporte_tx;
-    udp->origem = trocar16(5557);
-    udp->destino = trocar16(porta);
-    udp->comprimento = trocar16((u16)(8 + tamanho));
-    udp->checksum = 0;
-    if (tamanho) memcpy(transporte_tx + 8, dados, tamanho);
-    return enviar_ip(destino, 17, transporte_tx, 8 + tamanho);
-}
 
-void rede_listar(void)
-{
-    if (!presente) {
-        console_printf("Rede: nenhuma interface ativa.\n");
-        return;
-    }
-    char gw[20], mascara[20];
-    ip_para_texto(gateway_local, gw, sizeof(gw));
-    ip_para_texto(mascara_local, mascara, sizeof(mascara));
-    console_printf("Interface e1000: %s\n", mac_texto);
-    console_printf("  IP %s  mascara %s  gateway %s\n", ip_texto, mascara, gw);
-    u32 status = ler_reg(E1000_STATUS);
-    console_printf("  link: %s  RX %u pacotes/%u bytes  TX %u/%u bytes\n",
-                   (status & 0x02) ? "ativo" : "sem link",
-                   rx_pacotes, rx_bytes, tx_pacotes, tx_bytes);
-    console_printf("  ARP %u  ICMP %u  UDP %u  TCP %u\n",
-                   contador_arp, contador_icmp, contador_udp, contador_tcp);
-    if (falhas_tx) console_printf("  falhas de transmissao: %u (ultimo status 0x%02x)\n",
-                                  falhas_tx, ultimo_estado_tx);
-    console_printf("  servidor TCP na porta %u, eco UDP na porta %u\n",
-                   REDE_PORTA_TCP, REDE_PORTA_UDP);
-}
 
-void rede_listar_arp(void)
-{
-    console_printf("Cache ARP:\n");
-    int total = 0;
-    for (int i = 0; i < 8; i++) {
-        if (!arp_cache[i].valido) continue;
-        char ip[20];
-        ip_para_texto(arp_cache[i].ip, ip, sizeof(ip));
-        console_printf("  %-15s %02x:%02x:%02x:%02x:%02x:%02x\n", ip,
-                       arp_cache[i].mac[0], arp_cache[i].mac[1], arp_cache[i].mac[2],
-                       arp_cache[i].mac[3], arp_cache[i].mac[4], arp_cache[i].mac[5]);
-        total++;
-    }
-    if (!total) console_printf("  (vazio)\n");
-}
 
-void rede_listar_tcp(void)
-{
-    console_printf("TCP: escutando na porta %u\n", REDE_PORTA_TCP);
-    for (int i = 0; i < 4; i++) {
-        if (!conexoes[i].usado) continue;
-        char ip[20];
-        ip_para_texto(conexoes[i].ip_remoto, ip, sizeof(ip));
-        console_printf("  [%d] %s:%u -> local:%u estado=%d seq=%u ack=%u\n",
-                       i, ip, conexoes[i].porta_remota, conexoes[i].porta_local,
-                       conexoes[i].estado, conexoes[i].sequencia, conexoes[i].confirmacao);
-    }
-}

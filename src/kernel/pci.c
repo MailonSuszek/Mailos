@@ -29,10 +29,6 @@ void pci_escrever_config(u8 barramento, u8 slot, u8 funcao, u8 registro, u32 val
     porta_escrever_l(0xCFC, valor);
 }
 
-u16 pci_ler_word(u8 barramento, u8 slot, u8 funcao, u8 registro)
-{
-    return (u16)(pci_ler_config(barramento, slot, funcao, registro) >> ((registro & 2) * 8));
-}
 
 u32 pci_bar(u8 barramento, u8 slot, u8 funcao, int indice)
 {
@@ -97,39 +93,4 @@ const dispositivo_pci_t *pci_procurar(u8 classe, u8 subclasse)
     return NULL;
 }
 
-const char *pci_nome_classe(u8 classe, u8 subclasse)
-{
-    switch (classe) {
-        case 0x01:
-            switch (subclasse) {
-                case 0x01: return "controlador IDE";
-                case 0x04: return "controlador RAID";
-                case 0x05: return "controlador AHCI/SATA";
-                case 0x06: return "barramento SATA";
-                case 0x08: return "controlador NVMe";
-                default: return "controlador de armazenamento";
-            }
-        case 0x02: return "controlador de rede";
-        case 0x03: return "controlador de video";
-        case 0x04: return "multimidia";
-        case 0x06: return "ponte";
-        case 0x0C:
-            switch (subclasse) {
-                case 0x03: return "controlador USB";
-                default: return "barramento serial";
-            }
-        default: return "dispositivo";
-    }
-}
 
-void pci_listar(void)
-{
-    console_printf("Dispositivos PCI: %u\n", total);
-    for (u32 i = 0; i < total; i++) {
-        const dispositivo_pci_t *d = &dispositivos[i];
-        console_printf("  %02x:%02x.%u  %04x:%04x  %s\n",
-                       d->barramento, d->slot, d->funcao,
-                       d->fornecedor, d->dispositivo,
-                       pci_nome_classe(d->classe, d->subclasse));
-    }
-}

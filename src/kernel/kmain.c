@@ -35,7 +35,7 @@ void kmain(void)
     registro_iniciar();
 
     console_cor(COR_TITULO);
-    console_printf("Mailos Beta v0.1 Construção 0.4.2026\n");
+    console_printf("Mailos Beta v0.1 Construção 0.5.2026\n");
     console_cor(COR_PADRAO);
 
     pmm_iniciar();
@@ -64,7 +64,8 @@ void kmain(void)
     if (vfs_iniciar()) {
         registro_escrever(LOG_INFO, "UltraFS montado com sucesso");
     } else {
-        registro_escrever(LOG_ERRO, "falha ao montar o UltraFS");
+        registro_escrever(LOG_AVISO,
+            "nenhum disco com UltraFS; use 'discos' e 'formatar disco <nome>' no shell");
     }
 
     ipc_iniciar();

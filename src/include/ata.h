@@ -16,6 +16,5 @@ typedef struct {
 } barramento_ata_t;
 
 void ata_iniciar(void);
-int  ata_presente(void);
 
 #endif

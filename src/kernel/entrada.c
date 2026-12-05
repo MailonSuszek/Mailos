@@ -22,10 +22,6 @@ void entrada_inserir(char c)
     quantidade++;
 }
 
-int entrada_disponivel(void)
-{
-    return quantidade > 0;
-}
 
 int entrada_ler(void)
 {
@@ -40,11 +36,3 @@ int entrada_ler(void)
     return valor;
 }
 
-void entrada_limpar(void)
-{
-    u32 flags = desabilitar_interrupcoes();
-    inicio = 0;
-    fim = 0;
-    quantidade = 0;
-    restaurar_flags(flags);
-}

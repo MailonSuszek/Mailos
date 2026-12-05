@@ -77,16 +77,7 @@ void energia_iniciar(void)
     }
 }
 
-int energia_acpi_presente(void) { return acpi_presente; }
 
-void energia_listar(void)
-{
-    if (acpi_presente) {
-        console_printf("ACPI ativo: PM1a=0x%04x, SLP_TYPa=%u\n", pm1a_controle, slp_typa);
-    } else {
-        console_printf("ACPI nao localizado; usando metodos de fallback.\n");
-    }
-}
 
 void energia_desligar(void)
 {

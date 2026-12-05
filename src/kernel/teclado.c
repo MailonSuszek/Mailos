@@ -97,6 +97,3 @@ void teclado_interrupcao(void)
     emitir(c);
 }
 
-int teclado_shift(void) { return shift_esq || shift_dir; }
-int teclado_ctrl(void) { return ctrl; }
-int teclado_caps(void) { return caps; }

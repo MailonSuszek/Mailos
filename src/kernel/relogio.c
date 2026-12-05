@@ -118,11 +118,3 @@ void relogio_formatar(char *destino, u32 tamanho)
     strcat(destino, hora);
 }
 
-const char *relogio_dia_semana(u8 dia)
-{
-    static const char *dias[] = {
-        "domingo", "segunda-feira", "terca-feira", "quarta-feira",
-        "quinta-feira", "sexta-feira", "sabado"
-    };
-    return dias[dia & 7];
-}

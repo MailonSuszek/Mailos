@@ -370,21 +370,4 @@ void nvme_iniciar(void)
     }
 }
 
-int nvme_presente(void) { return controladora_presente; }
-u32 nvme_discos(void) { return total_discos; }
 
-void nvme_listar(void)
-{
-    if (!controladora_presente) {
-        console_printf("NVMe: nao encontrado\n");
-        return;
-    }
-    console_printf("NVMe: CAP=0x%08x%08x\n", ultima_cap_alta, ultima_cap_baixa);
-    for (u32 i = 0; i < total_discos; i++) {
-        console_printf("  nvme%u  %u setores (%u MB)  %s\n",
-                       i, discos[i].setores, discos[i].setores / 2048,
-                       discos[i].modelo);
-        if (discos[i].numero_serie[0])
-            console_printf("         serie: %s\n", discos[i].numero_serie);
-    }
-}

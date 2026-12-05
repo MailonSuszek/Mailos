@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================================
-# Mailos Beta v0.1 - Construcao 0.4.2026
+# Mailos Beta v0.1 - Construcao 0.5.2026
 # Compila o nucleo, cria a imagem de disquete, gera a ISO com genisoimage e
 # executa o QEMU com a ISO.
 #
@@ -37,11 +37,32 @@ for ferramenta in gcc ld nasm objcopy genisoimage qemu-system-i386; do
 done
 
 echo "=============================================================="
-echo " Mailos Beta v0.1 - Construcao 0.4.2026"
+echo " Mailos Beta v0.1 - Construcao 0.5.2026"
 echo "=============================================================="
 
 rm -rf build/obj build/iso
-mkdir -p build/obj build/iso/inicio build/iso/nucleo build/iso/usr build/iso/docs
+mkdir -p build/obj build/iso/iso build/iso/nucleo build/iso/usr build/iso/docs build/iso/disco
+
+# bootloaders (disco e CD): montados ANTES do nucleo; os de disco sao embutidos
+# no nucleo (src/kernel/bootdisk.asm) para o "instalar" gravar a area de boot.
+# Os do CD ficam so na ISO (pasta iso/), nao vao para o disco.
+echo "      nasm bootloaders .disk/.iso"
+nasm -f bin src/boot/inimin.disk.asm -o build/inimin.disk
+nasm -f bin src/boot/inicio.disk.asm -o build/inicio.disk
+nasm -f bin src/boot/estagio1.asm -o build/inimin.iso
+nasm -f bin src/boot/estagio2.asm -o build/inicio.iso
+if [ "$(stat -c %s build/inimin.disk)" -ne 512 ]; then
+    echo "ERRO: inimin.disk nao possui 512 bytes." >&2
+    exit 1
+fi
+if [ "$(stat -c %s build/inicio.disk)" -gt 4096 ]; then
+    echo "ERRO: inicio.disk passou de 4096 bytes (8 setores reservados)." >&2
+    exit 1
+fi
+if [ "$(stat -c %s build/inimin.iso)" -ne 512 ]; then
+    echo "ERRO: estagio 1 (inimin.iso) nao possui 512 bytes." >&2
+    exit 1
+fi
 
 CFLAGS=(
     -m32 -std=gnu11 -O2 -ffreestanding -fno-pie -fno-pic
@@ -81,33 +102,29 @@ objcopy -O binary build/mailos.elf build/mailos.krn
 TAMANHO_NUCLEO=$(stat -c %s build/mailos.krn)
 echo "      nucleo: $TAMANHO_NUCLEO bytes"
 
-echo "[4/6] Criando bootloader (El Torito sem emulacao, CD-ROM)..."
-nasm -f bin src/boot/estagio1.asm -o build/inimin.mai
-nasm -f bin src/boot/estagio2.asm -o build/inicio.mai
-TAMANHO_ESTAGIO1=$(stat -c %s build/inimin.mai)
-TAMANHO_ESTAGIO2=$(stat -c %s build/inicio.mai)
-if [ "$TAMANHO_ESTAGIO1" -ne 512 ]; then
-    echo "ERRO: estagio 1 nao possui 512 bytes." >&2
-    exit 1
-fi
+echo "[4/6] Bootloader do CD (El Torito sem emulacao) ja montado na etapa inicial..."
 
 echo "[5/6] Gerando ISO com genisoimage (cada arquivo separado, sem imagem dentro)..."
 # cada arquivo separado em sua pasta; nenhuma .img dentro da ISO
 mkdir -p build/iso/fontes
-cp build/inimin.mai build/iso/inicio/inimin.mai
-cp build/inicio.mai build/iso/inicio/inicio.mai
+cp build/inimin.iso build/iso/iso/inimin.iso
+cp build/inicio.iso build/iso/iso/inicio.iso
 cp build/mailos.krn build/iso/nucleo/mailos.krn
 cp build/shell.usr build/iso/usr/shell.usr
+cp build/inimin.disk build/iso/disco/inimin.disk
+cp build/inicio.disk build/iso/disco/inicio.disk
 cp src/fonts/mailos-12x24.fnt build/iso/fontes/mailos-12x24.fnt
 cat > build/iso/docs/LEIAME.TXT <<'EOF'
-MAILOS BETA v0.1 - CONSTRUCAO 0.4.2026
+MAILOS BETA v0.1 - CONSTRUCAO 0.5.2026
 Sistema operacional independente para arquitetura x86 (32 bits).
 ISO inicializavel (El Torito sem emulacao) lendo arquivos do CD-ROM.
 Layout (cada arquivo separado, sem imagens .img):
-  inicio/inimin.mai        estagio 1 (arquivo de boot El Torito no-emulation)
-  inicio/inicio.mai        estagio 2 (lido do CD-ROM pelo estagio 1)
+  iso/inimin.iso           estagio 1 (arquivo de boot El Torito no-emulation)
+  iso/inicio.iso           estagio 2 (lido do CD-ROM pelo estagio 1)
   nucleo/mailos.krn        nucleo do sistema (lido do CD-ROM pelo estagio 2)
   usr/shell.usr            shell de usuario ring 3 (lido pelo estagio 2; separado do nucleo)
+  disco/inimin.disk        estagio 1 de boot por disco (setor 0 do disco.img)
+  disco/inicio.disk        estagio 2 de boot por disco (bloco 275 do disco.img)
   fontes/mailos-12x24.fnt  fonte bitmap 12x24 usada no modo de video
   docs/LEIAME.TXT          este arquivo
 O bootloader Mailos carrega os arquivos diretamente do CD-ROM (ISO9660).
@@ -115,12 +132,14 @@ A interface inicia sempre em modo de video (framebuffer VBE), sem modo texto,
 e exibe os textos com a fonte bitmap .fnt.
 EOF
 genisoimage -quiet -R -J -V "MAILOS_BETA_0_2" \
-    -b inicio/inimin.mai -no-emul-boot -boot-load-size 1 \
+    -b iso/inimin.iso -no-emul-boot -boot-load-size 1 \
     -o build/mailos.iso build/iso
 echo "      ISO: build/mailos.iso ($(stat -c %s build/mailos.iso) bytes)"
 
 if [ ! -f disco.img ]; then
-    echo "      criando disco.img (16 MB) para testes de armazenamento"
+    # disco vazio (zeros, sem UltraFS): formatar so pelo comando
+    # "formatar disco <nome>" dentro do Mailos; um disco existente nao e apagado
+    echo "      criando disco.img vazio (16 MB, zeros, sem UltraFS)"
     dd if=/dev/zero of=disco.img bs=1M count=16 status=none
 fi
 

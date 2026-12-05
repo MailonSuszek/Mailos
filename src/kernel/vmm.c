@@ -44,18 +44,6 @@ int vmm_mapear(u32 fisico, u32 virtual, u32 flags)
     return 1;
 }
 
-int vmm_desmapear(u32 virtual)
-{
-    u32 *tabela = tabela_existente(virtual, 0);
-    if (!tabela) return 0;
-    u32 indice = (virtual >> 12) & 0x3FF;
-    if (tabela[indice] & VMM_PRESENTE) {
-        tabela[indice] = 0;
-        if (paginas_mapeadas) paginas_mapeadas--;
-        if (paginacao_ativa) invalidar_pagina(virtual);
-    }
-    return 1;
-}
 
 void vmm_mapear_faixa(u32 fisico, u32 virtual, u32 tamanho, u32 flags)
 {
@@ -66,30 +54,7 @@ void vmm_mapear_faixa(u32 fisico, u32 virtual, u32 tamanho, u32 flags)
     }
 }
 
-void vmm_proteger(u32 virtual, u32 tamanho, u32 flags)
-{
-    u32 inicio = virtual & 0xFFFFF000u;
-    u32 fim = (virtual + tamanho + TAMANHO_PAGINA - 1) & 0xFFFFF000u;
-    for (u32 endereco = inicio; endereco < fim; endereco += TAMANHO_PAGINA) {
-        u32 *tabela = tabela_existente(endereco, 0);
-        if (!tabela) continue;
-        u32 indice = (endereco >> 12) & 0x3FF;
-        if (!(tabela[indice] & VMM_PRESENTE)) continue;
-        u32 fisico = tabela[indice] & 0xFFFFF000u;
-        tabela[indice] = fisico | (flags & 0xFFF) | VMM_PRESENTE;
-        if (paginacao_ativa) invalidar_pagina(endereco);
-    }
-}
 
-u32 vmm_virtual_para_fisico(u32 virtual)
-{
-    u32 indice_dir = virtual >> 22;
-    if (!(diretorio[indice_dir] & VMM_PRESENTE)) return 0;
-    u32 *tabela = (u32 *)(diretorio[indice_dir] & 0xFFFFF000u);
-    u32 entrada = tabela[(virtual >> 12) & 0x3FF];
-    if (!(entrada & VMM_PRESENTE)) return 0;
-    return (entrada & 0xFFFFF000u) | (virtual & 0xFFF);
-}
 
 /* Mapeia uma pagina como ACESSIVEL A USUARIO (ring 3): bit U/S no diretorio
  * e na tabela. Usado pelo espaco de usuario (shell em ring 3). */
@@ -114,20 +79,8 @@ int vmm_mapear_usuario(u32 fisico, u32 virtual, u32 flags)
     return 1;
 }
 
-void vmm_invalidar_tudo(void)
-{
-    escrever_cr3((u32)diretorio);
-}
 
-u32 vmm_diretorio_fisico(void)
-{
-    return (u32)diretorio;
-}
 
-void vmm_estatisticas(u32 *mapeadas)
-{
-    if (mapeadas) *mapeadas = paginas_mapeadas;
-}
 
 void vmm_iniciar(void)
 {

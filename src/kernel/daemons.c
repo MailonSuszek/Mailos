@@ -101,27 +101,5 @@ void daemons_iniciar(void)
     registro_escrever(LOG_INFO, "daemons do sistema criados");
 }
 
-void daemon_hora_atual(char *destino, u32 tamanho)
-{
-    if (!destino || !tamanho) return;
-    strncpy(destino, hora_atual, tamanho - 1);
-    destino[tamanho - 1] = 0;
-}
 
-u32 daemon_ticks_executados(void) { return ticks_daemons; }
 
-void daemons_listar(void)
-{
-    console_printf("Daemons do sistema:\n");
-    u32 total = scheduler_total_tarefas();
-    for (u32 i = 0; i < total; i++) {
-        info_tarefa_t info;
-        if (!scheduler_obter_info(i, &info)) continue;
-        if (strncmp(info.nome, "daemon-", 7) != 0) continue;
-        console_printf("  %-22s pid=%u estado=%-10s ticks=%u\n",
-                       info.nome, info.pid, info.estado, info.ticks);
-    }
-    char hora[32];
-    daemon_hora_atual(hora, sizeof(hora));
-    console_printf("  relogio do daemon: %s\n", hora);
-}

@@ -61,7 +61,3 @@ void gdt_definir_esp0(u32 esp0)
     tss.esp0 = esp0;
 }
 
-tss_t *gdt_tss(void)
-{
-    return &tss;
-}

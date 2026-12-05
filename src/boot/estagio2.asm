@@ -8,6 +8,7 @@
 [ORG 0x8000]
 
 KERNEL_LOAD_SEG   equ 0x1000       ; 0x10000 fisico
+KERNEL_INFO       equ 0x4FF4       ; tamanho do nucleo carregado (para o comando instalar)
 MEM_MAP           equ 0x5000       ; magia + quantidade + entradas E820
 SHELL_INFO        equ 0x4FF8       ; tamanho do shell de usuario carregado
 SHELL_LOAD_SEG    equ 0x8000       ; 0x00080000 fisico (fora do nucleo)
@@ -235,6 +236,7 @@ nome_igual:
 ; Le o nucleo direto do CD-ROM: ISO9660 /NUCLEO/MAILOS.KRN para 0x00010000
 ; ---------------------------------------------------------------------------
 carregar_nucleo:
+    mov dword [KERNEL_INFO], 0
     ; descritor de volume primario no setor 16 -> CD_BUF
     mov eax, 16
     mov si, CD_BUF_SEG
@@ -252,6 +254,7 @@ carregar_nucleo:
     call iso9660_buscar
     jc falha_boot
     ; eax=LBA do nucleo, ecx=tamanho em bytes -> setores de 2048
+    mov [KERNEL_INFO], ecx           ; tamanho real do arquivo MAILOS.KRN
     add ecx, CD_SETOR - 1
     shr ecx, 11
     mov dword [k_restantes], ecx

@@ -17,12 +17,7 @@ typedef struct {
 
 void ipc_iniciar(void);
 int  ipc_criar_fila(const char *nome);
-int  ipc_fechar_fila(int identificador);
 int  ipc_enviar(int identificador, u32 tipo, const void *dados, u32 tamanho, int bloquear);
 int  ipc_receber(int identificador, mensagem_ipc_t *mensagem, int bloquear);
-int  ipc_filas(void);
-const char *ipc_nome(int identificador);
-u32  ipc_mensagens(int identificador);
-void ipc_listar(void);
 
 #endif

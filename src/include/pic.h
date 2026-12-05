@@ -4,7 +4,6 @@
 
 #include "tipos.h"
 
-void pic_mascarar(u8 irq);
 void pic_desmascarar(u8 irq);
 
 #endif

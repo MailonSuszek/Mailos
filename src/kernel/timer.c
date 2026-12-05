@@ -25,7 +25,6 @@ void timer_interrupcao(void)
 
 u32 timer_ticks(void) { return ticks; }
 u32 timer_segundos(void) { return segundos; }
-u64 timer_milissegundos(void) { return (u64)ticks * (1000 / TIMER_FREQUENCIA); }
 
 void timer_esperar_ticks(u32 quantidade)
 {

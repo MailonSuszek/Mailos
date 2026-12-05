@@ -5,9 +5,5 @@
 #include "tipos.h"
 
 void usb_iniciar(void);
-int  usb_presente(void);
-u32  usb_controladoras(void);
-u32  usb_dispositivos(void);
-void usb_listar(void);
 
 #endif

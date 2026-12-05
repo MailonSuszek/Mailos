@@ -37,22 +37,6 @@ static u32 ticks_totais;
 extern void trocar_contexto(u32 *salvar_esp, u32 novo_esp);
 extern void tarefa_trampolim(void);
 
-static const char *nome_estado(estado_tarefa_t estado)
-{
-    switch (estado) {
-        case TAREFA_PRONTA: return "pronta";
-        case TAREFA_EXECUTANDO: return "executando";
-        case TAREFA_BLOQUEADA: return "bloqueada";
-        case TAREFA_DORMINDO: return "dormindo";
-        case TAREFA_MORTA: return "morta";
-        default: return "livre";
-    }
-}
-
-const char *scheduler_estado_nome(estado_tarefa_t estado)
-{
-    return nome_estado(estado);
-}
 
 static tarefa_t *escolher_proxima(void)
 {
@@ -150,10 +134,6 @@ int scheduler_pid_atual(void)
     return tarefa_atual ? (int)tarefa_atual->pid : 0;
 }
 
-const char *scheduler_nome_atual(void)
-{
-    return tarefa_atual ? tarefa_atual->nome : "nucleo";
-}
 
 tarefa_t *scheduler_tarefa_atual(void)
 {
@@ -172,19 +152,6 @@ void scheduler_encerrar_atual(void)
     }
 }
 
-int scheduler_encerrar(u32 pid)
-{
-    for (u32 i = 0; i < total_tarefas; i++) {
-        tarefa_t *t = tarefas[i];
-        if (!t || t->pid != pid) continue;
-        if (t == tarefa_atual || t->ocioso) return 0;
-        u32 flags = desabilitar_interrupcoes();
-        t->estado = TAREFA_MORTA;
-        restaurar_flags(flags);
-        return 1;
-    }
-    return 0;
-}
 
 tarefa_t *tarefa_criar(const char *nome, void (*entrada)(void *), void *argumento)
 {
@@ -257,50 +224,11 @@ void scheduler_inicializar(void)
     if (ociosa) ociosa->ocioso = 1;
 }
 
-void scheduler_iniciar(void)
-{
-    escalonador_ativo = 1;
-    interrupcoes_desabilitar();
-    escalonar();
-    /* a primeira tarefa habilita as interrupcoes em seu trampolim */
-}
 
-u32 scheduler_total_tarefas(void)
-{
-    return total_tarefas;
-}
 
-int scheduler_obter_info(u32 indice, info_tarefa_t *info)
-{
-    if (indice >= total_tarefas || !tarefas[indice] || !info) return 0;
-    tarefa_t *t = tarefas[indice];
-    info->pid = t->pid;
-    strncpy(info->nome, t->nome, NOME_TAREFA - 1);
-    info->nome[NOME_TAREFA - 1] = 0;
-    info->estado = nome_estado(t->estado);
-    info->ticks = t->ticks;
-    info->prioridade = t->prioridade;
-    info->ocioso = t->ocioso;
-    return 1;
-}
 
-estado_tarefa_t scheduler_estado(u32 pid)
-{
-    for (u32 i = 0; i < total_tarefas; i++) {
-        if (tarefas[i] && tarefas[i]->pid == pid) return tarefas[i]->estado;
-    }
-    return TAREFA_LIVRE;
-}
 
-u32 scheduler_ticks_totais(void) { return ticks_totais; }
 
-tarefa_t *scheduler_por_pid(u32 pid)
-{
-    for (u32 i = 0; i < total_tarefas; i++) {
-        if (tarefas[i] && tarefas[i]->pid == pid) return tarefas[i];
-    }
-    return NULL;
-}
 
 void fila_iniciar(fila_espera_t *fila)
 {
@@ -351,17 +279,4 @@ void fila_acordar_um(fila_espera_t *fila)
     restaurar_flags(flags);
 }
 
-void fila_acordar_todos(fila_espera_t *fila)
-{
-    u32 flags = desabilitar_interrupcoes();
-    tarefa_t *t;
-    while ((t = fila_retirar(fila))) {
-        if (t->estado != TAREFA_MORTA) t->estado = TAREFA_PRONTA;
-    }
-    restaurar_flags(flags);
-}
 
-int fila_vazia(const fila_espera_t *fila)
-{
-    return !fila || !fila->inicio;
-}

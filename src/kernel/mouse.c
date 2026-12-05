@@ -94,7 +94,3 @@ void mouse_interrupcao(void)
     botoes = pacote[0] & 0x07;
 }
 
-int mouse_x(void) { return px; }
-int mouse_y(void) { return py; }
-int mouse_botoes(void) { return botoes; }
-int mouse_presente(void) { return presente; }

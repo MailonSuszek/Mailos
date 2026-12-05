@@ -45,17 +45,6 @@ int ipc_criar_fila(const char *nome)
     return -1;
 }
 
-int ipc_fechar_fila(int identificador)
-{
-    if (identificador < 0 || identificador >= IPC_MAX_FILAS) return 0;
-    if (!filas[identificador].usado) return 0;
-    u32 flags = desabilitar_interrupcoes();
-    filas[identificador].usado = 0;
-    fila_acordar_todos(&filas[identificador].espera_dados);
-    fila_acordar_todos(&filas[identificador].espera_espaco);
-    restaurar_flags(flags);
-    return 1;
-}
 
 int ipc_enviar(int identificador, u32 tipo, const void *dados, u32 tamanho, int bloquear)
 {
@@ -110,32 +99,6 @@ int ipc_receber(int identificador, mensagem_ipc_t *mensagem, int bloquear)
     }
 }
 
-int ipc_filas(void)
-{
-    int total = 0;
-    for (int i = 0; i < IPC_MAX_FILAS; i++) if (filas[i].usado) total++;
-    return total;
-}
 
-const char *ipc_nome(int identificador)
-{
-    if (identificador < 0 || identificador >= IPC_MAX_FILAS) return "";
-    return filas[identificador].nome;
-}
 
-u32 ipc_mensagens(int identificador)
-{
-    if (identificador < 0 || identificador >= IPC_MAX_FILAS) return 0;
-    return filas[identificador].quantidade;
-}
 
-void ipc_listar(void)
-{
-    console_printf("Filas de mensagens IPC: %d\n", ipc_filas());
-    for (int i = 0; i < IPC_MAX_FILAS; i++) {
-        if (!filas[i].usado) continue;
-        console_printf("  [%d] %-16s mensagens=%u enviadas=%u recebidas=%u\n",
-                       i, filas[i].nome, filas[i].quantidade,
-                       filas[i].enviadas, filas[i].recebidas);
-    }
-}

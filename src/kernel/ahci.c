@@ -310,23 +310,4 @@ void ahci_iniciar(void)
     registro_escrever(LOG_INFO, "%s", texto);
 }
 
-int ahci_presente(void) { return controladora_presente; }
-u32 ahci_portas(void) { return total_portas; }
-u32 ahci_discos(void) { return total_discos; }
 
-void ahci_listar(void)
-{
-    if (!controladora_presente) {
-        console_printf("SATA AHCI: nao encontrado\n");
-        return;
-    }
-    console_printf("SATA AHCI: %u portas implementadas, %u disco(s)\n",
-                   total_portas, total_discos);
-    for (u32 i = 0; i < total_discos; i++) {
-        ahci_disco_t *d = &discos[i];
-        console_printf("  sata%u  %u setores (%u MB)  %s\n",
-                       i, d->setores, d->setores / 2048,
-                       d->modelo[0] ? d->modelo : "disco SATA");
-        if (d->numero_serie[0]) console_printf("         serie: %s\n", d->numero_serie);
-    }
-}

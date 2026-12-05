@@ -231,11 +231,3 @@ int snprintf(char *destino, tamanho_t tamanho, const char *formato, ...)
     return n;
 }
 
-int sprintf(char *destino, const char *formato, ...)
-{
-    va_list args;
-    va_start(args, formato);
-    int n = vsnprintf(destino, 0x7FFFFFFFu, formato, args);
-    va_end(args);
-    return n;
-}

@@ -148,23 +148,41 @@ void syscall_despachar(registros_t *r)
             console_limpar();
             r->eax = 0;
             break;
+        case SYS_LISTAR_DISCOS: {
+            u32 maximo = r->ecx > MAX_DISPOSITIVOS_BLOCO ? MAX_DISPOSITIVOS_BLOCO : r->ecx;
+            if (!maximo || !ponteiro_escrevivel(r->ebx, maximo * sizeof(info_disco_t))) {
+                r->eax = (u32)-1;
+                break;
+            }
+            u32 total = vfs_total_discos();
+            if (total > maximo) total = maximo;
+            info_disco_t *buffer = (info_disco_t *)r->ebx;
+            for (u32 i = 0; i < total; i++) vfs_info_disco(i, &buffer[i]);
+            r->eax = total;
+            break;
+        }
+        case SYS_FORMATAR_DISCO:
+            if (ponteiro_valido(r->ebx))
+                r->eax = (u32)vfs_formatar_disco((const char *)r->ebx);
+            else
+                r->eax = (u32)-1;
+            break;
+        case SYS_INSTALAR_SISTEMA:
+            if (ponteiro_valido(r->ebx))
+                r->eax = (u32)vfs_instalar_sistema((const char *)r->ebx);
+            else
+                r->eax = (u32)-1;
+            break;
+        case SYS_DISCO_ULTRA_MONTADO:
+            if (ponteiro_escrevivel(r->ebx, 16))
+                r->eax = vfs_disco_montado((char *)r->ebx, 16) ? 1 : 0;
+            else
+                r->eax = 0;
+            break;
         default:
             r->eax = (u32)-1;
             break;
     }
 }
 
-int syscall_chamar(u32 numero, u32 a1, u32 a2, u32 a3)
-{
-    u32 resultado;
-    __asm__ volatile("int $0x80"
-                     : "=a"(resultado)
-                     : "a"(numero), "b"(a1), "c"(a2), "d"(a3)
-                     : "memory");
-    return (int)resultado;
-}
 
-int syscall_escrever(const char *texto)
-{
-    return syscall_chamar(SYS_ESCREVER, (u32)texto, 0, 0);
-}

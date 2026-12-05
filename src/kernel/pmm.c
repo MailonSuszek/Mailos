@@ -92,10 +92,6 @@ void pmm_iniciar(void)
     paginas_usadas_total = PMM_PAGINAS - paginas_livres_total;
 }
 
-int pmm_pagina_livre(u32 pagina)
-{
-    return pagina < PMM_PAGINAS && !testar_bit(pagina);
-}
 
 u32 pmm_alocar_pagina(void)
 {
@@ -114,25 +110,6 @@ u32 pmm_alocar_pagina(void)
     return 0;
 }
 
-u32 pmm_alocar_paginas(u32 quantidade)
-{
-    if (!quantidade || quantidade > PMM_PAGINAS) return 0;
-    for (u32 inicio = 0; inicio + quantidade <= PMM_PAGINAS; inicio++) {
-        u32 ok = 1;
-        for (u32 i = 0; i < quantidade; i++) {
-            if (testar_bit(inicio + i)) { ok = 0; inicio += i; break; }
-        }
-        if (!ok) continue;
-        for (u32 i = 0; i < quantidade; i++) {
-            definir_bit(inicio + i);
-            memset((void *)((inicio + i) * TAMANHO_PAGINA), 0, TAMANHO_PAGINA);
-        }
-        paginas_livres_total -= quantidade;
-        paginas_usadas_total += quantidade;
-        return inicio * TAMANHO_PAGINA;
-    }
-    return 0;
-}
 
 void pmm_liberar_pagina(u32 endereco)
 {
@@ -145,17 +122,7 @@ void pmm_liberar_pagina(u32 endereco)
     }
 }
 
-void pmm_liberar_paginas(u32 endereco, u32 quantidade)
-{
-    for (u32 i = 0; i < quantidade; i++) {
-        pmm_liberar_pagina(endereco + i * TAMANHO_PAGINA);
-    }
-}
 
-u32 pmm_paginas_totais(void) { return PMM_PAGINAS; }
-u32 pmm_paginas_livres(void) { return paginas_livres_total; }
-u32 pmm_paginas_usadas(void) { return paginas_usadas_total; }
-u32 pmm_bytes_totais(void) { return PMM_PAGINAS * TAMANHO_PAGINA; }
 u32 pmm_bytes_livres(void) { return paginas_livres_total * TAMANHO_PAGINA; }
 
 void pmm_estatisticas(u32 *total, u32 *livres, u32 *usadas)

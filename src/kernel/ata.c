@@ -184,4 +184,3 @@ void ata_iniciar(void)
     varrer_barramento(ATA_SECUNDARIO, 0x376, 15);
 }
 
-int ata_presente(void) { return ata_disponivel; }

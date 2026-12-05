@@ -113,51 +113,11 @@ char *strrchr(const char *s, int c)
     return (char *)ultimo;
 }
 
-char *strstr(const char *palheiro, const char *agulha)
-{
-    tamanho_t n = strlen(agulha);
-    if (!n) return (char *)palheiro;
-    for (; *palheiro; palheiro++) {
-        if (strncmp(palheiro, agulha, n) == 0) return (char *)palheiro;
-    }
-    return NULL;
-}
 
 /* strdup usa kmalloc; declarado fraco para permitir uso antes do heap */
 extern void *kmalloc(tamanho_t);
 
-char *strdup(const char *s)
-{
-    tamanho_t n = strlen(s) + 1;
-    char *novo = (char *)kmalloc(n);
-    if (!novo) return NULL;
-    memcpy(novo, s, n);
-    return novo;
-}
 
-int strpara_numero(const char *s, u32 *resultado, u32 base)
-{
-    u32 valor = 0;
-    int digitos = 0;
-    if (!s || !*s) return 0;
-    if (base < 2 || base > 16) return 0;
-    while (*s == ' ') s++;
-    while (*s) {
-        u32 d;
-        char c = *s;
-        if (c >= '0' && c <= '9') d = (u32)(c - '0');
-        else if (c >= 'a' && c <= 'f') d = (u32)(c - 'a' + 10);
-        else if (c >= 'A' && c <= 'F') d = (u32)(c - 'A' + 10);
-        else break;
-        if (d >= base) break;
-        valor = valor * base + d;
-        digitos++;
-        s++;
-    }
-    if (!digitos) return 0;
-    *resultado = valor;
-    return 1;
-}
 
 void numero_para_str(u32 valor, char *buf, u32 base, int largura, int zeros)
 {
@@ -175,12 +135,3 @@ void numero_para_str(u32 valor, char *buf, u32 base, int largura, int zeros)
     buf[n] = 0;
 }
 
-void inteiro_para_str(int valor, char *buf)
-{
-    if (valor < 0) {
-        *buf++ = '-';
-        numero_para_str((u32)(-valor), buf, 10, 0, 0);
-    } else {
-        numero_para_str((u32)valor, buf, 10, 0, 0);
-    }
-}

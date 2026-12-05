@@ -5,8 +5,5 @@
 #include "tipos.h"
 
 void daemons_iniciar(void);
-void daemons_listar(void);
-void daemon_hora_atual(char *destino, u32 tamanho);
-u32  daemon_ticks_executados(void);
 
 #endif

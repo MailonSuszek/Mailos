@@ -12,18 +12,7 @@
 
 int  rede_iniciar(void);
 int  rede_presente(void);
-u32  rede_ip(void);
-u32  rede_gateway(void);
-u32  rede_mascara(void);
-const char *rede_mac_texto(void);
-const char *rede_ip_texto(void);
 int  rede_processar(void);
-int  rede_ping(u32 destino, u32 *milissegundos);
-int  rede_enviar_udp(u32 destino, u16 porta, const void *dados, u32 tamanho);
-u32  texto_para_ip(const char *texto);
 void ip_para_texto(u32 ip, char *destino, u32 tamanho);
-void rede_listar(void);
-void rede_listar_arp(void);
-void rede_listar_tcp(void);
 
 #endif

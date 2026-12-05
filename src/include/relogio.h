@@ -19,6 +19,5 @@ void relogio_ler(data_hora_t *saida);
 void relogio_formatar(char *destino, u32 tamanho);
 void relogio_formatar_data(char *destino, u32 tamanho);
 void relogio_formatar_hora(char *destino, u32 tamanho);
-const char *relogio_dia_semana(u8 dia);
 
 #endif

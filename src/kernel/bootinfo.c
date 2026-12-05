@@ -62,26 +62,3 @@ const info_video_t *bootinfo_video(void)
     return &informacao_video;
 }
 
-void bootinfo_imprimir(void)
-{
-    console_printf("Mapa de memoria (%s): %u entradas\n",
-                   memoria_valida ? "E820" : "reserva", mapa_memoria.quantidade);
-    for (u32 i = 0; i < mapa_memoria.quantidade; i++) {
-        const entrada_e820_t *e = &mapa_memoria.entradas[i];
-        const char *tipo = (e->tipo == 1) ? "disponivel" :
-                           (e->tipo == 2) ? "reservada" :
-                           (e->tipo == 3) ? "ACPI" :
-                           (e->tipo == 4) ? "NVS ACPI" : "outra";
-        console_printf("  %08x%08x - %08x%08x  %s\n",
-                       (u32)(e->base >> 32), (u32)e->base,
-                       (u32)((e->base + e->tamanho) >> 32),
-                       (u32)(e->base + e->tamanho), tipo);
-    }
-    if (informacao_video.ativo) {
-        console_printf("Video VBE: %ux%u, %u bpp, framebuffer em %p\n",
-                       informacao_video.largura, informacao_video.altura,
-                       informacao_video.bpp, informacao_video.framebuffer);
-    } else {
-        console_printf("Video: framebuffer VBE nao detectado\n");
-    }
-}

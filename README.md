@@ -1,4 +1,4 @@
-# Mailos Beta v0.1 — Construção 0.4.2026
+# Mailos Beta v0.1 — Construção 0.5.2026
 
 Sistema operacional experimental escrito do zero para **x86 de 32 bits**, com
 bootloader próprio, kernel monolítico, sistema de arquivos **UltraFS**, pilha
@@ -15,12 +15,12 @@ arquivos, as mensagens e a interface estão em português.
 | Item | Implementação |
 |---|---|
 | Arquitetura | x86, 32 bits, modo protegido |
-| Boot | Bootloader próprio em dois estágios, sem GRUB |
-| Imagem | Disquete El Torito de 1,44 MB dentro de uma ISO criada com `genisoimage` |
+| Boot | Bootloader próprio em dois estágios (CD e disco), sem GRUB |
+| Imagem | ISO El Torito sem emulação (arquivos separados, sem imagem de disquete dentro), gerada com `genisoimage` |
 | Kernel | Monolítico, ligado em `0x10000` |
 | Memória | Paginação, identity map de 1 GB, heap virtual em `0xC0000000` |
-| Processos | Tarefas de kernel preemptivas, escalonador round-robin |
-| Sincronização | Mutexes e semáforos com filas de espera |
+| Processos | Tarefas de kernel preemptivas (round-robin) + shell de usuário em ring 3 via `int 0x80` |
+| Sincronização | Filas de espera do escalonador (dormir/ceder/acordar) |
 | IPC | Filas de mensagens nomeadas |
 | Syscalls | `int 0x80` com convenção `eax`/`ebx`/`ecx`/`edx` |
 | Arquivos | VFS + UltraFS com inodes, diretórios e dispositivos em `/dev` |
@@ -42,11 +42,11 @@ sudo apt install build-essential nasm genisoimage qemu-system-x86 python3
 
 Ferramentas usadas no desenvolvimento:
 
-- GCC 14 ou superior com suporte a `-m32`
+- GCC com suporte a `-m32`
 - NASM
 - `genisoimage`
 - QEMU (`qemu-system-i386`)
-- Python 3 (apenas para os testes de rede)
+- Python 3 (opcional, apenas para testes pelo hospedeiro)
 
 ---
 
@@ -54,9 +54,9 @@ Ferramentas usadas no desenvolvimento:
 
 ### Pelo VS Code
 
-Pressione **Ctrl+Shift+B**. A tarefa padrão de `tasks.json` executa
-`./compilar.sh`, que compila o kernel, monta o disquete de boot, gera a ISO e
-abre o QEMU já com a ISO.
+Pressione **Ctrl+Shift+B**. A tarefa padrão de `.vscode/tasks.json` executa
+`./compilar.sh`, que compila o kernel, monta os bootloaders (CD e disco), gera
+a ISO e abre o QEMU já com a ISO.
 
 Outras tarefas disponíveis:
 
@@ -79,9 +79,15 @@ qemu-system-i386 -m 256M -boot d -cdrom build/mailos.iso \
     -drive file=disco.img,format=raw,if=ide -serial stdio
 ```
 
-O arquivo `disco.img` (16 MB) é criado somente se ainda não existir. O UltraFS
-formata o disco automaticamente na primeira inicialização quando o superbloco
-não é reconhecido. Depois disso, os arquivos do usuário são preservados.
+O `./compilar.sh` executa o QEMU com AHCI, xHCI e e1000 (portas 5555/5556
+redirecionadas para o hospedeiro); o exemplo manual acima é o mínimo para
+boot, discos e shell.
+
+O arquivo `disco.img` (16 MB) é criado **vazio** (zeros, sem UltraFS) somente
+se ainda não existir; um disco existente nunca é apagado pelo build. Na
+inicialização a partir da ISO o sistema apenas procura discos e monta o
+UltraFS se ele já existir — nenhum disco é formatado automaticamente.
+Formatar é uma ação explícita no shell de usuário: `formatar disco <nome>`.
 
 ### Atalhos do QEMU
 
@@ -93,20 +99,28 @@ não é reconhecido. Depois disso, os arquivos do usuário são preservados.
 
 ## Fluxo de inicialização
 
-1. O BIOS carrega o setor 0 do disquete em `0x7C00`.
-2. `estagio1.asm` carrega `estagio2.asm` para `0x8000` e salta para ele.
-3. O estágio 2:
+1. Pela ISO (El Torito sem emulação), o BIOS carrega o `inimin.iso` em `0x7C00`.
+2. `estagio1.asm` lê o `inicio.iso` do CD-ROM (ISO9660: `/ISO/INICIO.ISO`)
+   para `0x8000` e salta para ele.
+3. O estágio 2 (`estagio2.asm`):
    - obtém o mapa de memória E820 (ou E801/88h como fallback);
+   - lê `/NUCLEO/MAILOS.KRN` do CD-ROM para `0x10000` e `/USR/SHELL.USR`
+     para `0x80000` (tamanhos gravados em `0x4FF4`/`0x4FF8`);
    - tenta configurar o vídeo VBE em 1024×768×32;
-   - carrega o kernel cru a partir do LBA 17 para `0x10000`;
-   - entra no modo protegido e chama `kmain`.
+   - entra no modo protegido e salta para o kernel em `0x10000`.
+Boot pelo disco (sem ISO): o BIOS carrega o setor 0 (`inimin.disk`) em
+`0x7C00`, que lê o `inicio.disk` dos blocos reservados do UltraFS para
+`0x8000`; o estágio 2 de disco lê núcleo e shell dos mesmos blocos
+reservados e o restante do fluxo é idêntico.
+
 4. O kernel inicializa, nesta ordem:
    - serial, console e registro;
    - memória física, paginação, heap e vídeo;
    - GDT/TSS, IDT, PIC, timer, teclado e mouse;
    - PCI, USB, relógio, energia e rede;
-   - camada de bloco, cache, ATA, AHCI, NVMe e UltraFS;
-   - IPC, escalonador, daemons e shell.
+   - camada de bloco, cache, ATA, AHCI, NVMe e UltraFS (montado somente se já
+     existir; disco vazio/sem Ultra não é formatado no boot);
+   - IPC, escalonador, daemons e shell de usuário em ring 3.
 
 O mapa E820 fica em `0x5000`, no formato `"PMEM"`, e as informações de vídeo e
 boot ficam em `0x6000`.
@@ -141,10 +155,10 @@ boot ficam em `0x6000`.
   e fila de tarefas prontas.
 - A troca de contexto fica em `tarefa.asm`.
 - `scheduler_dormir` usa ticks do timer; `scheduler_ceder` devolve a CPU.
-- Mutexes e semáforos usam filas de espera e acordam tarefas quando o recurso
-  é liberado.
-- O IPC oferece filas nomeadas com mensagens de até 256 bytes; operações de
-  envio e recebimento podem bloquear ou usar tempo limite zero.
+- As filas de espera do escalonador (`fila_*`) são o mecanismo de sincronização
+  usado pelo IPC e pelas tarefas bloqueadas.
+- O IPC oferece filas nomeadas com mensagens de até 64 bytes de dados;
+  operações de envio e recebimento podem bloquear ou usar tempo limite zero.
 
 ### Chamadas de sistema
 
@@ -186,9 +200,14 @@ Chamadas implementadas em `syscall.c`:
 | 23 | `SYS_IPC_ENVIAR` | envia texto para uma fila |
 | 24 | `SYS_IPC_RECEBER` | recebe uma mensagem |
 | 25 | `SYS_HORA_TEXTO` | data/hora formatada |
+| 26 | `SYS_LIMPAR` | limpa o console |
+| 27 | `SYS_LISTAR_DISCOS` | lista discos em `info_disco_t[]` (retorna a quantidade) |
+| 28 | `SYS_FORMATAR_DISCO` | formata um disco em Ultra vazio, pelo nome ou índice |
+| 29 | `SYS_INSTALAR_SISTEMA` | instala o sistema no disco Ultra montado |
+| 30 | `SYS_DISCO_ULTRA_MONTADO` | nome do disco Ultra montado (1) ou nenhum (0) |
 
-O comando `syscall` do shell testa abertura, leitura, escrita, remoção,
-alocação de heap e o retorno de tempo/PID através de `int 0x80`.
+O shell de usuário usa estas chamadas para escrever, ler teclas e executar
+`discos` (27), `formatar disco <nome>` (28) e `instalar` (29/30).
 
 ---
 
@@ -202,7 +221,7 @@ nome, modelo, quantidade de setores e tamanho do setor.
 
 Drivers registrados:
 
-- `ata0m`, `ata0s`, `ata1m`, `ata1s` — ATA PIO LBA28;
+- `ata0m`, `ata0e`, `ata1m`, `ata1e` — ATA PIO LBA28 (mestre/escravo);
 - `sataN` — SATA AHCI com command list, FIS, PRDT, IDENTIFY e READ/WRITE DMA
   EXT;
 - `nvme0` — NVMe com fila administrativa e uma fila de E/S.
@@ -211,19 +230,32 @@ Drivers registrados:
 
 | Região | Blocos |
 |---|---|
-| Superbloco | 0 |
-| Bitmap de blocos | 1–16 |
-| Tabela de inodes | 17–272 |
-| Dados | 273 em diante |
+| Setor de boot (`inimin.disk`) | 0 |
+| Superbloco | 1 |
+| Bitmap de blocos | 2–17 |
+| Tabela de inodes | 18–273 |
+| Reserva de boot (cabeçalho `MBOT`, `inicio.disk`, núcleo, shell) | 274–2321 |
+| Dados | 2322 em diante |
 
 - Blocos de 512 bytes.
-- Magia `ULTR`, versão 1.
+- Magia `ULTR`, versão 2. Discos no formato antigo (versão 1) precisam ser
+  formatados de novo com `formatar disco <nome>`.
 - 1024 inodes de 128 bytes.
 - Até 55 caracteres por nome de arquivo.
 - Alocação contígua de blocos.
 - O superbloco guarda total de blocos, blocos livres, início das regiões,
   raiz e datas.
-- Se a magia for inválida, o disco é formatado automaticamente.
+- Se a magia for inválida, o disco fica sem montagem (vazio/sem Ultra) até o
+  usuário executar `formatar disco <nome>` no shell; a formatação cria apenas
+  superbloco, bitmap, inodes e a raiz — nenhum arquivo.
+- O comando `instalar` grava **a mesma estrutura de pastas da ISO** no disco
+  (`nucleo/`, `usr/`, `fontes/`, `disco/`, `docs/` — a pasta `iso/` do boot do
+  CD fica só na ISO, não vai para o disco) e a área de boot (setor 0 com assinatura `AA55`,
+  cabeçalho `MBOT` e imagens nos blocos reservados) — depois disso o disco
+  inicia sozinho, sem a ISO. Um disco apenas formatado não tem `AA55` e não
+  inicia: é preciso executar `instalar`. As imagens de núcleo/shell usadas
+  são as que estão em memória (em `0x10000`/`0x80000`; tamanhos em
+  `0x4FF4`/`0x4FF8`).
 
 ### VFS
 
@@ -241,8 +273,10 @@ expõe dispositivos sintéticos em `/dev`:
 | `/dev/tempo` | tempo ligado ao sistema |
 | `/dev/memoria` | estatísticas de memória |
 
-Comandos de arquivo do shell: `listar`, `entrar`, `onde`, `mostrar`, `criar`,
-`escrever`, `anexar`, `pasta`, `apagar`, `espaco` e `info`.
+O shell de usuário atual não expõe comandos de arquivo: abrir/ler/escrever/
+criar/remover/estat e mudar diretório existem como syscalls e são usados pelo
+kernel (ex.: daemons que gravam no UltraFS). A interface interativa é
+`discos`, `formatar disco <nome>`, `instalar` e `ajuda` (ver Interface).
 
 ---
 
@@ -264,16 +298,9 @@ tcp::5555 -> 10.0.2.15:5555
 udp::5556 -> 10.0.2.15:5556
 ```
 
-Teste dentro do shell:
-
-```text
-ping 10.0.2.2
-arp
-tcp
-udp 10.0.2.2 5556 ola
-```
-
-Teste a partir do hospedeiro, com o QEMU em execução:
+Não há comandos de rede no shell de usuário nesta construção. O teste é
+feito pelo hospedeiro, com o QEMU em execução (o daemon de rede processa os
+pacotes e responde nos servidores de eco):
 
 ```python
 import socket
@@ -289,8 +316,8 @@ udp.sendto(b"ola mailos udp", ("127.0.0.1", 5556))
 print(udp.recvfrom(64))
 ```
 
-O daemon de rede executa `rede_processar()` a cada 20 ms, então o shell pode
-ficar ocioso enquanto os pacotes são atendidos.
+O daemon de rede executa `rede_processar()` a cada 20 ms, então o sistema
+atende os pacotes enquanto o shell está ocioso.
 
 ---
 
@@ -325,23 +352,26 @@ Para testar as quatro controladoras:
 -device qemu-xhci -device usb-kbd
 ```
 
-Use o comando `usb` no shell para ver tipo, endereço PCI, número de portas e
-dispositivos conectados.
+Não há comando de shell para USB nesta construção: a identificação das
+controladoras e das portas fica no registro interno do kernel.
 
 ---
 
 ## Vídeo, entrada e energia
 
 - Modo de vídeo via framebuffer VBE (32 bpp, sempre iniciado em vídeo, sem
-  modo texto), com fonte bitmap 8×16 (`src/fonts/mailos-12x24.fnt`) contendo
-  acentos do português.
+  modo texto), com fonte bitmap 12×24 embutida
+  (`src/kernel/fonte.asm` + `src/fonts/mailos-12x24.fnt`), com acentos do
+  português.
 - Todo o console também é espelhado na serial (`ttyS0`, 115200 baud).
-- Teclado PS/2 com layout ABNT2 simplificado, setas, Backspace, Delete, Enter,
-  F1–F12 e histórico com setas.
-- Mouse PS/2 com posição e botões consultáveis pelo comando `mouse`.
+- Teclado PS/2 (mapa US): letras/dígitos, Backspace, Enter, setas, Delete e
+  F1–F12 são recebidos pela fila de entrada; o shell de usuário trata
+  Backspace/Enter e ignora teclas especiais (sem histórico de comandos).
+- Mouse PS/2 inicializado pelo kernel (posição/botões internos); não há
+  comando de shell para mouse nesta construção.
 - RTC CMOS para data e hora.
 - ACPI: localiza RSDP/RSDT/FADT e usa PM1a para desligar; se não encontrar,
-  tenta os métodos de fallback do QEMU (porta `0x604` e teclado).
+  tenta os métodos de fallback do QEMU (portas `0x604`/`0xB004`).
 
 ---
 
@@ -354,115 +384,134 @@ Daemons de kernel:
 - **dispositivos** — acompanha discos e estado do sistema;
 - **rede** — processa pacotes a cada 20 ms.
 
-A `libc` do kernel oferece `malloc`, `calloc`, `realloc`, `free`, `atoi`,
-`atol`, `abs`, `min`, `max`, `rand`, `qsort`, funções de `ctype` e utilitários
-de string. Ela é separada da biblioteca padrão do hospedeiro e usa o heap do
-kernel.
+A `libc` do kernel oferece `qsort` e utilitários de string (`string.c`) e
+`printf` (`printf.c`) sobre o heap (`kmalloc`/`kzalloc`/`krealloc`/`kfree`).
+Ela é separada da biblioteca padrão do hospedeiro.
 
 ---
 
 ## Interface interativa
 
-O shell é iniciado automaticamente. Digite `ajuda` para listar os comandos.
+O shell de usuário (ring 3) é iniciado automaticamente, com prompt fixo
+`Mailos:/>` (ele não muda com o diretório). Digite `ajuda` para listar os
+comandos:
 
-| Grupo | Comandos |
+| Comando | Efeito |
 |---|---|
-| Arquivos | `listar`, `entrar`, `onde`, `mostrar`, `criar`, `escrever`, `anexar`, `pasta`, `apagar`, `espaco`, `info` |
-| Sistema | `tarefas`, `daemons`, `memoria`, `dispositivos`, `pci`, `energia`, `versao`, `sobre` |
-| Tempo | `data`, `hora`, `relogio` |
-| Registro | `registro [limpar]` |
-| IPC | `ipc [criar|enviar|receber|fechar|teste]` |
-| Rede | `rede`, `ping`, `arp`, `tcp`, `udp` |
-| Armazenamento | `sata`, `nvme`, `bloco [dispositivo] [lba]` |
-| USB | `usb` |
-| Testes | `teste`, `syscall` |
-| Controle | `limpar`, `historico`, `desligar`, `reiniciar` |
+| `discos` | lista os discos disponíveis, com nome, modelo, tamanho e estado |
+| `formatar disco <nome>` | formata o disco em Ultra, vazio |
+| `instalar` | instala o sistema no disco Ultra montado, após confirmação (`s` + Enter) |
+| `ajuda` | mostra estes comandos |
 
-O prompt mostra o diretório atual, por exemplo `Mailos:/>`.
+Não há outros comandos interativos nesta construção (arquivos, rede, USB,
+energia etc. existem como serviços de kernel/syscalls, sem comando de shell).
+
+### Comandos do shell de usuário (ring 3)
+
+O shell em espaço do usuário (`src/userspace/shell.c`) reconhece:
+
+```text
+Mailos:/> discos
+Discos disponiveis:
+  ata0m  QEMU HARDDISK  16 MB  vazio (sem Ultra)
+
+Mailos:/> formatar disco ata0m
+Disco ata0m formatado em Ultra (vazio, sem nenhum arquivo).
+
+Mailos:/> instalar
+Instalar o sistema no disco ata0m (Ultra)?
+Digite s e aperte Enter para confirmar, ou Enter para cancelar: s
+Sistema instalado no disco ata0m.
+O disco agora inicia o sistema sozinho (boot pelo disco).
+```
+
+Depois do `instalar`, o mesmo disco inicia sem a ISO:
+
+```bash
+qemu-system-i386 -m 256M -boot c \
+    -drive file=disco.img,format=raw,if=ide -serial stdio
+```
+
+- `discos` — lista os discos disponíveis com nome (`ata0m`, `sata0`, `nvme0`...),
+  modelo, tamanho e estado (`vazio (sem Ultra)`, `Ultra`, `Ultra (montado)`,
+  `Ultra (instalado)` ou `Ultra (instalado, montado)`).
+- `formatar disco <nome>` — formata o disco nomeado em Ultra, vazio, sem
+  nenhum arquivo, e passa a montá-lo. Aceita também o índice (`formatar disco 0`).
+- `instalar` — pega o disco Ultra montado, pede confirmação e **só instala se
+  você digitar `s` e apertar Enter** (Enter sozinho cancela). A instalação
+  espelha no disco a estrutura de pastas da ISO e a área de boot (setor 0 +
+  blocos 274–2321), de modo que o disco passa a iniciar o sistema sozinho.
+- `ajuda` — lista estes comandos.
 
 ---
 
 ## Testes rápidos
 
-### Testes internos
+### Discos: listar, formatar, instalar e iniciar pelo disco
+
+Com um disco vazio anexado (ex.: `disco.img` recém-criado pelo build), no shell:
 
 ```text
-Mailos:/> teste
-Executando testes internos...
-  mutex: ok
-  semaforo: ok
-  dormir: ok (20 ticks)
-  ipc: ok
-  ultra/vfs: ok
-  libc: ok
-  syscalls: ok
-Testes concluidos.
+Mailos:/> discos
+Mailos:/> formatar disco ata0m
+Mailos:/> instalar
+Digite s e aperte Enter para confirmar, ou Enter para cancelar: s
 ```
 
-### Chamadas de sistema
-
-```text
-Mailos:/> syscall
-Chamadas de sistema via int 0x80:
-  pid atual: 6
-  tempo ligado: 4 s
-  memoria livre: 259620 KB
-  hora formatada: 05/12/2026 12:42:15
-  arquivos e heap: ok
-  escrita via chamada de sistema: ok
-```
+Depois desligue a ISO e inicie só pelo disco (`-boot c`, sem `-cdrom`): o
+prompt deve aparecer e `discos` mostra o disco como
+`Ultra (instalado, montado)`.
 
 ### SATA com um disco extra
 
 ```bash
+# use uma cópia para o disco principal (nunca o disco.img do projeto)
+truncate -s 16M /tmp/mailos-disco.img
 truncate -s 16M /tmp/sata.img
 printf 'MAILOS-SATA-TESTE' | dd of=/tmp/sata.img bs=1 seek=0 conv=notrunc
 
 qemu-system-i386 -m 256M -boot d -cdrom build/mailos.iso \
-    -drive file=disco.img,format=raw,if=ide \
+    -drive file=/tmp/mailos-disco.img,format=raw,if=ide \
     -drive file=/tmp/sata.img,format=raw,if=none,id=sata0 \
     -device ich9-ahci,id=ahci \
     -device ide-hd,drive=sata0,bus=ahci.0 \
     -serial stdio -display none
 ```
 
-No shell:
-
-```text
-sata
-bloco sata0 0
-```
+No shell, `discos` deve listar o disco SATA como `sata0` (sem Ultra, até
+`formatar disco sata0` ser executado).
 
 ### NVMe
 
 ```bash
+truncate -s 16M /tmp/mailos-disco.img
 truncate -s 16M /tmp/nvme.img
 printf 'MAILOS-NVME-TESTE' | dd of=/tmp/nvme.img bs=1 seek=0 conv=notrunc
 
 qemu-system-i386 -m 256M -boot d -cdrom build/mailos.iso \
-    -drive file=disco.img,format=raw,if=ide \
+    -drive file=/tmp/mailos-disco.img,format=raw,if=ide \
     -drive file=/tmp/nvme.img,format=raw,if=none,id=nvme0 \
     -device nvme,serial=deadbeef,drive=nvme0 \
     -serial stdio -display none
 ```
 
-No shell:
-
-```text
-nvme
-bloco nvme0 0
-```
+No shell, `discos` deve listar o disco NVMe como `nvme0` (sem Ultra, até
+`formatar disco nvme0` ser executado).
 
 ### USB
 
 ```bash
+truncate -s 16M /tmp/mailos-disco.img
+
 qemu-system-i386 -m 256M -boot d -cdrom build/mailos.iso \
-    -drive file=disco.img,format=raw,if=ide \
+    -drive file=/tmp/mailos-disco.img,format=raw,if=ide \
     -device qemu-xhci -device usb-kbd \
     -serial stdio -display none
 ```
 
-No shell, `usb` deve mostrar uma controladora xHCI e uma porta conectada.
+O sistema deve inicializar normalmente com a controladora xHCI presente (a
+identificação de portas USB fica no registro interno do kernel; não há
+comando de shell para USB).
 
 ---
 
@@ -471,54 +520,62 @@ No shell, `usb` deve mostrar uma controladora xHCI e uma porta conectada.
 ```text
 Mailos/Desenvolvimento/
 ├── compilar.sh              # build, ISO, disco e QEMU
-├── tasks.json               # tarefas do VS Code (Ctrl+Shift+B)
-├── disco.img                # disco UltraFS de 16 MB (criado no primeiro build)
+├── .vscode/tasks.json       # tarefas do VS Code (Ctrl+Shift+B)
+├── disco.img                # disco de 16 MB (criado vazio se não existir; o build nunca o apaga)
 ├── src/
 │   ├── boot/
-│   │   ├── estagio1.asm     # setor de boot (512 bytes)
-│   │   ├── estagio2.asm     # carrega o kernel e configura VBE/E820
+│   │   ├── estagio1.asm     # setor de boot do CD (inimin.iso, 512 bytes)
+│   │   ├── estagio2.asm     # estágio 2 do CD: lê núcleo/shell da ISO, VBE/E820
+│   │   ├── inimin.disk.asm  # setor 0 do disco (boot por disco rígido)
+│   │   ├── inicio.disk.asm  # estágio 2 de disco (blocos reservados do UltraFS)
 │   │   └── entrada.asm      # entrada em modo protegido
-│   ├── fonts/
-│   │   └── mailos-12x24.fnt  # fonte bitmap 12x24 usada pelo modo de vídeo
+│   └── fonts/
+│       └── mailos-12x24.fnt # fonte bitmap 12x24 embutida no kernel (fonte.asm)
 │   ├── include/             # cabeçalhos do kernel
-│   └── kernel/
-│       ├── kmain.c          # inicialização geral
-│       ├── gdt.c/.asm       # GDT e TSS
-│       ├── idt.c, isr.asm   # IDT, exceções e interrupções
-│       ├── pmm.c, vmm.c     # memória física e paginação
-│       ├── heap.c           # heap do kernel
-│       ├── scheduler.c      # escalonador e tarefas
-│       ├── tarefa.asm       # troca de contexto
-│       ├── sincronizacao.c  # mutexes e semáforos
-│       ├── ipc.c            # filas de mensagens
-│       ├── syscall.c        # dispatcher int 0x80
-│       ├── vfs.c, ultra.c   # VFS e sistema de arquivos Ultra
-│       ├── disco.c, ata.c   # camada de bloco e ATA PIO
-│       ├── ahci.c, nvme.c   # drivers SATA e NVMe
-│       ├── usb.c            # UHCI/OHCI/EHCI/xHCI
-│       ├── rede.c           # e1000 e pilha TCP/IP
-│       ├── console.c        # console gráfico/serial
-│       ├── video.c          # VBE/framebuffer (modo de vídeo) + renderização de fonte
-│       ├── teclado.c        # teclado PS/2
-│       ├── mouse.c          # mouse PS/2
-│       ├── serial.c         # porta serial
-│       ├── timer.c          # PIT
-│       ├── relogio.c        # RTC CMOS
-│       ├── energia.c        # ACPI e desligamento
-│       ├── registro.c       # log do kernel
-│       ├── daemons.c        # daemons do sistema
-│       └── libc.c           # biblioteca C do kernel
-└── src/userspace/
-    └── shell.c        # shell de usuario ring 3 (binario separado /usr/shell.usr)
-build/                   # artefatos gerados
+│   ├── kernel/
+│   │   ├── kmain.c          # inicialização geral
+│   │   ├── bootinfo.c       # mapa E820 e informações VBE do bootloader
+│   │   ├── gdt.c/.asm       # GDT e TSS
+│   │   ├── idt.c, isr.asm   # IDT, exceções e interrupções
+│   │   ├── pmm.c, vmm.c     # memória física e paginação
+│   │   ├── heap.c           # heap do kernel
+│   │   ├── scheduler.c      # escalonador e tarefas
+│   │   ├── tarefa.asm       # troca de contexto
+│   │   ├── ipc.c            # filas de mensagens
+│   │   ├── syscall.c        # dispatcher int 0x80 (inclui discos/formatar/instalar)
+│   │   ├── vfs.c, ultra.c   # VFS e sistema de arquivos Ultra (+ área de boot)
+│   │   ├── disco.c, ata.c   # camada de bloco e ATA PIO
+│   │   ├── ahci.c, nvme.c   # drivers SATA e NVMe
+│   │   ├── usb.c            # UHCI/OHCI/EHCI/xHCI
+│   │   ├── rede.c           # e1000 e pilha TCP/IP
+│   │   ├── console.c        # console gráfico/serial
+│   │   ├── video.c          # VBE/framebuffer + renderização da fonte 12x24
+│   │   ├── fonte.asm        # fonte 12x24 embutida (incbin)
+│   │   ├── bootdisk.asm     # inimin.disk/inicio.disk embutidos (para "instalar")
+│   │   ├── teclado.c, entrada.c # teclado PS/2 e fila de entrada
+│   │   ├── mouse.c          # mouse PS/2
+│   │   ├── serial.c         # porta serial
+│   │   ├── timer.c          # PIT
+│   │   ├── relogio.c        # RTC CMOS
+│   │   ├── energia.c        # ACPI e desligamento
+│   │   ├── registro.c       # log interno do kernel
+│   │   ├── daemons.c        # daemons do sistema
+│   │   ├── usuario.c/.asm   # entrada em ring 3 (shell de usuário)
+│   │   ├── string.c, printf.c, libc.c # strings, printf e biblioteca C do kernel
+│   │   └── linker.ld        # mapa do núcleo (ligado em 0x10000)
+│   └── userspace/
+│       ├── shell.c          # shell de usuário ring 3 (/usr/shell.usr na ISO)
+│       └── shell.ld         # linker do shell (base 0x40000000)
+└── build/                   # artefatos gerados (ISO, .krn, .usr, *.disk, objetos)
 ```
 
 ---
 
 ## Limitações conhecidas
 
-- Apenas 32 bits, um núcleo de CPU e tarefas de kernel; não há processos de
-  usuário completos em ring 3, `fork` ou `exec`.
+- Apenas 32 bits e um núcleo de CPU. Há um único programa de usuário (o shell
+  em ring 3, via `int 0x80`); não há `fork`, `exec` nem vários processos de
+  usuário.
 - Sem paginação sob demanda, swap ou isolamento de memória entre tarefas.
 - UltraFS usa alocação contígua, não tem journaling, permissões, links ou
   carimbos de data completos.
@@ -530,13 +587,17 @@ build/                   # artefatos gerados
   PS/2.
 - O NVMe usa um namespace, setores de 512 bytes e filas de profundidade 8.
 - O AHCI usa polling e atende um comando por vez.
-- A imagem de boot é um disquete El Torito de 1,44 MB; o kernel precisa caber
-  em aproximadamente 1,35 MB (limite de 2700 setores).
+- O kernel precisa caber entre `0x10000` e `0x80000` (448 KB; o
+  `linker.ld` falha o build se passar disso) e, para boot pelo disco, também
+  na reserva de boot (448 KB). A ISO usa El Torito sem emulação, sem o limite
+  de 1,44 MB de imagem de disquete.
+- O boot pelo disco usa endereços de bloco fixos da reserva de boot
+  (274–2321); o shell precisa caber em 64 KB.
 - O sistema foi validado no QEMU; em hardware real podem ser necessários ajustes
   de drivers e firmware.
 
 ---
 
-**Mailos Beta v0.1 — Construção 0.4.2026**
+**Mailos Beta v0.1 — Construção 0.5.2026**
 
 Sistema operacional independente para x86 de 32 bits.

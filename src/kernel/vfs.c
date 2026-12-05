@@ -40,6 +40,7 @@ typedef struct {
     char caminho[VFS_MAX_CAMINHO];
 } arquivo_vfs_t;
 
+static dispositivo_bloco_t *disco_montado_global;
 static arquivo_vfs_t arquivos[VFS_MAX_ABERTOS];
 static char diretorio_atual[VFS_MAX_CAMINHO] = "/";
 static int vfs_pronto;
@@ -72,13 +73,17 @@ int vfs_iniciar(void)
 
     dispositivo_bloco_t *disco = disco_principal();
     if (!disco) {
+        disco_montado_global = NULL;
         vfs_pronto = 0;
         return 0;
     }
+    /* Monta apenas se ja existir UltraFS; disco vazio nao e formatado no boot. */
     if (!ultra_iniciar(disco)) {
+        disco_montado_global = NULL;
         vfs_pronto = 0;
         return 0;
     }
+    disco_montado_global = disco;
     memset(arquivos, 0, sizeof(arquivos));
     strcpy(diretorio_atual, "/");
     vfs_pronto = 1;
@@ -393,13 +398,6 @@ int vfs_escrever(int descritor, const void *origem, u32 tamanho)
     return escrito;
 }
 
-int vfs_posicionar(int descritor, u32 posicao)
-{
-    if (descritor < 0 || descritor >= VFS_MAX_ABERTOS) return -1;
-    if (!arquivos[descritor].usado) return -1;
-    arquivos[descritor].posicao = posicao;
-    return (int)posicao;
-}
 
 int vfs_criar(const char *caminho, u32 tipo)
 {
@@ -467,39 +465,6 @@ int vfs_estat(const char *caminho, vfs_info_t *saida)
     return 1;
 }
 
-int vfs_listar(const char *caminho, vfs_callback_lista callback, void *contexto)
-{
-    if (!vfs_pronto || !callback) return 0;
-    char absoluto[VFS_MAX_CAMINHO];
-    vfs_caminho_absoluto(caminho, absoluto, sizeof(absoluto));
-
-    if (strcmp(absoluto, "/dev") == 0) {
-        for (u32 i = 0; i < TOTAL_DISPOSITIVOS; i++) {
-            callback(dispositivos[i].nome, VFS_TIPO_DISP, 0, contexto);
-        }
-        return 1;
-    }
-
-    u32 inode, tipo;
-    if (!resolver(absoluto, &inode, &tipo)) return 0;
-    if (tipo != VFS_TIPO_DIR) return 0;
-
-    inode_ultra_t info;
-    if (!ultra_ler_inode(inode, &info)) return 0;
-    u32 entradas = info.tamanho / ULTRA_TAMANHO_ENTRADA;
-    for (u32 i = 0; i < entradas; i++) {
-        entrada_ultra_t entrada;
-        int r = ultra_listar(inode, i, &entrada);
-        if (r <= 0) break;
-        if (r == 2) continue;
-        inode_ultra_t filho;
-        u32 tamanho = 0;
-        if (ultra_ler_inode(entrada.inode, &filho)) tamanho = filho.tamanho;
-        callback(entrada.nome, entrada.tipo, tamanho, contexto);
-    }
-    if (strcmp(absoluto, "/") == 0) callback("dev", VFS_TIPO_DIR, 0, contexto);
-    return 1;
-}
 
 int vfs_mudar_diretorio(const char *caminho)
 {
@@ -513,10 +478,6 @@ int vfs_mudar_diretorio(const char *caminho)
     return 1;
 }
 
-const char *vfs_diretorio_atual(void)
-{
-    return diretorio_atual;
-}
 
 int vfs_existe(const char *caminho)
 {
@@ -529,7 +490,165 @@ void vfs_sincronizar(void)
     if (vfs_pronto) ultra_sincronizar();
 }
 
-const info_ultra_t *vfs_info_arquivos(void)
+
+/* ------------------------------------------------------------------ */
+/* Discos para o espaco de usuario: listar, formatar e instalar       */
+/* ------------------------------------------------------------------ */
+
+/* Enderecos onde o bootloader (estagio 2) deixou o sistema em memoria. */
+#define SISTEMA_NUCLEO_ENDERECO 0x00010000u
+#define SISTEMA_NUCLEO_INFO     0x00004FF4u /* tamanho gravado pelo estagio 2 */
+#define SISTEMA_SHELL_ENDERECO  0x00080000u
+#define SISTEMA_SHELL_INFO      0x00004FF8u /* tamanho gravado pelo estagio 2 */
+
+u32 vfs_total_discos(void)
 {
-    return ultra_info();
+    return disco_total();
+}
+
+int vfs_info_disco(u32 indice, info_disco_t *saida)
+{
+    dispositivo_bloco_t *d = disco_obter(indice);
+    if (!d || !saida) return 0;
+    memset(saida, 0, sizeof(*saida));
+    strncpy(saida->nome, d->nome, sizeof(saida->nome) - 1);
+    strncpy(saida->modelo, d->modelo, sizeof(saida->modelo) - 1);
+    saida->setores = d->setores;
+    saida->tamanho_setor = d->tamanho_setor;
+    saida->presente = d->presente;
+    saida->somente_leitura = d->somente_leitura;
+    saida->ultra = ultra_disco_tem_ultra(d);
+    saida->montado = (d == disco_montado_global);
+    saida->instalado = ultra_disco_tem_boot(d);
+    return 1;
+}
+
+int vfs_disco_montado(char *saida, u32 tamanho)
+{
+    if (!vfs_pronto || !disco_montado_global || !saida || !tamanho) return 0;
+    strncpy(saida, disco_montado_global->nome, tamanho - 1);
+    saida[tamanho - 1] = 0;
+    return 1;
+}
+
+/* ALVO pode ser o nome do disco ("ata0m") ou o indice ("0", "1", ...). */
+int vfs_formatar_disco(const char *alvo)
+{
+    if (!alvo || !*alvo) return -1;
+
+    dispositivo_bloco_t *d = disco_por_nome(alvo);
+    if (!d) {
+        u32 indice = 0;
+        int numerico = 1;
+        for (const char *p = alvo; *p; p++) {
+            if (*p < '0' || *p > '9') { numerico = 0; break; }
+            indice = indice * 10 + (u32)(*p - '0');
+        }
+        if (numerico) d = disco_obter(indice);
+    }
+    if (!d) return -1;
+    if (!d->presente || d->somente_leitura) return -2;
+
+    /* A montagem muda de disco: nenhum arquivo aberto continua valido. */
+    memset(arquivos, 0, sizeof(arquivos));
+    disco_montado_global = NULL;
+    vfs_pronto = 0;
+
+    if (!ultra_formatar(d)) return -2;
+
+    disco_montado_global = d;
+    strcpy(diretorio_atual, "/");
+    vfs_pronto = 1;
+    ultra_sincronizar();
+    return 0;
+}
+
+static int instalar_arquivo(const char *caminho, const u8 *origem, u32 tamanho)
+{
+    if (vfs_existe(caminho)) vfs_remover(caminho);
+    if (!vfs_criar(caminho, VFS_TIPO_ARQUIVO)) return 0;
+    int fd = vfs_abrir(caminho, VFS_ESCREVER);
+    if (fd < 0) return 0;
+
+    u32 deslocamento = 0;
+    while (deslocamento < tamanho) {
+        u32 lote = tamanho - deslocamento;
+        if (lote > TAMANHO_SETOR) lote = TAMANHO_SETOR;
+        int escrito = vfs_escrever(fd, origem + deslocamento, lote);
+        if (escrito <= 0) {
+            vfs_fechar(fd);
+            return 0;
+        }
+        deslocamento += (u32)escrito;
+    }
+    vfs_fechar(fd);
+    return 1;
+}
+
+int vfs_instalar_sistema(const char *nome)
+{
+    if (!vfs_pronto || !disco_montado_global || !nome) return -1;
+    if (strcmp(nome, disco_montado_global->nome) != 0) return -1;
+
+    extern u8 __bss_end[];
+    u32 tamanho_nucleo = *(volatile u32 *)SISTEMA_NUCLEO_INFO;
+    if (!tamanho_nucleo) {
+        /* boot sem o tamanho gravado: usa tudo ate o fim do nucleo */
+        tamanho_nucleo = (u32)__bss_end - SISTEMA_NUCLEO_ENDERECO;
+    }
+    u32 tamanho_shell = *(volatile u32 *)SISTEMA_SHELL_INFO;
+    if (!tamanho_nucleo || tamanho_nucleo > 0x00070000u) return -2;
+    if (!tamanho_shell || tamanho_shell > 0x00010000u) return -2;
+
+    /* area de boot do disco (setor 0 + cabecalho + estagio 2 + nucleo + shell
+     * nos blocos reservados): e isso que faz o disco.img iniciar sozinho */
+    extern const u8 disco_inimin[], disco_inimin_fim[];
+    extern const u8 disco_inicio[], disco_inicio_fim[];
+    extern const u8 fonte_mailos_12x24[];
+    u32 tam_inimin = (u32)(disco_inimin_fim - disco_inimin);
+    u32 tam_inicio = (u32)(disco_inicio_fim - disco_inicio);
+    if (!ultra_instalar_boot(disco_inimin, tam_inimin,
+                             disco_inicio, tam_inicio,
+                             (const u8 *)SISTEMA_NUCLEO_ENDERECO, tamanho_nucleo,
+                             (const u8 *)SISTEMA_SHELL_ENDERECO, tamanho_shell)) {
+        return -2;
+    }
+
+    /* estrutura de pastas do disco igual a da ISO, sem a pasta iso/ (o boot
+     * do CD fica so na ISO, nao vai para o disco): nucleo/, usr/, fontes/,
+     * disco/ e docs/ */
+    if (vfs_existe("/mailos.krn")) vfs_remover("/mailos.krn");
+    if (vfs_existe("/shell.usr")) vfs_remover("/shell.usr");
+    static const char *const pastas[] = {
+        "/nucleo", "/usr", "/fontes", "/disco", "/docs"
+    };
+    for (u32 i = 0; i < sizeof(pastas) / sizeof(pastas[0]); i++) {
+        if (!vfs_existe(pastas[i]) &&
+            !vfs_criar(pastas[i], VFS_TIPO_DIR)) {
+            return -2;
+        }
+    }
+
+    static const char leia_me[] =
+        "MAILOS BETA v0.1 - CONSTRUCAO 0.5.2026\n"
+        "Sistema operacional independente para arquitetura x86 (32 bits).\n"
+        "Disco inicializavel com a mesma estrutura de pastas da ISO:\n"
+        "  nucleo/   usr/   fontes/   disco/   docs/\n"
+        "O setor 0 (inimin.disk) e os blocos reservados iniciam o sistema sem a ISO.\n";
+
+    if (!instalar_arquivo("/nucleo/mailos.krn",
+                          (const u8 *)SISTEMA_NUCLEO_ENDERECO, tamanho_nucleo)) return -2;
+    if (!instalar_arquivo("/usr/shell.usr",
+                          (const u8 *)SISTEMA_SHELL_ENDERECO, tamanho_shell)) return -2;
+    if (!instalar_arquivo("/disco/inimin.disk",
+                          disco_inimin, tam_inimin)) return -2;
+    if (!instalar_arquivo("/disco/inicio.disk",
+                          disco_inicio, tam_inicio)) return -2;
+    if (!instalar_arquivo("/fontes/mailos-12x24.fnt",
+                          fonte_mailos_12x24, 256u * 24u * 2u)) return -2;
+    if (!instalar_arquivo("/docs/LEIAME.TXT",
+                          (const u8 *)leia_me, (u32)strlen(leia_me))) return -2;
+
+    vfs_sincronizar();
+    return 0;
 }

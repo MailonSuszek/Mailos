@@ -73,25 +73,4 @@ int registro_obter(u32 sequencia, u32 *segundos, int *nivel, char *texto, u32 ta
     return 1;
 }
 
-void registro_recentes(u32 quantidade)
-{
-    if (!quantidade) quantidade = 10;
-    if (quantidade > REGISTRO_MAX) quantidade = REGISTRO_MAX;
-    u32 inicio = ultima_sequencia > quantidade ? ultima_sequencia - quantidade + 1 : 1;
-    console_printf("Ultimos %u eventos do registro:\n", quantidade);
-    for (u32 s = inicio; s <= ultima_sequencia; s++) {
-        u32 segundos;
-        int nivel;
-        char texto[REGISTRO_TEXTO];
-        if (!registro_obter(s, &segundos, &nivel, texto, sizeof(texto))) continue;
-        console_printf("  [%5u s] [%-8s] %s\n", segundos, registro_nivel_nome(nivel), texto);
-    }
-}
 
-void registro_limpar(void)
-{
-    u32 flags = desabilitar_interrupcoes();
-    ultima_sequencia = 0;
-    memset(entradas, 0, sizeof(entradas));
-    restaurar_flags(flags);
-}

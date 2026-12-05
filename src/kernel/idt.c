@@ -113,13 +113,6 @@ static void pic_remapaer(void)
     porta_escrever_b(PIC2_DADOS, 0xFF);
 }
 
-void pic_mascarar(u8 irq)
-{
-    u16 porta = irq < 8 ? PIC1_DADOS : PIC2_DADOS;
-    u8 bit = (u8)(irq < 8 ? irq : irq - 8);
-    u8 valor = porta_ler_b(porta);
-    porta_escrever_b(porta, (u8)(valor | (1u << bit)));
-}
 
 void pic_desmascarar(u8 irq)
 {

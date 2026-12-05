@@ -48,11 +48,6 @@ void serial_escrever(const char *texto)
     while (*texto) serial_escrever_caractere(*texto++);
 }
 
-void serial_escrever_bytes(const void *dados, u32 tamanho)
-{
-    const u8 *p = (const u8 *)dados;
-    for (u32 i = 0; i < tamanho; i++) serial_escrever_caractere((char)p[i]);
-}
 
 int serial_recebeu(void)
 {

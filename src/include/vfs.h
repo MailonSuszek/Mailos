@@ -29,20 +29,22 @@ typedef struct {
 typedef void (*vfs_callback_lista)(const char *nome, u32 tipo, u32 tamanho, void *contexto);
 
 int  vfs_iniciar(void);
+/* Servicos de disco para o espaco de usuario (comandos discos/formatar/instalar). */
+u32  vfs_total_discos(void);
+int  vfs_info_disco(u32 indice, info_disco_t *saida);
+int  vfs_disco_montado(char *saida, u32 tamanho);
+int  vfs_formatar_disco(const char *alvo);       /* 0 ok, -1 nao encontrado, -2 erro */
+int  vfs_instalar_sistema(const char *nome);      /* 0 ok, -1 nao montado, -2 erro */
 int  vfs_abrir(const char *caminho, u32 flags);
 int  vfs_fechar(int descritor);
 int  vfs_ler(int descritor, void *destino, u32 tamanho);
 int  vfs_escrever(int descritor, const void *origem, u32 tamanho);
-int  vfs_posicionar(int descritor, u32 posicao);
 int  vfs_criar(const char *caminho, u32 tipo);
 int  vfs_remover(const char *caminho);
 int  vfs_estat(const char *caminho, vfs_info_t *saida);
-int  vfs_listar(const char *caminho, vfs_callback_lista callback, void *contexto);
 int  vfs_mudar_diretorio(const char *caminho);
-const char *vfs_diretorio_atual(void);
 void vfs_caminho_absoluto(const char *caminho, char *saida, u32 tamanho);
 int  vfs_existe(const char *caminho);
 void vfs_sincronizar(void);
-const info_ultra_t *vfs_info_arquivos(void);
 
 #endif

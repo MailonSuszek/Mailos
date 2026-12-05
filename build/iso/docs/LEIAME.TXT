@@ -1,11 +1,13 @@
-MAILOS BETA v0.1 - CONSTRUCAO 0.4.2026
+MAILOS BETA v0.1 - CONSTRUCAO 0.5.2026
 Sistema operacional independente para arquitetura x86 (32 bits).
 ISO inicializavel (El Torito sem emulacao) lendo arquivos do CD-ROM.
 Layout (cada arquivo separado, sem imagens .img):
-  inicio/inimin.mai        estagio 1 (arquivo de boot El Torito no-emulation)
-  inicio/inicio.mai        estagio 2 (lido do CD-ROM pelo estagio 1)
+  iso/inimin.iso           estagio 1 (arquivo de boot El Torito no-emulation)
+  iso/inicio.iso           estagio 2 (lido do CD-ROM pelo estagio 1)
   nucleo/mailos.krn        nucleo do sistema (lido do CD-ROM pelo estagio 2)
   usr/shell.usr            shell de usuario ring 3 (lido pelo estagio 2; separado do nucleo)
+  disco/inimin.disk        estagio 1 de boot por disco (setor 0 do disco.img)
+  disco/inicio.disk        estagio 2 de boot por disco (bloco 275 do disco.img)
   fontes/mailos-12x24.fnt  fonte bitmap 12x24 usada no modo de video
   docs/LEIAME.TXT          este arquivo
 O bootloader Mailos carrega os arquivos diretamente do CD-ROM (ISO9660).

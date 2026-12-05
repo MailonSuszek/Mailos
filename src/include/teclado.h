@@ -6,8 +6,5 @@
 
 void teclado_iniciar(void);
 void teclado_interrupcao(void);
-int  teclado_shift(void);
-int  teclado_ctrl(void);
-int  teclado_caps(void);
 
 #endif
