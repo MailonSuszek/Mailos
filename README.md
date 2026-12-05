@@ -1,4 +1,4 @@
-# Mailos Beta v0.1 — Construção 0.1.2026
+# Mailos Beta v0.1 — Construção 0.2.2026
 
 Sistema operacional experimental escrito do zero para **x86 de 32 bits**, com
 bootloader próprio, kernel monolítico, sistema de arquivos **UltraFS**, pilha
@@ -504,9 +504,10 @@ Mailos/Desenvolvimento/
 │       ├── energia.c        # ACPI e desligamento
 │       ├── registro.c       # log do kernel
 │       ├── daemons.c        # daemons do sistema
-│       ├── libc.c           # biblioteca C do kernel
-│       └── shell.c          # shell interativo
-└── build/                   # artefatos gerados
+│       └── libc.c           # biblioteca C do kernel
+└── src/userspace/
+    └── shell.c        # shell de usuario ring 3 (binario separado /usr/shell.usr)
+build/                   # artefatos gerados
 ```
 
 ---
@@ -533,17 +534,6 @@ Mailos/Desenvolvimento/
 
 ---
 
-## Próximos passos sugeridos
-
-1. Enumeração USB completa (descritores, HID e teclado USB).
-2. Processos de usuário em ring 3 com espaços de endereço separados.
-3. Mais syscalls e uma biblioteca de usuário.
-4. DHCP, DNS e um cliente TCP mais completo.
-5. Journaling e permissões no UltraFS.
-6. Suporte a múltiplos núcleos (SMP) e APIC.
-
----
-
-**Mailos Beta v0.1 — Construção 0.1.2026**
+**Mailos Beta v0.1 — Construção 0.2.2026**
 
 Sistema operacional independente para x86 de 32 bits.

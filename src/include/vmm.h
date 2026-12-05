@@ -18,6 +18,7 @@
 
 void vmm_iniciar(void);
 int  vmm_mapear(u32 fisico, u32 virtual, u32 flags);
+int  vmm_mapear_usuario(u32 fisico, u32 virtual, u32 flags);
 int  vmm_desmapear(u32 virtual);
 void vmm_mapear_faixa(u32 fisico, u32 virtual, u32 tamanho, u32 flags);
 void vmm_proteger(u32 virtual, u32 tamanho, u32 flags);

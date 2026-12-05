@@ -1,20 +1,23 @@
 ; ============================================================================
-; Mailos Beta v0.1 - Bootloader estagio 2
-; Carregado em 0x00008000. Obtem mapa E820, carrega o nucleo (LBA 17) em
-; 0x00010000, configura VBE 1024x768x32 e entra em modo protegido.
+; Mailos Beta v0.1 - Bootloader estagio 2 (El Torito sem emulacao, CD-ROM)
+; Carregado em 0x00008000 pelo estagio 1 (lido do CD-ROM, arquivo separado).
+; Obtem mapa E820, le o nucleo direto do CD-ROM (ISO9660: /NUCLEO/MAILOS.KRN)
+; para 0x00010000, configura VBE 1024x768x32 e entra em modo protegido.
 ; ============================================================================
 [BITS 16]
 [ORG 0x8000]
 
-KERNEL_LBA        equ 17
 KERNEL_LOAD_SEG   equ 0x1000       ; 0x10000 fisico
 MEM_MAP           equ 0x5000       ; magia + quantidade + entradas E820
+SHELL_INFO        equ 0x4FF8       ; tamanho do shell de usuario carregado
+SHELL_LOAD_SEG    equ 0x8000       ; 0x00080000 fisico (fora do nucleo)
+SHELL_LOAD        equ 0x00080000
 VIDEO_INFO        equ 0x6000       ; informacoes VBE
 BOOT_STACK        equ 0x7000
 
-%ifndef KERNEL_SECTORS
-%define KERNEL_SECTORS 512
-%endif
+CD_BUF            equ 0x9000       ; buffer de 2048 bytes para setores do CD
+CD_BUF_SEG        equ 0x0900
+CD_SETOR          equ 2048
 
 inicio:
     cli
@@ -35,6 +38,7 @@ inicio:
     call habilitar_a20
     call obter_mapa_memoria
     call carregar_nucleo
+    call carregar_shell
     call configurar_video
     call entrar_protegido
 
@@ -134,51 +138,155 @@ obter_mapa_memoria:
     ret
 
 ; ---------------------------------------------------------------------------
-; Le o nucleo setor a setor a partir do LBA 17
+; CD-ROM: le um setor de 2048 bytes (LBA em eax) para segmento si / offset di
+; usando int 0x13 AH=0x42 (EDD). CF=1 em erro.
+; ---------------------------------------------------------------------------
+cd_ler_setor:
+    mov [dap_lba_lo], eax
+    mov dword [dap_lba_hi], 0
+    mov [dap_buf_seg], si
+    mov [dap_buf_off], di
+    mov si, dap
+    mov ah, 0x42
+    mov dl, [unidade_boot]
+    int 0x13
+    ret
+
+; ---------------------------------------------------------------------------
+; ISO9660: procura 'nome' (zero-terminado, esi) no diretorio em eax (LBA),
+; tamanho ecx bytes. Saida CF=0 achou, eax=LBA arquivo, ecx=tamanho; CF=1 nao.
+; ---------------------------------------------------------------------------
+iso9660_buscar:
+    push ebx
+    push edx
+    push esi
+    push edi
+    push ebp
+    mov ebp, esi                     ; nome procurado
+    add ecx, CD_SETOR - 1
+    shr ecx, 11                      ; setores de 2048
+    mov dword [iso_setores], ecx
+    mov dword [iso_lba], eax
+    mov dword [iso_atual], 0
+.setores:
+    mov eax, [iso_atual]
+    cmp eax, [iso_setores]
+    jae .nada
+    mov eax, [iso_lba]
+    add eax, [iso_atual]
+    push esi
+    mov si, CD_BUF_SEG
+    xor di, di
+    call cd_ler_setor
+    pop esi
+    jc .nada
+    mov edi, CD_BUF
+    mov edx, CD_BUF + CD_SETOR
+.registros:
+    movzx eax, byte [edi]            ; tamanho do registro
+    test al, al
+    jz .proximo_setor
+    movzx ecx, byte [edi + 32]       ; tamanho do nome
+    lea esi, [edi + 33]              ; nome ISO9660
+    mov ebx, ebp
+    call nome_igual
+    jnc .achou
+    add edi, eax
+    cmp edi, edx
+    jb .registros
+.proximo_setor:
+    inc dword [iso_atual]
+    jmp .setores
+.achou:
+    mov eax, [edi + 2]               ; LBA (little-endian)
+    mov ecx, [edi + 10]              ; tamanho em bytes
+    clc
+    jmp .sai
+.nada:
+    stc
+.sai:
+    pop ebp
+    pop edi
+    pop esi
+    pop edx
+    pop ebx
+    ret
+
+; nome_igual: esi=nome ISO9660, ebx=nome procurado, ecx=tamanho nome ISO9660
+; saida CF=0 se igual (aceita sufixo ';1'); preserva eax,ebx,ecx,edx,esi.
+nome_igual:
+    push esi
+    push ebx
+    push edx
+    push ecx
+.laco:
+    mov dl, [ebx]                    ; caractere procurado
+    test dl, dl
+    jz .fim_proc
+    jcxz .nao
+    cmp byte [esi], ';'
+    je .nao
+    cmp dl, [esi]
+    jne .nao
+    inc esi
+    inc ebx
+    dec ecx
+    jmp .laco
+.fim_proc:
+    jcxz .sim
+    cmp byte [esi], ';'
+    je .sim
+.nao:
+    stc
+    jmp .ret
+.sim:
+    clc
+.ret:
+    pop ecx
+    pop edx
+    pop ebx
+    pop esi
+    ret
+
+; ---------------------------------------------------------------------------
+; Le o nucleo direto do CD-ROM: ISO9660 /NUCLEO/MAILOS.KRN para 0x00010000
 ; ---------------------------------------------------------------------------
 carregar_nucleo:
-    mov word [segmento_destino], KERNEL_LOAD_SEG
-    mov dword [lba], KERNEL_LBA
-    mov word [restantes], KERNEL_SECTORS
-    mov byte [tentativas], 0
-
+    ; descritor de volume primario no setor 16 -> CD_BUF
+    mov eax, 16
+    mov si, CD_BUF_SEG
+    xor di, di
+    call cd_ler_setor
+    jc imprimir_erro
+    ; registro do diretorio raiz no PVD+156
+    mov eax, [CD_BUF + 156 + 2]      ; LBA do diretorio raiz
+    mov ecx, [CD_BUF + 156 + 10]     ; tamanho do diretorio raiz
+    mov esi, nome_boot
+    call iso9660_buscar
+    jc imprimir_erro
+    ; eax=LBA de /NUCLEO, ecx=tamanho -> procura MAILOS.KRN dentro
+    mov esi, nome_kernel
+    call iso9660_buscar
+    jc imprimir_erro
+    ; eax=LBA do nucleo, ecx=tamanho em bytes -> setores de 2048
+    add ecx, CD_SETOR - 1
+    shr ecx, 11
+    mov dword [k_restantes], ecx
+    mov dword [k_nucleo_lba], eax
+    mov word [k_dest_seg], KERNEL_LOAD_SEG
 .ler_setor:
-    cmp word [restantes], 0
+    cmp dword [k_restantes], 0
     je .ok
-    xor ax, ax
-    mov es, ax
-    mov ax, [segmento_destino]
-    mov es, ax
-    mov eax, [lba]
-    xor edx, edx
-    mov ecx, 18
-    div ecx
-    mov cl, dl
-    inc cl
-    xor edx, edx
-    mov ebx, 2
-    div ebx
-    mov dh, dl
-    mov ch, al
-    mov dl, [unidade_boot]
-    mov ax, 0x0201
-    mov bx, 0
-    int 0x13
+    mov eax, [k_nucleo_lba]
+    mov si, [k_dest_seg]
+    xor di, di
+    call cd_ler_setor
     jnc .proximo
-    inc byte [tentativas]
-    cmp byte [tentativas], 3
-    jae imprimir_erro
-    xor ah, ah
-    mov dl, [unidade_boot]
-    int 0x13
-    jmp .ler_setor
+    jmp imprimir_erro
 .proximo:
-    mov byte [tentativas], 0
-    mov ax, [segmento_destino]
-    add ax, 0x20
-    mov [segmento_destino], ax
-    inc dword [lba]
-    dec word [restantes]
+    add word [k_dest_seg], CD_SETOR / 16     ; +2048 bytes
+    inc dword [k_nucleo_lba]
+    dec dword [k_restantes]
     mov al, '.'
     out 0xE9, al
     jmp .ler_setor
@@ -186,6 +294,54 @@ carregar_nucleo:
     mov si, msg_ok
     call imprimir
     ret
+
+; ---------------------------------------------------------------------------
+; Le o shell de usuario (arquivo SEPARADO /USR/SHELL.USR do CD-ROM)
+; para 0x00080000 (fora do nucleo). Guarda tamanho em SHELL_INFO.
+; Nao falha o boot se ausente (so deixa tamanho 0).
+; ---------------------------------------------------------------------------
+carregar_shell:
+    mov dword [SHELL_INFO], 0
+    mov eax, 16
+    mov si, CD_BUF_SEG
+    xor di, di
+    call cd_ler_setor
+    jc .fim
+    mov eax, [CD_BUF + 156 + 2]
+    mov ecx, [CD_BUF + 156 + 10]
+    mov esi, nome_bin
+    call iso9660_buscar              ; -> /USR
+    jc .fim
+    mov esi, nome_shell
+    call iso9660_buscar              ; -> /USR/SHELL.USR
+    jc .fim
+    mov [SHELL_INFO], ecx            ; tamanho em bytes
+    mov dword [k_nucleo_lba], eax    ; reusa k_*
+    add ecx, CD_SETOR - 1
+    shr ecx, 11
+    mov dword [k_restantes], ecx
+    mov word [k_dest_seg], SHELL_LOAD_SEG
+.ler_setor:
+    cmp dword [k_restantes], 0
+    je .ok
+    mov eax, [k_nucleo_lba]
+    mov si, [k_dest_seg]
+    xor di, di
+    call cd_ler_setor
+    jnc .proximo
+    mov dword [SHELL_INFO], 0
+    jmp .fim
+.proximo:
+    add word [k_dest_seg], CD_SETOR / 16
+    inc dword [k_nucleo_lba]
+    dec dword [k_restantes]
+    jmp .ler_setor
+.ok:
+.fim:
+    ret
+
+nome_bin      db "USR", 0
+nome_shell    db "SHELL.USR", 0
 
 ; ---------------------------------------------------------------------------
 ; VBE 1024x768x32 (fallback 640x480x32; senao modo texto 80x25)
@@ -281,14 +437,29 @@ gdt_desc:
     dw gdt_fim - gdt_inicio - 1
     dd gdt_inicio
 
-unidade_boot      db 0
-tentativas        db 0
-segmento_destino  dw 0
-lba               dd 0
-restantes         dw 0
+; descritor de enderecamento de pacote (DAP) para int 0x13 AH=0x42
+dap:
+    db 0x10, 0                 ; tamanho, reservado
+dap_contagem  dw 1             ; numero de setores
+dap_buf_off   dw 0             ; offset do buffer
+dap_buf_seg   dw 0             ; segmento do buffer
+dap_lba_lo    dd 0             ; LBA (32 bits baixo)
+dap_lba_hi    dd 0             ; LBA (32 bits alto)
+
+unidade_boot   db 0
+k_dest_seg     dw 0
+k_nucleo_lba   dd 0
+k_restantes    dd 0
+
+iso_lba        dd 0
+iso_setores    dd 0
+iso_atual      dd 0
+
+nome_boot      db "NUCLEO", 0
+nome_kernel    db "MAILOS.KRN", 0
+
 ; modos Bochs VBE (QEMU) e modos VBE padrao, todos 32 bpp
-modos_video  dw 0x0144, 0x0143, 0x0142, 0x0118, 0x0112, 0
-msg_estagio2 db 13, 10, "Mailos: estagio 2", 13, 10, 0
-msg_ponto    db ".", 0
-msg_ok       db " OK", 13, 10, 0
-msg_erro     db 13, 10, "Falha ao carregar o nucleo.", 13, 10, 0
+modos_video    dw 0x0144, 0x0143, 0x0142, 0x0118, 0x0112, 0
+msg_estagio2   db 13, 10, "Mailos: estagio 2", 13, 10, 0
+msg_ok         db " OK", 13, 10, 0
+msg_erro       db 13, 10, "Falha ao carregar o nucleo.", 13, 10, 0

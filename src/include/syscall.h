@@ -32,6 +32,7 @@ enum {
     SYS_IPC_ENVIAR = 23,
     SYS_IPC_RECEBER = 24,
     SYS_HORA_TEXTO = 25,
+    SYS_LIMPAR = 26,
     SYS_YIELD = SYS_CEDER
 };
 

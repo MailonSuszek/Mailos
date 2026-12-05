@@ -25,7 +25,7 @@
 #include "energia.h"
 #include "rede.h"
 #include "usb.h"
-#include "shell.h"
+#include "usuario.h"
 
 void kmain(void)
 {
@@ -36,11 +36,13 @@ void kmain(void)
     registro_iniciar();
 
     console_cor(COR_TITULO);
-    console_printf("Mailos Beta v0.1 - Construcao 0.1.2026\n");
+    console_printf("Mailos Beta v0.1 - Construcao 0.2.2026\n");
     console_cor(COR_PADRAO);
     console_printf("Nucleo de 32 bits carregado pelo bootloader Mailos.\n");
 
     pmm_iniciar();
+    /* reserva a regiao onde o bootloader carregou o shell separado */
+    pmm_reservar_faixa(0x00080000u, 0x00010000u);
     vmm_iniciar();
     heap_iniciar();
 
@@ -89,13 +91,14 @@ void kmain(void)
     ipc_iniciar();
     scheduler_inicializar();
     daemons_iniciar();
-    shell_iniciar();
+    /* shell passa para o espaco de usuario (ring 3); nao roda mais em nucleo */
 
     console_cor(COR_SUCESSO);
-    console_printf("Servicos iniciados. Entrando no shell interativo...\n");
+    console_printf("Servicos iniciados. Entrando no shell de usuario (ring 3)...\n");
     console_cor(COR_PADRAO);
 
-    scheduler_iniciar();
+    /* entra em ring 3 com um shell separado; nunca retorna */
+    usuario_shell_iniciar();
 
     for (;;) {
         __asm__ volatile("cli; hlt");

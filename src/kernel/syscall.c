@@ -144,6 +144,10 @@ void syscall_despachar(registros_t *r)
                 relogio_formatar((char *)r->ebx, r->ecx);
             r->eax = 0;
             break;
+        case SYS_LIMPAR:
+            console_limpar();
+            r->eax = 0;
+            break;
         default:
             r->eax = (u32)-1;
             break;

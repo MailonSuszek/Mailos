@@ -93,6 +93,29 @@ u32 vmm_virtual_para_fisico(u32 virtual)
     return (entrada & 0xFFFFF000u) | (virtual & 0xFFF);
 }
 
+/* Mapeia uma pagina como ACESSIVEL A USUARIO (ring 3): bit U/S no diretorio
+ * e na tabela. Usado pelo espaco de usuario (shell em ring 3). */
+int vmm_mapear_usuario(u32 fisico, u32 virtual, u32 flags)
+{
+    u32 indice_dir = virtual >> 22;
+    u32 *tabela;
+    if (diretorio[indice_dir] & VMM_PRESENTE) {
+        tabela = (u32 *)(diretorio[indice_dir] & 0xFFFFF000u);
+        diretorio[indice_dir] |= VMM_USUARIO;
+    } else {
+        u32 nova = pmm_alocar_pagina();
+        if (!nova) return 0;
+        memset((void *)nova, 0, TAMANHO_PAGINA);
+        tabela = (u32 *)nova;
+        diretorio[indice_dir] = nova | VMM_PRESENTE | VMM_ESCRITA | VMM_USUARIO;
+    }
+    u32 indice = (virtual >> 12) & 0x3FF;
+    if (!(tabela[indice] & VMM_PRESENTE)) paginas_mapeadas++;
+    tabela[indice] = (fisico & 0xFFFFF000u) | (flags & 0xFFF) | VMM_PRESENTE | VMM_USUARIO;
+    if (paginacao_ativa) invalidar_pagina(virtual);
+    return 1;
+}
+
 void vmm_invalidar_tudo(void)
 {
     escrever_cr3((u32)diretorio);

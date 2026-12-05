@@ -1,5 +1,5 @@
 ; ============================================================================
-; Mailos Beta v0.1 - Construcao 0.1.2026
+; Mailos Beta v0.1 - Construcao 0.2.2026
 ; Bootloader de primeiro estagio (16 bits reais)
 ; Carregado pelo El Torito em emulacao de disquete de 1.44 MB.
 ; Carrega o nucleo cru a partir do setor 1 para 0x00010000.
@@ -275,7 +275,7 @@ tentativas   db 0
 lba          dd 0
 restantes    dw 0
 modos_video  dw 0x0118, 0x0112, 0
-msg_inicio   db 13, 10, "Mailos Beta v0.1 - Construcao 0.1.2026", 13, 10, "Carregando nucleo...", 0
+msg_inicio   db 13, 10, "Mailos Beta v0.1 - Construcao 0.2.2026", 13, 10, "Carregando nucleo...", 0
 msg_ponto    db ".", 0
 msg_ok       db " OK", 13, 10, 0
 msg_erro     db 13, 10, "Falha ao carregar o nucleo do disco.", 13, 10, 0

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================================
-# Mailos Beta v0.1 - Construcao 0.1.2026
+# Mailos Beta v0.1 - Construcao 0.2.2026
 # Compila o nucleo, cria a imagem de disquete, gera a ISO com genisoimage e
 # executa o QEMU com a ISO.
 #
@@ -37,11 +37,11 @@ for ferramenta in gcc ld nasm objcopy genisoimage qemu-system-i386; do
 done
 
 echo "=============================================================="
-echo " Mailos Beta v0.1 - Construcao 0.1.2026"
+echo " Mailos Beta v0.1 - Construcao 0.2.2026"
 echo "=============================================================="
 
 rm -rf build/obj build/iso
-mkdir -p build/obj build/iso/boot
+mkdir -p build/obj build/iso/inicio build/iso/nucleo build/iso/usr build/iso/docs
 
 CFLAGS=(
     -m32 -std=gnu11 -O2 -ffreestanding -fno-pie -fno-pic
@@ -58,6 +58,16 @@ for fonte in $(find src/kernel -name '*.c' | sort); do
     gcc "${CFLAGS[@]}" -c "$fonte" -o "build/obj/${nome}.o"
 done
 
+# espaco de usuario (ring 3): shell compilado como binario SEPARADO do nucleo
+echo "      gcc src/userspace/shell.c (espaco de usuario ring 3)"
+mkdir -p build/userspace
+gcc -m32 -std=gnu11 -O2 -ffreestanding -fno-pie -fno-pic -fno-stack-protector \
+    -fno-builtin -mno-sse -mno-mmx -mno-80387 -msoft-float -nostdlib \
+    -c src/userspace/shell.c -o build/userspace/shell.o
+ld -m elf_i386 -T src/userspace/shell.ld -o build/userspace/shell.elf build/userspace/shell.o
+objcopy -O binary build/userspace/shell.elf build/shell.usr
+# shell de usuario como ARQUIVO SEPARADO na ISO (/usr), NAO embutido no nucleo
+
 echo "[2/6] Montando assembly..."
 for asm in src/boot/entrada.asm src/kernel/*.asm; do
     nome="$(basename "$asm" .asm)"
@@ -66,47 +76,41 @@ done
 
 echo "[3/6] Ligando o nucleo..."
 ld -m elf_i386 -T src/kernel/linker.ld -o build/mailos.elf build/obj/*.o
-objcopy -O binary build/mailos.elf build/mailos.bin
+objcopy -O binary build/mailos.elf build/mailos.krn
 
-TAMANHO_NUCLEO=$(stat -c %s build/mailos.bin)
-SETORES_NUCLEO=$(( (TAMANHO_NUCLEO + 511) / 512 ))
-if [ "$SETORES_NUCLEO" -gt 2700 ]; then
-    echo "ERRO: nucleo muito grande para a imagem de boot ($TAMANHO_NUCLEO bytes)." >&2
+TAMANHO_NUCLEO=$(stat -c %s build/mailos.krn)
+echo "      nucleo: $TAMANHO_NUCLEO bytes"
+
+echo "[4/6] Criando bootloader (El Torito sem emulacao, CD-ROM)..."
+nasm -f bin src/boot/estagio1.asm -o build/inimin.mai
+nasm -f bin src/boot/estagio2.asm -o build/inicio.mai
+TAMANHO_ESTAGIO1=$(stat -c %s build/inimin.mai)
+TAMANHO_ESTAGIO2=$(stat -c %s build/inicio.mai)
+if [ "$TAMANHO_ESTAGIO1" -ne 512 ]; then
+    echo "ERRO: estagio 1 nao possui 512 bytes." >&2
     exit 1
 fi
-echo "      nucleo: $TAMANHO_NUCLEO bytes, $SETORES_NUCLEO setores"
 
-echo "[4/6] Criando bootloader e disquete de inicializacao..."
-nasm -f bin src/boot/estagio1.asm -o build/estagio1.bin
-# o estagio 2 recebe a quantidade de setores do nucleo
-nasm -f bin src/boot/estagio2.asm -DKERNEL_SECTORS=$SETORES_NUCLEO -o build/estagio2.bin
-TAMANHO_ESTAGIO2=$(stat -c %s build/estagio2.bin)
-if [ "$TAMANHO_ESTAGIO2" -gt 8192 ]; then
-    echo "ERRO: estagio 2 maior que 8 KB ($TAMANHO_ESTAGIO2 bytes)." >&2
-    exit 1
-fi
-for arquivo in build/estagio1.bin build/estagio2.bin; do
-    if [ "$(stat -c %s "$arquivo")" -gt 512 ] && [ "$arquivo" = build/estagio1.bin ]; then
-        echo "ERRO: estagio 1 nao possui 512 bytes." >&2
-        exit 1
-    fi
-done
-
-IMAGEM_BOOT=build/iso/boot/mailos.img
-dd if=/dev/zero of="$IMAGEM_BOOT" bs=512 count=2880 status=none
-dd if=build/estagio1.bin of="$IMAGEM_BOOT" bs=512 seek=0 conv=notrunc status=none
-dd if=build/estagio2.bin of="$IMAGEM_BOOT" bs=512 seek=1 conv=notrunc status=none
-dd if=build/mailos.bin of="$IMAGEM_BOOT" bs=512 seek=17 conv=notrunc status=none
-
-echo "[5/6] Gerando ISO com genisoimage..."
-cat > build/iso/LEIAME.TXT <<'EOF'
-MAILOS BETA v0.1 - CONSTRUCAO 0.1.2026
+echo "[5/6] Gerando ISO com genisoimage (cada arquivo separado, sem imagem dentro)..."
+# cada arquivo separado em sua pasta; nenhuma .img dentro da ISO
+cp build/inimin.mai build/iso/inicio/inimin.mai
+cp build/inicio.mai build/iso/inicio/inicio.mai
+cp build/mailos.krn build/iso/nucleo/mailos.krn
+cp build/shell.usr build/iso/usr/shell.usr
+cat > build/iso/docs/LEIAME.TXT <<'EOF'
+MAILOS BETA v0.1 - CONSTRUCAO 0.2.2026
 Sistema operacional independente para arquitetura x86 (32 bits).
-Esta ISO utiliza El Torito em emulacao de disquete de 1.44 MB.
-O bootloader Mailos (estagios 1 e 2) carrega o nucleo diretamente.
+ISO inicializavel (El Torito sem emulacao) lendo arquivos do CD-ROM.
+Layout (cada arquivo separado, sem imagens .img):
+  inicio/inimin.mai  estagio 1 (arquivo de boot El Torito no-emulation)
+  inicio/inicio.mai  estagio 2 (lido do CD-ROM pelo estagio 1)
+  nucleo/mailos.krn  nucleo do sistema (lido do CD-ROM pelo estagio 2)
+  usr/shell.usr      shell de usuario ring 3 (lido pelo estagio 2; separado do nucleo)
+  docs/LEIAME.TXT    este arquivo
+O bootloader Mailos carrega os arquivos diretamente do CD-ROM (ISO9660).
 EOF
-genisoimage -quiet -R -J -V "MAILOS_BETA_0_1" \
-    -b boot/mailos.img \
+genisoimage -quiet -R -J -V "MAILOS_BETA_0_2" \
+    -b inicio/inimin.mai -no-emul-boot -boot-load-size 1 \
     -o build/mailos.iso build/iso
 echo "      ISO: build/mailos.iso ($(stat -c %s build/mailos.iso) bytes)"
 
@@ -131,7 +135,6 @@ QEMU=(
     -drive file=disco.img,format=raw,if=ide
     -device ich9-ahci,id=ahci
     -device qemu-xhci
-    -device usb-kbd
     -netdev user,id=net0,hostfwd=tcp::5555-:5555
     -device e1000,netdev=net0
     -serial stdio

@@ -573,7 +573,7 @@ int ultra_formatar(dispositivo_bloco_t *dispositivo)
         "Experimente os comandos:\n"
         "  ls, cd, cat, escrever, mkdir, rm, df, info\n"
         "\n"
-        "Mailos Beta v0.1 - Construcao 0.1.2026\n";
+        "Mailos Beta v0.1 - Construcao 0.2.2026\n";
 
     u32 arquivo;
     if (ultra_criar(ULTRA_INODE_RAIZ, "leia-me.txt", ULTRA_ARQUIVO, &arquivo)) {
