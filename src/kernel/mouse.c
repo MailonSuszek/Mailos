@@ -1,0 +1,100 @@
+/* Mailos Beta v0.1 - mouse PS/2 (implementacao inicial)
+ * A inicializacao completa e o cursor grafico serao adicionados junto do
+ * console framebuffer.
+ */
+#include "mouse.h"
+#include "io.h"
+#include "pic.h"
+
+static int presente;
+static int px, py;
+static int botoes;
+
+static void mouse_aguardar_leitura(void)
+{
+    for (u32 i = 0; i < 100000; i++) {
+        if (porta_ler_b(0x64) & 0x01) return;
+    }
+}
+
+static void mouse_aguardar_escrita(void)
+{
+    for (u32 i = 0; i < 100000; i++) {
+        if (!(porta_ler_b(0x64) & 0x02)) return;
+    }
+}
+
+static void mouse_escrever(u8 valor)
+{
+    mouse_aguardar_escrita();
+    porta_escrever_b(0x64, 0xD4);
+    mouse_aguardar_escrita();
+    porta_escrever_b(0x60, valor);
+}
+
+static u8 mouse_ler(void)
+{
+    mouse_aguardar_leitura();
+    return porta_ler_b(0x60);
+}
+
+void mouse_iniciar(void)
+{
+    presente = 0;
+    px = 512;
+    py = 384;
+    botoes = 0;
+
+    /* habilita a porta auxiliar */
+    mouse_aguardar_escrita();
+    porta_escrever_b(0x64, 0xA8);
+    mouse_aguardar_escrita();
+    porta_escrever_b(0x64, 0x20);
+    mouse_aguardar_leitura();
+    u8 config = porta_ler_b(0x60);
+    config |= 0x02;
+    config &= (u8)~0x20;
+    mouse_aguardar_escrita();
+    porta_escrever_b(0x64, 0x60);
+    mouse_aguardar_escrita();
+    porta_escrever_b(0x60, config);
+
+    mouse_escrever(0xF6); /* padroes */
+    if (mouse_ler() != 0xFA) return;
+    mouse_escrever(0xF4); /* habilita envio */
+    if (mouse_ler() != 0xFA) return;
+
+    presente = 1;
+    pic_desmascarar(12);
+}
+
+static u8 pacote[3];
+static int indice_pacote;
+
+void mouse_interrupcao(void)
+{
+    if (!(porta_ler_b(0x64) & 0x01)) return;
+    u8 dado = porta_ler_b(0x60);
+    if (!presente) return;
+    if (indice_pacote == 0 && !(dado & 0x08)) return;
+    pacote[indice_pacote++] = dado;
+    if (indice_pacote < 3) return;
+    indice_pacote = 0;
+
+    int dx = (int)(s8)pacote[1];
+    int dy = (int)(s8)pacote[2];
+    if (pacote[0] & 0x40) dx |= ~0xFF;
+    if (pacote[0] & 0x80) dy |= ~0xFF;
+    px += dx;
+    py -= dy;
+    if (px < 0) px = 0;
+    if (py < 0) py = 0;
+    if (px > 1023) px = 1023;
+    if (py > 767) py = 767;
+    botoes = pacote[0] & 0x07;
+}
+
+int mouse_x(void) { return px; }
+int mouse_y(void) { return py; }
+int mouse_botoes(void) { return botoes; }
+int mouse_presente(void) { return presente; }

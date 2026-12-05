@@ -1,0 +1,166 @@
+/* Mailos Beta v0.1 - dispatcher de chamadas de sistema (int 0x80)
+ * Convencao: eax = numero, ebx/ecx/edx = argumentos, retorno em eax.
+ */
+#include "syscall.h"
+#include "console.h"
+#include "entrada.h"
+#include "string.h"
+#include "timer.h"
+#include "pmm.h"
+#include "heap.h"
+#include "scheduler.h"
+#include "vfs.h"
+#include "ipc.h"
+#include "relogio.h"
+#include "energia.h"
+#include "vmm.h"
+
+static int ponteiro_valido(u32 ponteiro)
+{
+    return ponteiro >= 0x1000 && ponteiro < HEAP_VIRTUAL_MAX;
+}
+
+static int ponteiro_escrevivel(u32 ponteiro, u32 tamanho)
+{
+    if (!tamanho) return ponteiro_valido(ponteiro);
+    if (ponteiro > 0xFFFFFFFFu - (tamanho - 1)) return 0;
+    return ponteiro_valido(ponteiro) && ponteiro_valido(ponteiro + tamanho - 1);
+}
+
+void syscall_despachar(registros_t *r)
+{
+    switch (r->eax) {
+        case SYS_ESCREVER: {
+            const char *texto = (const char *)r->ebx;
+            if (ponteiro_valido(r->ebx)) console_escrever(texto);
+            r->eax = 0;
+            break;
+        }
+        case SYS_LER:
+        case SYS_LER_TECLA:
+            r->eax = (u32)entrada_ler();
+            break;
+        case SYS_CEDER:
+            scheduler_ceder();
+            r->eax = 0;
+            break;
+        case SYS_OBTER_PID:
+        case SYS_TAREFA_ATUAL:
+            r->eax = (u32)scheduler_pid_atual();
+            break;
+        case SYS_DORMIR:
+            scheduler_dormir(r->ebx);
+            r->eax = 0;
+            break;
+        case SYS_OBTER_TEMPO:
+            r->eax = timer_segundos();
+            break;
+        case SYS_MEMORIA:
+            r->eax = pmm_bytes_livres();
+            break;
+        case SYS_SAIR:
+            scheduler_encerrar_atual();
+            r->eax = 0;
+            break;
+        case SYS_ABRIR:
+            if (ponteiro_valido(r->ebx)) r->eax = (u32)vfs_abrir((const char *)r->ebx, r->ecx);
+            else r->eax = (u32)-1;
+            break;
+        case SYS_FECHAR:
+            r->eax = (u32)vfs_fechar((int)r->ebx);
+            break;
+        case SYS_LER_ARQUIVO:
+            if (ponteiro_escrevivel(r->ecx, r->edx))
+                r->eax = (u32)vfs_ler((int)r->ebx, (void *)r->ecx, r->edx);
+            else
+                r->eax = 0;
+            break;
+        case SYS_ESCREVER_ARQUIVO:
+            if (ponteiro_valido(r->ecx))
+                r->eax = (u32)vfs_escrever((int)r->ebx, (const void *)r->ecx, r->edx);
+            else
+                r->eax = 0;
+            break;
+        case SYS_CRIAR_ARQUIVO:
+            if (ponteiro_valido(r->ebx)) {
+                u32 tipo = r->ecx ? VFS_TIPO_DIR : VFS_TIPO_ARQUIVO;
+                r->eax = vfs_criar((const char *)r->ebx, tipo) ? 0 : (u32)-1;
+            } else r->eax = (u32)-1;
+            break;
+        case SYS_REMOVER_ARQUIVO:
+            if (ponteiro_valido(r->ebx)) r->eax = (u32)vfs_remover((const char *)r->ebx);
+            else r->eax = (u32)-1;
+            break;
+        case SYS_ESTAT:
+            if (ponteiro_valido(r->ebx) && ponteiro_escrevivel(r->ecx, sizeof(vfs_info_t)))
+                r->eax = vfs_estat((const char *)r->ebx, (vfs_info_t *)r->ecx) ? 0 : (u32)-1;
+            else r->eax = (u32)-1;
+            break;
+        case SYS_MUDAR_DIRETORIO:
+            if (ponteiro_valido(r->ebx))
+                r->eax = vfs_mudar_diretorio((const char *)r->ebx) ? 0 : (u32)-1;
+            else r->eax = (u32)-1;
+            break;
+        case SYS_ALOCAR:
+            r->eax = (u32)kmalloc(r->ebx);
+            break;
+        case SYS_LIBERAR:
+            kfree((void *)r->ebx);
+            r->eax = 0;
+            break;
+        case SYS_DESLIGAR:
+            energia_desligar();
+            r->eax = 0;
+            break;
+        case SYS_REINICIAR:
+            energia_reiniciar();
+            r->eax = 0;
+            break;
+        case SYS_IPC_CRIAR:
+            if (ponteiro_valido(r->ebx)) r->eax = (u32)ipc_criar_fila((const char *)r->ebx);
+            else r->eax = (u32)-1;
+            break;
+        case SYS_IPC_ENVIAR:
+            if (ponteiro_valido(r->ecx)) {
+                const char *texto = (const char *)r->ecx;
+                r->eax = (u32)ipc_enviar((int)r->ebx, 1, texto,
+                                         (u32)strlen(texto) + 1, 0);
+            } else r->eax = (u32)-1;
+            break;
+        case SYS_IPC_RECEBER: {
+            if (!ponteiro_escrevivel(r->ecx, r->edx)) { r->eax = (u32)-1; break; }
+            mensagem_ipc_t mensagem;
+            if (ipc_receber((int)r->ebx, &mensagem, 0) == 0) {
+                u32 copia = mensagem.tamanho < r->edx ? mensagem.tamanho : r->edx;
+                memcpy((void *)r->ecx, mensagem.dados, copia);
+                r->eax = mensagem.tipo;
+            } else {
+                r->eax = (u32)-1;
+            }
+            break;
+        }
+        case SYS_HORA_TEXTO:
+            if (ponteiro_escrevivel(r->ebx, r->ecx))
+                relogio_formatar((char *)r->ebx, r->ecx);
+            r->eax = 0;
+            break;
+        default:
+            r->eax = (u32)-1;
+            break;
+    }
+}
+
+int syscall_chamar(u32 numero, u32 a1, u32 a2, u32 a3)
+{
+    u32 resultado;
+    __asm__ volatile("int $0x80"
+                     : "=a"(resultado)
+                     : "a"(numero), "b"(a1), "c"(a2), "d"(a3)
+                     : "memory");
+    return (int)resultado;
+}
+
+int syscall_escrever(const char *texto)
+{
+    return syscall_chamar(SYS_ESCREVER, (u32)texto, 0, 0);
+}

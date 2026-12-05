@@ -1,0 +1,615 @@
+/* Mailos Beta v0.1 - UltraFS
+ * Sistema de arquivos proprio do Mailos: superbloco, bitmap de blocos,
+ * tabela de inodes de tamanho fixo e arquivos com alocacao contigua.
+ */
+#include "ultra.h"
+#include "disco.h"
+#include "heap.h"
+#include "string.h"
+#include "console.h"
+#include "printf.h"
+#include "timer.h"
+
+#define INODES_POR_BLOCO (TAMANHO_SETOR / ULTRA_TAMANHO_INODE)
+#define ENTRADAS_POR_BLOCO (TAMANHO_SETOR / ULTRA_TAMANHO_ENTRADA)
+
+static dispositivo_bloco_t *dispositivo_ultra;
+static superbloco_ultra_t superbloco;
+static info_ultra_t informacao;
+static int montado;
+static u32 dica_blocos;
+
+
+static int ler_bloco(u32 bloco, void *destino)
+{
+    return cache_ler(dispositivo_ultra, bloco, destino);
+}
+
+static int gravar_bloco(u32 bloco, const void *origem)
+{
+    return cache_escrever(dispositivo_ultra, bloco, origem);
+}
+
+static int gravar_superbloco(void)
+{
+    superbloco.blocos_livres = informacao.blocos_livres;
+    return gravar_bloco(0, &superbloco);
+}
+
+static int ler_bitmap(u32 indice_bloco, u8 *mapa)
+{
+    u32 bloco = superbloco.inicio_bitmap + indice_bloco;
+    return ler_bloco(bloco, mapa);
+}
+
+static int gravar_bitmap(u32 indice_bloco, const u8 *mapa)
+{
+    u32 bloco = superbloco.inicio_bitmap + indice_bloco;
+    return gravar_bloco(bloco, mapa);
+}
+
+static int bloco_ocupado(u32 bloco)
+{
+    if (bloco >= superbloco.total_blocos) return 1;
+    u8 mapa[TAMANHO_SETOR];
+    u32 grupo = bloco / (TAMANHO_SETOR * 8);
+    if (!ler_bitmap(grupo, mapa)) return 1;
+    u32 bit = bloco % (TAMANHO_SETOR * 8);
+    return (mapa[bit / 8] >> (bit % 8)) & 1;
+}
+
+static int marcar_bloco(u32 bloco, int usado)
+{
+    if (bloco >= superbloco.total_blocos) return 0;
+    u8 mapa[TAMANHO_SETOR];
+    u32 grupo = bloco / (TAMANHO_SETOR * 8);
+    if (!ler_bitmap(grupo, mapa)) return 0;
+    u32 bit = bloco % (TAMANHO_SETOR * 8);
+    u8 mascara = (u8)(1u << (bit % 8));
+    int antes = (mapa[bit / 8] & mascara) != 0;
+    if (usado) mapa[bit / 8] |= mascara;
+    else mapa[bit / 8] &= (u8)~mascara;
+    if (!gravar_bitmap(grupo, mapa)) return 0;
+    if (usado && !antes) {
+        if (informacao.blocos_livres) informacao.blocos_livres--;
+    } else if (!usado && antes) {
+        informacao.blocos_livres++;
+    }
+    return 1;
+}
+
+static u32 alocar_sequencia(u32 quantidade)
+{
+    if (!quantidade) return 0;
+    if (informacao.blocos_livres < quantidade) return 0;
+
+    u32 total = superbloco.total_blocos;
+    u32 inicio = 0;
+    u32 contagem = 0;
+    u8 mapa[TAMANHO_SETOR];
+    u32 grupo_carregado = 0xFFFFFFFFu;
+
+    for (u32 bloco = dica_blocos; bloco < total; bloco++) {
+        u32 grupo = bloco / (TAMANHO_SETOR * 8);
+        if (grupo != grupo_carregado) {
+            if (!ler_bitmap(grupo, mapa)) return 0;
+            grupo_carregado = grupo;
+        }
+        u32 bit = bloco % (TAMANHO_SETOR * 8);
+        int ocupado = (mapa[bit / 8] >> (bit % 8)) & 1;
+        if (ocupado) {
+            contagem = 0;
+            continue;
+        }
+        if (!contagem) inicio = bloco;
+        contagem++;
+        if (contagem == quantidade) {
+            for (u32 i = 0; i < quantidade; i++) {
+                if (!marcar_bloco(inicio + i, 1)) return 0;
+            }
+            dica_blocos = inicio + quantidade;
+            gravar_superbloco();
+            return inicio;
+        }
+    }
+    return 0;
+}
+
+static void liberar_sequencia(u32 inicio, u32 quantidade)
+{
+    for (u32 i = 0; i < quantidade; i++) marcar_bloco(inicio + i, 0);
+    if (inicio < dica_blocos) dica_blocos = inicio;
+    gravar_superbloco();
+}
+
+static int inode_para_bloco(u32 numero, u32 *bloco, u32 *deslocamento)
+{
+    if (!numero || numero >= superbloco.total_inodes) return 0;
+    u32 indice = numero / INODES_POR_BLOCO;
+    *bloco = superbloco.inicio_inodes + indice;
+    *deslocamento = (numero % INODES_POR_BLOCO) * ULTRA_TAMANHO_INODE;
+    return 1;
+}
+
+int ultra_ler_inode(u32 numero, inode_ultra_t *saida)
+{
+    u32 bloco, deslocamento;
+    if (!saida || !inode_para_bloco(numero, &bloco, &deslocamento)) return 0;
+    u8 buffer[TAMANHO_SETOR];
+    if (!ler_bloco(bloco, buffer)) return 0;
+    memcpy(saida, buffer + deslocamento, ULTRA_TAMANHO_INODE);
+    return 1;
+}
+
+int ultra_gravar_inode(u32 numero, const inode_ultra_t *inode)
+{
+    u32 bloco, deslocamento;
+    if (!inode || !inode_para_bloco(numero, &bloco, &deslocamento)) return 0;
+    u8 buffer[TAMANHO_SETOR];
+    if (!ler_bloco(bloco, buffer)) return 0;
+    memcpy(buffer + deslocamento, inode, ULTRA_TAMANHO_INODE);
+    return gravar_bloco(bloco, buffer);
+}
+
+static u32 alocar_inode(void)
+{
+    for (u32 numero = 2; numero < superbloco.total_inodes; numero++) {
+        inode_ultra_t inode;
+        if (ultra_ler_inode(numero, &inode) && inode.tipo == ULTRA_LIVRE) return numero;
+    }
+    return 0;
+}
+
+static int garantir_blocos(u32 numero, inode_ultra_t *inode, u32 necessarios)
+{
+    if (inode->blocos >= necessarios) return 1;
+    u32 extras = necessarios - inode->blocos;
+
+    if (!inode->inicio) {
+        u32 inicio = alocar_sequencia(necessarios);
+        if (!inicio) return 0;
+        inode->inicio = inicio;
+        inode->blocos = necessarios;
+        u8 zero[TAMANHO_SETOR];
+        memset(zero, 0, TAMANHO_SETOR);
+        for (u32 i = 0; i < necessarios; i++) gravar_bloco(inicio + i, zero);
+        return 1;
+    }
+
+    /* tenta crescer no lugar */
+    int livre = 1;
+    for (u32 i = 0; i < extras; i++) {
+        if (bloco_ocupado(inode->inicio + inode->blocos + i)) { livre = 0; break; }
+    }
+    if (livre) {
+        for (u32 i = 0; i < extras; i++) {
+            if (!marcar_bloco(inode->inicio + inode->blocos + i, 1)) return 0;
+        }
+        u8 zero[TAMANHO_SETOR];
+        memset(zero, 0, TAMANHO_SETOR);
+        for (u32 i = 0; i < extras; i++) {
+            gravar_bloco(inode->inicio + inode->blocos + i, zero);
+        }
+        inode->blocos = necessarios;
+        gravar_superbloco();
+        return 1;
+    }
+
+    /* realoca uma sequencia maior e copia os dados */
+    u32 novo_inicio = alocar_sequencia(necessarios);
+    if (!novo_inicio) return 0;
+    u8 buffer[TAMANHO_SETOR];
+    for (u32 i = 0; i < inode->blocos; i++) {
+        if (ler_bloco(inode->inicio + i, buffer)) gravar_bloco(novo_inicio + i, buffer);
+    }
+    u8 zero[TAMANHO_SETOR];
+    memset(zero, 0, TAMANHO_SETOR);
+    for (u32 i = inode->blocos; i < necessarios; i++) gravar_bloco(novo_inicio + i, zero);
+    liberar_sequencia(inode->inicio, inode->blocos);
+    inode->inicio = novo_inicio;
+    inode->blocos = necessarios;
+    (void)numero;
+    return 1;
+}
+
+int ultra_ler(u32 numero, u32 deslocamento, void *destino, u32 tamanho)
+{
+    inode_ultra_t inode;
+    if (!montado || !ultra_ler_inode(numero, &inode)) return 0;
+    if (inode.tipo != ULTRA_ARQUIVO && inode.tipo != ULTRA_DISPOSITIVO) return 0;
+    if (deslocamento >= inode.tamanho) return 0;
+    if (deslocamento + tamanho > inode.tamanho) tamanho = inode.tamanho - deslocamento;
+
+    u8 *saida = (u8 *)destino;
+    u32 restante = tamanho;
+    while (restante) {
+        u32 bloco_relativo = deslocamento / TAMANHO_SETOR;
+        u32 dentro = deslocamento % TAMANHO_SETOR;
+        u32 lote = TAMANHO_SETOR - dentro;
+        if (lote > restante) lote = restante;
+        if (bloco_relativo >= inode.blocos) break;
+        u8 buffer[TAMANHO_SETOR];
+        if (!ler_bloco(inode.inicio + bloco_relativo, buffer)) break;
+        memcpy(saida, buffer + dentro, lote);
+        saida += lote;
+        deslocamento += lote;
+        restante -= lote;
+    }
+    return (int)(tamanho - restante);
+}
+
+int ultra_escrever(u32 numero, u32 deslocamento, const void *origem, u32 tamanho)
+{
+    inode_ultra_t inode;
+    if (!montado || !ultra_ler_inode(numero, &inode)) return 0;
+    if (inode.tipo == ULTRA_DIRETORIO) return 0;
+    if (!tamanho) return 0;
+
+    u32 necessario = (deslocamento + tamanho + TAMANHO_SETOR - 1) / TAMANHO_SETOR;
+    if (!garantir_blocos(numero, &inode, necessario)) return 0;
+
+    const u8 *entrada = (const u8 *)origem;
+    u32 restante = tamanho;
+    while (restante) {
+        u32 bloco_relativo = deslocamento / TAMANHO_SETOR;
+        u32 dentro = deslocamento % TAMANHO_SETOR;
+        u32 lote = TAMANHO_SETOR - dentro;
+        if (lote > restante) lote = restante;
+        u8 buffer[TAMANHO_SETOR];
+        if (!ler_bloco(inode.inicio + bloco_relativo, buffer)) return 0;
+        memcpy(buffer + dentro, entrada, lote);
+        if (!gravar_bloco(inode.inicio + bloco_relativo, buffer)) return 0;
+        entrada += lote;
+        deslocamento += lote;
+        restante -= lote;
+    }
+    if (deslocamento > inode.tamanho) inode.tamanho = deslocamento;
+    inode.modificado = timer_segundos();
+    ultra_gravar_inode(numero, &inode);
+    return (int)tamanho;
+}
+
+int ultra_truncar(u32 numero)
+{
+    inode_ultra_t inode;
+    if (!montado || !ultra_ler_inode(numero, &inode)) return 0;
+    if (inode.inicio && inode.blocos) liberar_sequencia(inode.inicio, inode.blocos);
+    inode.inicio = 0;
+    inode.blocos = 0;
+    inode.tamanho = 0;
+    inode.modificado = timer_segundos();
+    return ultra_gravar_inode(numero, &inode);
+}
+
+int ultra_listar(u32 diretorio, u32 indice, entrada_ultra_t *saida)
+{
+    inode_ultra_t inode;
+    if (!montado || !saida || !ultra_ler_inode(diretorio, &inode)) return 0;
+    if (inode.tipo != ULTRA_DIRETORIO) return 0;
+    u32 total_entradas = inode.tamanho / ULTRA_TAMANHO_ENTRADA;
+    if (indice >= total_entradas) return 0;
+
+    u32 deslocamento = indice * ULTRA_TAMANHO_ENTRADA;
+    u8 buffer[TAMANHO_SETOR];
+    u32 bloco_relativo = deslocamento / TAMANHO_SETOR;
+    if (bloco_relativo >= inode.blocos) return 0;
+    if (!ler_bloco(inode.inicio + bloco_relativo, buffer)) return 0;
+    memcpy(saida, buffer + (deslocamento % TAMANHO_SETOR), ULTRA_TAMANHO_ENTRADA);
+    if (!saida->inode) return 2; /* entrada vazia, mas ainda ha espaco */
+    return 1;
+}
+
+int ultra_encontrar(u32 pai, const char *nome, u32 *numero)
+{
+    inode_ultra_t dir;
+    if (!montado || !nome || !ultra_ler_inode(pai, &dir)) return 0;
+    if (dir.tipo != ULTRA_DIRETORIO) return 0;
+    u32 total_entradas = dir.tamanho / ULTRA_TAMANHO_ENTRADA;
+    for (u32 i = 0; i < total_entradas; i++) {
+        entrada_ultra_t entrada;
+        int r = ultra_listar(pai, i, &entrada);
+        if (r <= 0) break;
+        if (r == 2) continue;
+        if (strcmp(entrada.nome, nome) == 0) {
+            if (numero) *numero = entrada.inode;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int adicionar_entrada(u32 pai, const char *nome, u32 numero, u32 tipo)
+{
+    inode_ultra_t dir;
+    if (!ultra_ler_inode(pai, &dir)) return 0;
+    if (dir.tipo != ULTRA_DIRETORIO) return 0;
+
+    u32 entradas = dir.tamanho / ULTRA_TAMANHO_ENTRADA;
+    u32 indice_livre = entradas;
+    for (u32 i = 0; i < entradas; i++) {
+        entrada_ultra_t entrada;
+        int r = ultra_listar(pai, i, &entrada);
+        if (r == 2) { indice_livre = i; break; }
+    }
+
+    u32 necessario = ((indice_livre + 1) * ULTRA_TAMANHO_ENTRADA + TAMANHO_SETOR - 1) / TAMANHO_SETOR;
+    if (!garantir_blocos(pai, &dir, necessario)) return 0;
+
+    entrada_ultra_t entrada;
+    memset(&entrada, 0, sizeof(entrada));
+    entrada.inode = numero;
+    entrada.tipo = tipo;
+    strncpy(entrada.nome, nome, ULTRA_MAX_NOME);
+    entrada.nome[ULTRA_MAX_NOME] = 0;
+
+    u32 deslocamento = indice_livre * ULTRA_TAMANHO_ENTRADA;
+    u32 bloco_relativo = deslocamento / TAMANHO_SETOR;
+    u32 dentro = deslocamento % TAMANHO_SETOR;
+    u8 buffer[TAMANHO_SETOR];
+    if (!ler_bloco(dir.inicio + bloco_relativo, buffer)) return 0;
+    memcpy(buffer + dentro, &entrada, ULTRA_TAMANHO_ENTRADA);
+    if (!gravar_bloco(dir.inicio + bloco_relativo, buffer)) return 0;
+
+    if (deslocamento + ULTRA_TAMANHO_ENTRADA > dir.tamanho) {
+        dir.tamanho = deslocamento + ULTRA_TAMANHO_ENTRADA;
+    }
+    dir.modificado = timer_segundos();
+    return ultra_gravar_inode(pai, &dir);
+}
+
+int ultra_criar(u32 pai, const char *nome, u32 tipo, u32 *numero_saida)
+{
+    if (!montado || !nome || !*nome || strlen(nome) > ULTRA_MAX_NOME) return 0;
+    if (tipo != ULTRA_ARQUIVO && tipo != ULTRA_DIRETORIO) return 0;
+    u32 existente;
+    if (ultra_encontrar(pai, nome, &existente)) return 0;
+
+    u32 numero = alocar_inode();
+    if (!numero) return 0;
+
+    inode_ultra_t inode;
+    memset(&inode, 0, sizeof(inode));
+    inode.tipo = tipo;
+    inode.pai = pai;
+    inode.criado = timer_segundos();
+    inode.modificado = inode.criado;
+    strncpy(inode.nome, nome, 63);
+    if (!ultra_gravar_inode(numero, &inode)) return 0;
+    if (!adicionar_entrada(pai, nome, numero, tipo)) {
+        inode.tipo = ULTRA_LIVRE;
+        ultra_gravar_inode(numero, &inode);
+        return 0;
+    }
+    if (numero_saida) *numero_saida = numero;
+    return 1;
+}
+
+int ultra_remover(u32 pai, const char *nome)
+{
+    inode_ultra_t dir, inode;
+    if (!montado || !nome || !ultra_ler_inode(pai, &dir)) return 0;
+    if (dir.tipo != ULTRA_DIRETORIO) return 0;
+
+    u32 total_entradas = dir.tamanho / ULTRA_TAMANHO_ENTRADA;
+    for (u32 i = 0; i < total_entradas; i++) {
+        entrada_ultra_t entrada;
+        int r = ultra_listar(pai, i, &entrada);
+        if (r <= 0) break;
+        if (r == 2 || strcmp(entrada.nome, nome) != 0) continue;
+        if (!ultra_ler_inode(entrada.inode, &inode)) return 0;
+        if (inode.tipo == ULTRA_DIRETORIO && inode.tamanho > 0) {
+            /* permite apenas diretorios vazios */
+            for (u32 j = 0; j < inode.tamanho / ULTRA_TAMANHO_ENTRADA; j++) {
+                entrada_ultra_t filho;
+                if (ultra_listar(entrada.inode, j, &filho) == 1) return -2;
+            }
+        }
+        if (inode.inicio && inode.blocos) liberar_sequencia(inode.inicio, inode.blocos);
+
+        u32 numero_inode = entrada.inode;
+        entrada.inode = 0;
+        entrada.tipo = 0;
+        memset(entrada.nome, 0, sizeof(entrada.nome));
+        u32 deslocamento = i * ULTRA_TAMANHO_ENTRADA;
+        u8 buffer[TAMANHO_SETOR];
+        if (!ler_bloco(dir.inicio + deslocamento / TAMANHO_SETOR, buffer)) return 0;
+        memcpy(buffer + deslocamento % TAMANHO_SETOR, &entrada, ULTRA_TAMANHO_ENTRADA);
+        gravar_bloco(dir.inicio + deslocamento / TAMANHO_SETOR, buffer);
+
+        inode.tipo = ULTRA_LIVRE;
+        inode.tamanho = 0;
+        inode.inicio = 0;
+        inode.blocos = 0;
+        ultra_gravar_inode(numero_inode, &inode);
+        return 1;
+    }
+    return 0;
+}
+
+void ultra_sincronizar(void)
+{
+    if (!montado) return;
+    gravar_superbloco();
+    cache_sincronizar();
+}
+
+const info_ultra_t *ultra_info(void)
+{
+    if (!montado) return NULL;
+    informacao.total_blocos = superbloco.total_blocos;
+    informacao.blocos_livres = superbloco.blocos_livres;
+    informacao.total_inodes = superbloco.total_inodes;
+    informacao.tamanho_bloco = superbloco.tamanho_bloco;
+    strncpy(informacao.nome, superbloco.nome, sizeof(informacao.nome) - 1);
+    u32 usados = 0;
+    for (u32 i = 2; i < superbloco.total_inodes; i++) {
+        inode_ultra_t inode;
+        if (ultra_ler_inode(i, &inode) && inode.tipo != ULTRA_LIVRE) usados++;
+    }
+    informacao.inodes_livres = superbloco.total_inodes > usados ? superbloco.total_inodes - usados : 0;
+    return &informacao;
+}
+
+int ultra_montado(void) { return montado; }
+u32 ultra_raiz(void) { return superbloco.raiz; }
+
+static int geometria_valida(const superbloco_ultra_t *sb, dispositivo_bloco_t *d)
+{
+    if (sb->magia != ULTRA_MAGIA || sb->versao != ULTRA_VERSAO) return 0;
+    if (sb->tamanho_bloco != TAMANHO_SETOR) return 0;
+    if (sb->total_blocos != d->setores) return 0;
+    if (sb->inicio_bitmap < 1 || sb->blocos_bitmap < 1) return 0;
+    if (sb->inicio_inodes < sb->inicio_bitmap + sb->blocos_bitmap) return 0;
+    if (sb->inicio_dados < sb->inicio_inodes + sb->blocos_inodes) return 0;
+    if (sb->inicio_dados >= sb->total_blocos) return 0;
+    if (sb->raiz < 1 || sb->raiz >= sb->total_inodes) return 0;
+    return 1;
+}
+
+int ultra_montar(dispositivo_bloco_t *dispositivo)
+{
+    if (!dispositivo) return 0;
+    dispositivo_ultra = dispositivo;
+    montado = 0;
+    if (!ler_bloco(0, &superbloco)) return 0;
+    if (!geometria_valida(&superbloco, dispositivo)) return 0;
+
+    informacao.total_blocos = superbloco.total_blocos;
+    informacao.blocos_livres = superbloco.blocos_livres;
+    informacao.tamanho_bloco = superbloco.tamanho_bloco;
+    informacao.total_inodes = superbloco.total_inodes;
+    strncpy(informacao.nome, superbloco.nome, sizeof(informacao.nome) - 1);
+    dica_blocos = superbloco.inicio_dados;
+    montado = 1;
+    return 1;
+}
+
+int ultra_formatar(dispositivo_bloco_t *dispositivo)
+{
+    if (!dispositivo || dispositivo->setores < 4096) return 0;
+    dispositivo_ultra = dispositivo;
+    montado = 0;
+
+    u32 total = dispositivo->setores;
+    u32 inicio_bitmap = 1;
+    u32 blocos_bitmap = 16;
+    u32 inicio_inodes = inicio_bitmap + blocos_bitmap;
+    u32 total_inodes = 1024;
+    u32 blocos_inodes = (total_inodes * ULTRA_TAMANHO_INODE + TAMANHO_SETOR - 1) / TAMANHO_SETOR;
+    u32 inicio_dados = inicio_inodes + blocos_inodes;
+    if (inicio_dados + 8 >= total) return 0;
+
+    memset(&superbloco, 0, sizeof(superbloco));
+    superbloco.magia = ULTRA_MAGIA;
+    superbloco.versao = ULTRA_VERSAO;
+    superbloco.tamanho_bloco = TAMANHO_SETOR;
+    superbloco.total_blocos = total;
+    superbloco.inicio_bitmap = inicio_bitmap;
+    superbloco.blocos_bitmap = blocos_bitmap;
+    superbloco.inicio_inodes = inicio_inodes;
+    superbloco.total_inodes = total_inodes;
+    superbloco.blocos_inodes = blocos_inodes;
+    superbloco.inicio_dados = inicio_dados;
+    superbloco.raiz = ULTRA_INODE_RAIZ;
+    superbloco.criado = timer_segundos();
+    superbloco.modificado = superbloco.criado;
+    strcpy(superbloco.nome, "Ultra");
+
+    console_printf("[ultra] formatando %s (%u setores)...\n",
+                   dispositivo->nome, total);
+
+    /* bitmap: marca superbloco, bitmap, inodes, raiz e leia-me */
+    u8 mapa[TAMANHO_SETOR];
+    u32 usados_iniciais = inicio_dados + 5;
+    for (u32 grupo = 0; grupo < blocos_bitmap; grupo++) {
+        memset(mapa, 0, sizeof(mapa));
+        for (u32 i = 0; i < TAMANHO_SETOR * 8; i++) {
+            u32 bloco = grupo * TAMANHO_SETOR * 8 + i;
+            if (bloco < usados_iniciais) mapa[i / 8] |= (u8)(1u << (i % 8));
+        }
+        gravar_bitmap(grupo, mapa);
+    }
+    informacao.blocos_livres = total - usados_iniciais;
+    informacao.total_blocos = total;
+    informacao.total_inodes = total_inodes;
+    cache_sincronizar();
+
+    /* tabela de inodes zerada, em blocos de 4 KB */
+    u8 zeros[4096];
+    memset(zeros, 0, sizeof(zeros));
+    for (u32 bloco = inicio_inodes; bloco < inicio_inodes + blocos_inodes; bloco += 8) {
+        u32 lote = blocos_inodes - (bloco - inicio_inodes);
+        if (lote > 8) lote = 8;
+        disco_escrever(dispositivo, bloco, lote, zeros);
+    }
+
+    /* dados da raiz e do arquivo de boas-vindas zerados */
+    disco_escrever(dispositivo, inicio_dados, 5, zeros);
+    cache_invalidar(dispositivo);
+
+    inode_ultra_t raiz;
+    memset(&raiz, 0, sizeof(raiz));
+    raiz.tipo = ULTRA_DIRETORIO;
+    raiz.pai = ULTRA_INODE_RAIZ;
+    raiz.inicio = inicio_dados;
+    raiz.blocos = 4;
+    raiz.criado = superbloco.criado;
+    raiz.modificado = superbloco.criado;
+    strcpy(raiz.nome, "/");
+
+    montado = 1;
+    dica_blocos = inicio_dados + 5;
+    if (!ultra_gravar_inode(ULTRA_INODE_RAIZ, &raiz)) { montado = 0; return 0; }
+    gravar_superbloco();
+
+    const char *boas_vindas =
+        "Bem-vindo ao Ultra, o sistema de arquivos do Mailos.\n"
+        "\n"
+        "O Ultra organiza o disco em blocos de 512 bytes, com bitmap de\n"
+        "blocos, tabela de inodes e arquivos de alocacao contigua.\n"
+        "Cada arquivo e diretorio possui um inode com nome, tamanho,\n"
+        "proprietario logico e datas de criacao e modificacao.\n"
+        "\n"
+        "Experimente os comandos:\n"
+        "  ls, cd, cat, escrever, mkdir, rm, df, info\n"
+        "\n"
+        "Mailos Beta v0.1 - Construcao 0.1.2026\n";
+
+    u32 arquivo;
+    if (ultra_criar(ULTRA_INODE_RAIZ, "leia-me.txt", ULTRA_ARQUIVO, &arquivo)) {
+        ultra_escrever(arquivo, 0, boas_vindas, (u32)strlen(boas_vindas));
+    }
+
+    ultra_sincronizar();
+    console_printf("[ultra] sistema de arquivos criado: %u blocos livres de %u\n",
+                   superbloco.blocos_livres, total);
+    return 1;
+}
+
+int ultra_iniciar(dispositivo_bloco_t *dispositivo)
+{
+    if (!dispositivo) return 0;
+    if (ultra_montar(dispositivo)) {
+        console_printf("[ultra] montado em %s: %u blocos, %u livres\n",
+                       dispositivo->nome, superbloco.total_blocos,
+                       superbloco.blocos_livres);
+        return 1;
+    }
+    if (ultra_formatar(dispositivo)) {
+        return ultra_montar(dispositivo);
+    }
+    console_printf("[ultra] falha ao montar ou formatar %s\n", dispositivo->nome);
+    return 0;
+}
+
+void ultra_estatisticas(void)
+{
+    const info_ultra_t *i = ultra_info();
+    if (!i) { console_printf("UltraFS nao montado.\n"); return; }
+    console_printf("UltraFS: %u blocos de %u bytes (%u KB)\n",
+                   i->total_blocos, i->tamanho_bloco,
+                   i->total_blocos * i->tamanho_bloco / 1024);
+    console_printf("  livres: %u blocos (%u KB), inodes livres: %u/%u\n",
+                   i->blocos_livres, i->blocos_livres * i->tamanho_bloco / 1024,
+                   i->inodes_livres, i->total_inodes);
+}

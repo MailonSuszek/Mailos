@@ -1,0 +1,4 @@
+MAILOS BETA v0.1 - CONSTRUCAO 0.1.2026
+Sistema operacional independente para arquitetura x86 (32 bits).
+Esta ISO utiliza El Torito em emulacao de disquete de 1.44 MB.
+O bootloader Mailos (estagios 1 e 2) carrega o nucleo diretamente.
