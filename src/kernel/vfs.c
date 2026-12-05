@@ -72,12 +72,10 @@ int vfs_iniciar(void)
 
     dispositivo_bloco_t *disco = disco_principal();
     if (!disco) {
-        console_printf("[vfs] nenhum disco disponivel.\n");
         vfs_pronto = 0;
         return 0;
     }
     if (!ultra_iniciar(disco)) {
-        console_printf("[vfs] falha no sistema de arquivos Ultra.\n");
         vfs_pronto = 0;
         return 0;
     }

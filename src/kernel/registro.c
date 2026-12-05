@@ -1,4 +1,4 @@
-/* Mailos Beta v0.1 - buffer circular de registro com espelho opcional */
+/* Mailos Beta v0.1 - buffer circular de registro (interno, sem saida na tela) */
 #include "registro.h"
 #include "printf.h"
 #include "string.h"
@@ -18,7 +18,6 @@ typedef struct {
 
 static entrada_registro_t entradas[REGISTRO_MAX];
 static u32 ultima_sequencia;
-static int espelhar = 1;
 
 static const char *nomes_nivel[] = { "INFO", "AVISO", "ERRO", "DEPURACAO" };
 
@@ -32,12 +31,6 @@ void registro_iniciar(void)
 {
     memset(entradas, 0, sizeof(entradas));
     ultima_sequencia = 0;
-    espelhar = 1;
-}
-
-void registro_espelhar(int ativo)
-{
-    espelhar = ativo;
 }
 
 void registro_texto(int nivel, const char *texto)
@@ -52,15 +45,6 @@ void registro_texto(int nivel, const char *texto)
     strncpy(e->texto, texto, REGISTRO_TEXTO - 1);
     e->texto[REGISTRO_TEXTO - 1] = 0;
     restaurar_flags(flags);
-
-    if (espelhar) {
-        u8 antiga = console_cor_atual();
-        console_cor(nivel == LOG_ERRO ? COR_ERRO :
-                    nivel == LOG_AVISO ? COR_ALERTA :
-                    nivel == LOG_DEPURACAO ? COR_CINZA_ESCURO : COR_CIANO_CLARO);
-        console_printf("[%s] %s\n", registro_nivel_nome(nivel), texto);
-        console_cor(antiga);
-    }
 }
 
 void registro_escrever(int nivel, const char *formato, ...)

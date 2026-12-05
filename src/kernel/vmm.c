@@ -7,8 +7,6 @@
 #include "pmm.h"
 #include "bootinfo.h"
 #include "string.h"
-#include "console.h"
-#include "printf.h"
 #include "io.h"
 
 extern u8 __texto_inicio[];
@@ -141,7 +139,6 @@ void vmm_iniciar(void)
     for (u32 i = 0; i < 256; i++) {
         u32 fisico_tabela = pmm_alocar_pagina();
         if (!fisico_tabela) {
-            console_printf("ERRO: sem memoria para tabelas de pagina.\n");
             return;
         }
         u32 *tabela = (u32 *)fisico_tabela;

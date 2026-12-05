@@ -27,7 +27,7 @@ static void print(const char *s) { syscall(SYS_ESCREVER, (u32)s, 0, 0); }
 static int read_line(char *buf, int max)
 {
     int n = 0;
-    print("mailos:/> ");
+    print("Mailos:/> ");
     for (;;) {
         int c = syscall(SYS_LER_TECLA, 0, 0, 0);
         if (c < 0) continue;                 /* nada na fila: tenta de novo */
@@ -44,10 +44,6 @@ static int read_line(char *buf, int max)
 __attribute__((noreturn)) __attribute__((section(".text._start")))
 void _start(void)
 {
-    print("\n=== shell de usuario (ring 3) ===\n");
-    print("Shell separado do nucleo; so fala com ele por chamadas de sistema.\n");
-    print("Sem comandos por enquanto.\n");
-
     char linha[256];
     for (;;) {
         read_line(linha, sizeof(linha));

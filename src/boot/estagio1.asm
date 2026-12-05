@@ -21,9 +21,6 @@ inicio:
     sti
     mov [0x7B00], dl                 ; unidade de boot (CD-ROM)
 
-    mov al, '1'
-    out 0xE9, al
-
     ; PVD no setor 16 -> CD_BUF
     mov eax, 16
     mov si, CD_BUF_SEG
@@ -62,8 +59,6 @@ inicio:
     jmp 0x0000:0x8000
 
 .erro:
-    mov si, msg_erro
-    call imprimir
     cli
     hlt
     jmp $
@@ -173,18 +168,6 @@ nome_igual:
     pop esi
     ret
 
-imprimir:
-    lodsb
-    test al, al
-    jz .fim
-    out 0xE9, al
-    mov ah, 0x0E
-    mov bx, 0x0007
-    int 0x10
-    jmp imprimir
-.fim:
-    ret
-
 ; DAP para int13 AH=42 (contagem fixa 1; lba alto sempre 0 em CD)
 dap:
     db 0x10, 0
@@ -196,7 +179,6 @@ dap_lba     dd 0
 
 nome_boot     db "INICIO", 0
 nome_estagio2 db "INICIO.MAI", 0
-msg_erro      db "Erro no estagio 2.", 13, 10, 0
 
 iso_lba  dd 0
 iso_n    dd 0

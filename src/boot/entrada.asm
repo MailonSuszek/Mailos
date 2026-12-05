@@ -12,8 +12,6 @@ section .text.entrada
 _start:
     cli
     cld
-    mov al, 'K'
-    out 0xE9, al
     mov esp, 0x00090000
     mov ebp, esp
 

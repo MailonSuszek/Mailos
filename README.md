@@ -1,4 +1,4 @@
-# Mailos Beta v0.1 — Construção 0.3.2026
+# Mailos Beta v0.1 — Construção 0.4.2026
 
 Sistema operacional experimental escrito do zero para **x86 de 32 bits**, com
 bootloader próprio, kernel monolítico, sistema de arquivos **UltraFS**, pilha
@@ -378,7 +378,7 @@ O shell é iniciado automaticamente. Digite `ajuda` para listar os comandos.
 | Testes | `teste`, `syscall` |
 | Controle | `limpar`, `historico`, `desligar`, `reiniciar` |
 
-O prompt mostra o diretório atual, por exemplo `mailos:/>`.
+O prompt mostra o diretório atual, por exemplo `Mailos:/>`.
 
 ---
 
@@ -387,7 +387,7 @@ O prompt mostra o diretório atual, por exemplo `mailos:/>`.
 ### Testes internos
 
 ```text
-mailos:/> teste
+Mailos:/> teste
 Executando testes internos...
   mutex: ok
   semaforo: ok
@@ -402,7 +402,7 @@ Testes concluidos.
 ### Chamadas de sistema
 
 ```text
-mailos:/> syscall
+Mailos:/> syscall
 Chamadas de sistema via int 0x80:
   pid atual: 6
   tempo ligado: 4 s
@@ -537,6 +537,6 @@ build/                   # artefatos gerados
 
 ---
 
-**Mailos Beta v0.1 — Construção 0.3.2026**
+**Mailos Beta v0.1 — Construção 0.4.2026**
 
 Sistema operacional independente para x86 de 32 bits.

@@ -515,9 +515,6 @@ int ultra_formatar(dispositivo_bloco_t *dispositivo)
     superbloco.modificado = superbloco.criado;
     strcpy(superbloco.nome, "Ultra");
 
-    console_printf("[ultra] formatando %s (%u setores)...\n",
-                   dispositivo->nome, total);
-
     /* bitmap: marca superbloco, bitmap, inodes, raiz e leia-me */
     u8 mapa[TAMANHO_SETOR];
     u32 usados_iniciais = inicio_dados + 5;
@@ -573,7 +570,7 @@ int ultra_formatar(dispositivo_bloco_t *dispositivo)
         "Experimente os comandos:\n"
         "  ls, cd, cat, escrever, mkdir, rm, df, info\n"
         "\n"
-        "Mailos Beta v0.1 - Construcao 0.3.2026\n";
+        "Mailos Beta v0.1 - Construcao 0.4.2026\n";
 
     u32 arquivo;
     if (ultra_criar(ULTRA_INODE_RAIZ, "leia-me.txt", ULTRA_ARQUIVO, &arquivo)) {
@@ -581,8 +578,6 @@ int ultra_formatar(dispositivo_bloco_t *dispositivo)
     }
 
     ultra_sincronizar();
-    console_printf("[ultra] sistema de arquivos criado: %u blocos livres de %u\n",
-                   superbloco.blocos_livres, total);
     return 1;
 }
 
@@ -590,15 +585,11 @@ int ultra_iniciar(dispositivo_bloco_t *dispositivo)
 {
     if (!dispositivo) return 0;
     if (ultra_montar(dispositivo)) {
-        console_printf("[ultra] montado em %s: %u blocos, %u livres\n",
-                       dispositivo->nome, superbloco.total_blocos,
-                       superbloco.blocos_livres);
         return 1;
     }
     if (ultra_formatar(dispositivo)) {
         return ultra_montar(dispositivo);
     }
-    console_printf("[ultra] falha ao montar ou formatar %s\n", dispositivo->nome);
     return 0;
 }
 

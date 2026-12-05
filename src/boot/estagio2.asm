@@ -30,11 +30,6 @@ inicio:
     mov dl, [0x7B00]
     mov [unidade_boot], dl
 
-    mov al, '2'
-    out 0xE9, al
-    mov si, msg_estagio2
-    call imprimir
-
     call habilitar_a20
     call obter_mapa_memoria
     call carregar_nucleo
@@ -47,22 +42,10 @@ inicio:
     hlt
     jmp .halt
 
-imprimir:
-    lodsb
-    test al, al
-    jz .fim
-    out 0xE9, al
-    mov ah, 0x0E
-    mov bx, 0x0007
-    int 0x10
-    jmp imprimir
-.fim:
-    ret
-
-imprimir_erro:
-    mov si, msg_erro
-    call imprimir
-    jmp $
+falha_boot:
+    cli
+    hlt
+    jmp falha_boot
 
 habilitar_a20:
     mov ax, 0x2401
@@ -257,17 +240,17 @@ carregar_nucleo:
     mov si, CD_BUF_SEG
     xor di, di
     call cd_ler_setor
-    jc imprimir_erro
+    jc falha_boot
     ; registro do diretorio raiz no PVD+156
     mov eax, [CD_BUF + 156 + 2]      ; LBA do diretorio raiz
     mov ecx, [CD_BUF + 156 + 10]     ; tamanho do diretorio raiz
     mov esi, nome_boot
     call iso9660_buscar
-    jc imprimir_erro
+    jc falha_boot
     ; eax=LBA de /NUCLEO, ecx=tamanho -> procura MAILOS.KRN dentro
     mov esi, nome_kernel
     call iso9660_buscar
-    jc imprimir_erro
+    jc falha_boot
     ; eax=LBA do nucleo, ecx=tamanho em bytes -> setores de 2048
     add ecx, CD_SETOR - 1
     shr ecx, 11
@@ -282,17 +265,13 @@ carregar_nucleo:
     xor di, di
     call cd_ler_setor
     jnc .proximo
-    jmp imprimir_erro
+    jmp falha_boot
 .proximo:
     add word [k_dest_seg], CD_SETOR / 16     ; +2048 bytes
     inc dword [k_nucleo_lba]
     dec dword [k_restantes]
-    mov al, '.'
-    out 0xE9, al
     jmp .ler_setor
 .ok:
-    mov si, msg_ok
-    call imprimir
     ret
 
 ; ---------------------------------------------------------------------------
@@ -460,6 +439,3 @@ nome_kernel    db "MAILOS.KRN", 0
 
 ; modos Bochs VBE (QEMU) e modos VBE padrao, todos 32 bpp
 modos_video    dw 0x0144, 0x0143, 0x0142, 0x0118, 0x0112, 0
-msg_estagio2   db 13, 10, "Mailos: estagio 2", 13, 10, 0
-msg_ok         db " OK", 13, 10, 0
-msg_erro       db 13, 10, "Falha ao carregar o nucleo.", 13, 10, 0

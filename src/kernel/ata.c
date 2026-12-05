@@ -5,8 +5,6 @@
 #include "disco.h"
 #include "io.h"
 #include "string.h"
-#include "console.h"
-#include "printf.h"
 
 #define ATA_REG_DADOS  0
 #define ATA_REG_ERRO   1
@@ -163,8 +161,6 @@ static void registrar_disco(const barramento_ata_t *b, int unidade, const u16 *i
 
     disco_registrar(&d->bloco);
     ata_disponivel = 1;
-    console_printf("[ata] %s: %u setores (%u MB) %s\n",
-                   d->bloco.nome, setores, setores / 2048, d->bloco.modelo);
 }
 
 static void varrer_barramento(u16 base, u16 controle, int irq)
@@ -186,7 +182,6 @@ void ata_iniciar(void)
     ata_disponivel = 0;
     varrer_barramento(ATA_PRIMARIO, 0x3F6, 14);
     varrer_barramento(ATA_SECUNDARIO, 0x376, 15);
-    if (!ata_disponivel) console_printf("[ata] nenhum disco ATA encontrado.\n");
 }
 
 int ata_presente(void) { return ata_disponivel; }
