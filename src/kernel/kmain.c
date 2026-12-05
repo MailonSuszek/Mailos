@@ -36,7 +36,7 @@ void kmain(void)
     registro_iniciar();
 
     console_cor(COR_TITULO);
-    console_printf("Mailos Beta v0.1 - Construcao 0.2.2026\n");
+    console_printf("Mailos Beta v0.1 - Construcao 0.3.2026\n");
     console_cor(COR_PADRAO);
     console_printf("Nucleo de 32 bits carregado pelo bootloader Mailos.\n");
 
@@ -56,10 +56,10 @@ void kmain(void)
     console_printf("Memoria fisica: %u MB, %u MB livres\n",
                    (u32)(memoria_total >> 20), paginas_livres * 4 / 1024);
     if (video_ativo()) {
-        console_printf("Video: framebuffer VBE %ux%u, 32 bpp\n",
+        console_printf("Video: modo de video framebuffer VBE %ux%u, 32 bpp\n",
                        video_largura(), video_altura());
     } else {
-        console_printf("Video: modo texto VGA 80x25\n");
+        console_printf("Video: modo de video framebuffer VBE (aguardando inicializacao)\n");
     }
 
     gdt_iniciar();

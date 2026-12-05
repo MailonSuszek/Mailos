@@ -1,4 +1,4 @@
-# Mailos Beta v0.1 — Construção 0.2.2026
+# Mailos Beta v0.1 — Construção 0.3.2026
 
 Sistema operacional experimental escrito do zero para **x86 de 32 bits**, com
 bootloader próprio, kernel monolítico, sistema de arquivos **UltraFS**, pilha
@@ -332,8 +332,9 @@ dispositivos conectados.
 
 ## Vídeo, entrada e energia
 
-- Console gráfico VBE 1024×768×32, com fonte 8×16 contendo acentos do
-  português; fallback para texto VGA 80×25.
+- Modo de vídeo via framebuffer VBE (32 bpp, sempre iniciado em vídeo, sem
+  modo texto), com fonte bitmap 8×16 (`src/fonts/mailos-12x24.fnt`) contendo
+  acentos do português.
 - Todo o console também é espelhado na serial (`ttyS0`, 115200 baud).
 - Teclado PS/2 com layout ABNT2 simplificado, setas, Backspace, Delete, Enter,
   F1–F12 e histórico com setas.
@@ -477,6 +478,8 @@ Mailos/Desenvolvimento/
 │   │   ├── estagio1.asm     # setor de boot (512 bytes)
 │   │   ├── estagio2.asm     # carrega o kernel e configura VBE/E820
 │   │   └── entrada.asm      # entrada em modo protegido
+│   ├── fonts/
+│   │   └── mailos-12x24.fnt  # fonte bitmap 12x24 usada pelo modo de vídeo
 │   ├── include/             # cabeçalhos do kernel
 │   └── kernel/
 │       ├── kmain.c          # inicialização geral
@@ -495,7 +498,7 @@ Mailos/Desenvolvimento/
 │       ├── usb.c            # UHCI/OHCI/EHCI/xHCI
 │       ├── rede.c           # e1000 e pilha TCP/IP
 │       ├── console.c        # console gráfico/serial
-│       ├── video.c          # VBE e framebuffer
+│       ├── video.c          # VBE/framebuffer (modo de vídeo) + renderização de fonte
 │       ├── teclado.c        # teclado PS/2
 │       ├── mouse.c          # mouse PS/2
 │       ├── serial.c         # porta serial
@@ -534,6 +537,6 @@ build/                   # artefatos gerados
 
 ---
 
-**Mailos Beta v0.1 — Construção 0.2.2026**
+**Mailos Beta v0.1 — Construção 0.3.2026**
 
 Sistema operacional independente para x86 de 32 bits.

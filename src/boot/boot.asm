@@ -1,5 +1,5 @@
 ; ============================================================================
-; Mailos Beta v0.1 - Construcao 0.2.2026
+; Mailos Beta v0.1 - Construcao 0.3.2026
 ; Bootloader de primeiro estagio (16 bits reais)
 ; Carregado pelo El Torito em emulacao de disquete de 1.44 MB.
 ; Carrega o nucleo cru a partir do setor 1 para 0x00010000.
@@ -41,7 +41,7 @@ inicio:
     jmp .halt
 
 ; ---------------------------------------------------------------------------
-; Impressao em modo texto usando a BIOS
+; Impressao de mensagens durante o boot (BIOS int 10h)
 ; ---------------------------------------------------------------------------
 imprimir:
     lodsb
@@ -166,7 +166,8 @@ carregar_nucleo:
     ret
 
 ; ---------------------------------------------------------------------------
-; Video VBE 1024x768x32; se falhar, permanece em modo texto 80x25
+; Video VBE (modo de video) - sempre inicia em modo grafico, sem fallback texto.
+; Tenta modos 32bpp com framebuffer linear (melhor para pior).
 ; Estrutura em 0x6000:
 ;   +0  "VID1"
 ;   +4  endereco linear do framebuffer
@@ -179,15 +180,13 @@ carregar_nucleo:
 configurar_video:
     mov dword [VIDEO_INFO], 0x44495631
     mov byte [VIDEO_INFO + 15], 0
-    mov ax, 0x0003
-    int 0x10
 
-    ; tenta 1024x768x32 e depois 640x480x32
+    ; tenta modos VBE 32bpp (video) - nunca cai para modo texto
     mov si, modos_video
 .tentar:
     lodsw
     test ax, ax
-    jz .texto
+    jz .fim
     mov cx, ax
     push si
     mov ax, 0x4F01
@@ -216,10 +215,10 @@ configurar_video:
     mov di, 0x5700
     int 0x10
     cmp ax, 0x004F
-    jne .texto
+    jne .tentar
     mov eax, [0x5700 + 40]
     test eax, eax
-    jz .texto
+    jz .tentar
     mov [VIDEO_INFO + 4], eax
     mov ax, [0x5700 + 18]
     mov [VIDEO_INFO + 8], ax
@@ -231,9 +230,7 @@ configurar_video:
     mov [VIDEO_INFO + 14], al
     mov byte [VIDEO_INFO + 15], 1
     ret
-.texto:
-    mov ax, 0x0003
-    int 0x10
+.fim:
     ret
 
 ; ---------------------------------------------------------------------------
@@ -274,8 +271,9 @@ unidade_boot db 0
 tentativas   db 0
 lba          dd 0
 restantes    dw 0
-modos_video  dw 0x0118, 0x0112, 0
-msg_inicio   db 13, 10, "Mailos Beta v0.1 - Construcao 0.2.2026", 13, 10, "Carregando nucleo...", 0
+; modos VBE 32bpp (ordem de preferencia): 1280x1024, 1024x768, 800x600, 640x480
+modos_video  dw 0x011B, 0x0118, 0x0115, 0x0112, 0
+msg_inicio   db 13, 10, "Mailos Beta v0.1 - Construcao 0.3.2026", 13, 10, "Carregando nucleo...", 0
 msg_ponto    db ".", 0
 msg_ok       db " OK", 13, 10, 0
 msg_erro     db 13, 10, "Falha ao carregar o nucleo do disco.", 13, 10, 0

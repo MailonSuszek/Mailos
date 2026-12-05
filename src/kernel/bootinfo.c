@@ -82,6 +82,6 @@ void bootinfo_imprimir(void)
                        informacao_video.largura, informacao_video.altura,
                        informacao_video.bpp, informacao_video.framebuffer);
     } else {
-        console_printf("Video: modo texto VGA 80x25\n");
+        console_printf("Video: framebuffer VBE nao detectado\n");
     }
 }

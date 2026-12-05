@@ -1,13 +1,16 @@
 /* Mailos Beta v0.1 - saida grafica VBE 32 bpp
- * Fonte 8x16 embutida, paleta de 16 cores e rolagem por bloco de linhas.
+ * Renderizacao de texto em modo de video (framebuffer VBE) usando fonte
+ * bitmap 16x32 carregada do arquivo src/fonts/mailos-16x32.fnt (embutido).
  */
 #include "video.h"
 #include "bootinfo.h"
-#include "fonte8x16.h"
 #include "string.h"
 
-#define LARGURA_CARACTERE 8
-#define ALTURA_CARACTERE 16
+/* Fonte 12x24 (256 glifos x 48 bytes: 24 linhas x 2 bytes) embutida (fonte.asm). */
+extern const u8 fonte_mailos_12x24[256 * 24 * 2];
+
+#define LARGURA_CARACTERE 12
+#define ALTURA_CARACTERE  24
 
 static u8 *framebuffer;
 static u32 largura;
@@ -75,11 +78,12 @@ void video_celula(u32 coluna, u32 linha, u8 caractere, u8 atributo)
     u32 bg = paleta[(atributo >> 4) & 0x0F];
     u32 x = coluna * LARGURA_CARACTERE;
     u32 y = linha * ALTURA_CARACTERE;
+    const u8 *glifo = &fonte_mailos_12x24[(u32)caractere * 24 * 2];
     for (u32 l = 0; l < ALTURA_CARACTERE; l++) {
-        u8 bits = fonte8x16[caractere][l];
+        u16 bits = ((u16)glifo[l * 2] << 8) | glifo[l * 2 + 1];
         u32 *p = (u32 *)(framebuffer + (y + l) * pitch + x * 4);
         for (u32 c = 0; c < LARGURA_CARACTERE; c++) {
-            p[c] = (bits & (0x80u >> c)) ? fg : bg;
+            p[c] = (bits & (0x8000u >> c)) ? fg : bg;
         }
     }
 }
@@ -87,9 +91,7 @@ void video_celula(u32 coluna, u32 linha, u8 caractere, u8 atributo)
 void video_limpar(u8 atributo)
 {
     if (!ativo) return;
-    u32 fg = paleta[atributo & 0x0F];
     u32 bg = paleta[(atributo >> 4) & 0x0F];
-    (void)fg;
     for (u32 y = 0; y < altura; y++) {
         u32 *p = (u32 *)(framebuffer + y * pitch);
         for (u32 x = 0; x < largura; x++) p[x] = bg;
@@ -134,11 +136,12 @@ void video_texto(u32 x, u32 y, const char *texto, u32 rgb, u32 fundo)
         if (c == '\n') { coluna = x; linha += ALTURA_CARACTERE; continue; }
         if (coluna + LARGURA_CARACTERE > largura) { coluna = x; linha += ALTURA_CARACTERE; }
         if (linha + ALTURA_CARACTERE > altura) break;
+        const u8 *glifo = &fonte_mailos_12x24[(u32)c * 24 * 2];
         for (u32 l = 0; l < ALTURA_CARACTERE; l++) {
-            u8 bits = fonte8x16[c][l];
+            u16 bits = ((u16)glifo[l * 2] << 8) | glifo[l * 2 + 1];
             u32 *p = (u32 *)(framebuffer + (linha + l) * pitch + coluna * 4);
             for (u32 c2 = 0; c2 < LARGURA_CARACTERE; c2++) {
-                p[c2] = (bits & (0x80u >> c2)) ? rgb : fundo;
+                p[c2] = (bits & (0x8000u >> c2)) ? rgb : fundo;
             }
         }
         coluna += LARGURA_CARACTERE;

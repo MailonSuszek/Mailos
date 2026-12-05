@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================================
-# Mailos Beta v0.1 - Construcao 0.2.2026
+# Mailos Beta v0.1 - Construcao 0.3.2026
 # Compila o nucleo, cria a imagem de disquete, gera a ISO com genisoimage e
 # executa o QEMU com a ISO.
 #
@@ -37,7 +37,7 @@ for ferramenta in gcc ld nasm objcopy genisoimage qemu-system-i386; do
 done
 
 echo "=============================================================="
-echo " Mailos Beta v0.1 - Construcao 0.2.2026"
+echo " Mailos Beta v0.1 - Construcao 0.3.2026"
 echo "=============================================================="
 
 rm -rf build/obj build/iso
@@ -93,21 +93,26 @@ fi
 
 echo "[5/6] Gerando ISO com genisoimage (cada arquivo separado, sem imagem dentro)..."
 # cada arquivo separado em sua pasta; nenhuma .img dentro da ISO
+mkdir -p build/iso/fontes
 cp build/inimin.mai build/iso/inicio/inimin.mai
 cp build/inicio.mai build/iso/inicio/inicio.mai
 cp build/mailos.krn build/iso/nucleo/mailos.krn
 cp build/shell.usr build/iso/usr/shell.usr
+cp src/fonts/mailos-12x24.fnt build/iso/fontes/mailos-12x24.fnt
 cat > build/iso/docs/LEIAME.TXT <<'EOF'
-MAILOS BETA v0.1 - CONSTRUCAO 0.2.2026
+MAILOS BETA v0.1 - CONSTRUCAO 0.3.2026
 Sistema operacional independente para arquitetura x86 (32 bits).
 ISO inicializavel (El Torito sem emulacao) lendo arquivos do CD-ROM.
 Layout (cada arquivo separado, sem imagens .img):
-  inicio/inimin.mai  estagio 1 (arquivo de boot El Torito no-emulation)
-  inicio/inicio.mai  estagio 2 (lido do CD-ROM pelo estagio 1)
-  nucleo/mailos.krn  nucleo do sistema (lido do CD-ROM pelo estagio 2)
-  usr/shell.usr      shell de usuario ring 3 (lido pelo estagio 2; separado do nucleo)
-  docs/LEIAME.TXT    este arquivo
+  inicio/inimin.mai        estagio 1 (arquivo de boot El Torito no-emulation)
+  inicio/inicio.mai        estagio 2 (lido do CD-ROM pelo estagio 1)
+  nucleo/mailos.krn        nucleo do sistema (lido do CD-ROM pelo estagio 2)
+  usr/shell.usr            shell de usuario ring 3 (lido pelo estagio 2; separado do nucleo)
+  fontes/mailos-12x24.fnt  fonte bitmap 12x24 usada no modo de video
+  docs/LEIAME.TXT          este arquivo
 O bootloader Mailos carrega os arquivos diretamente do CD-ROM (ISO9660).
+A interface inicia sempre em modo de video (framebuffer VBE), sem modo texto,
+e exibe os textos com a fonte bitmap .fnt.
 EOF
 genisoimage -quiet -R -J -V "MAILOS_BETA_0_2" \
     -b inicio/inimin.mai -no-emul-boot -boot-load-size 1 \
