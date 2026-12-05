@@ -6,7 +6,7 @@
  * Este binario, sozinho, ainda apenas avisa e sai: nesta construcao nao
  * ha exec de programas de usuario, entao quem le e aplica o pacote .auto
  * e o comando "atualizar" do shell, com o servico no kernel
- * (vfs_listar_pacotes/vfs_aplicar_pacote). O pacote 0_7_2026_<letra>.auto
+ * (vfs_listar_pacotes/vfs_aplicar_pacote). O pacote 0_8_2026_<letra>.auto
  * (tar com manifesto.txt, nucleo, shell, este gerenciador e os demais
  * arquivos do sistema) e gerado a cada compilacao para esse comando.
  */

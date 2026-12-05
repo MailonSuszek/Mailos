@@ -1,4 +1,4 @@
-# Mailos Beta v0.1 — Construção 0.7.2026
+# Mailos Beta v0.1 — Construção 0.8.2026
 
 Sistema operacional experimental escrito do zero para **x86 de 32 bits**, com
 bootloader próprio, kernel monolítico, sistema de arquivos **UltraFS**, pilha
@@ -26,7 +26,7 @@ arquivos, as mensagens e a interface estão em português.
 | Arquivos | VFS + UltraFS com inodes, diretórios e dispositivos em `/dev` |
 | Discos | ATA PIO, SATA AHCI e NVMe por polling/DMA |
 | Rede | Intel e1000, ARP, IPv4, ICMP, UDP e TCP |
-| Atualização | Pacote `0_7_2026_<letra>.auto` a cada compilação; `atualizar` lista e aplica só no sistema do disco (a ISO carrega o pacote apenas para distribuição) |
+| Atualização | Pacote `0_8_2026_<letra>.auto` a cada compilação; `atualizar` lista e aplica só no sistema do disco (a ISO carrega o pacote apenas para distribuição) |
 | Entrada | Teclado e mouse PS/2, serial e framebuffer VBE |
 | USB | Detecção e inicialização de UHCI, OHCI, EHCI e xHCI |
 | Energia | ACPI com fallback para os métodos do QEMU |
@@ -517,7 +517,7 @@ A pasta **`atualização/`** aparece no projeto, na ISO e no disco:
 
 - **No projeto** (`Mailos/Desenvolvimento/atualização/`): `gerenciador.c`
   (código-fonte do gerenciador), `contador.txt` (conta as compilações) e os
-  pacotes gerados (`0_7_2026_a.auto`, `0_7_2026_b.auto`, ...);
+  pacotes gerados (`0_8_2026_a.auto`, `0_8_2026_a.auto`, ...);
 - **Na ISO** (`atualização/`): o pacote da compilação atual, apenas como
   distribuição (o boot pela ISO não aplica atualização);
 - **No disco Ultra**, na pasta `/atualização/`, gravados pelo comando
@@ -530,7 +530,7 @@ desconhecido"), e o `sobre` mostra sempre
 "nunca recebeu atualização". O pacote da ISO chega ao disco pelo comando
 `instalar`, e a atualização em si é aplicada pelo sistema iniciado do disco.
 
-Cada compilação gera um pacote novo `0_7_2026_<letra>.auto` — a letra vem
+Cada compilação gera um pacote novo `0_8_2026_<letra>.auto` — a letra vem
 do contador (`a`, `b`, `c`, ..., `z`, `aa`, ...) e avança sempre dentro da
 mesma construção, então nunca sobrescreve o pacote da compilação anterior
 no projeto. **Quando a construção muda** (a base do nome em `compilar.sh`),
@@ -559,9 +559,9 @@ chamado pelo shell. O fluxo é:
 ```text
 Mailos:/> atualizar
 Pacotes de atualizacao disponiveis:
-1 - 0_7_2026_e.auto (113152 bytes)
+1 - 0_8_2026_a.auto (113152 bytes)
 Qual pacote deseja instalar? (numero + Enter, ou Enter para cancelar): 1
-Instalando 0_7_2026_e.auto ...
+Instalando 0_8_2026_a.auto ...
 Pacote instalado com sucesso.
 Reiniciar agora? Digite s e aperte Enter para reiniciar, ou Enter para sair sem reiniciar:
 ```
@@ -667,7 +667,7 @@ comando de shell para USB).
 ```text
 Mailos/Desenvolvimento/
 ├── compilar.sh              # build, ISO, disco e QEMU
-├── atualização/             # gerenciador.c, contador.txt, construcao.txt e pacotes 0_7_2026_<letra>.auto
+├── atualização/             # gerenciador.c, contador.txt, construcao.txt e pacotes 0_8_2026_<letra>.auto
 ├── .vscode/tasks.json       # tarefas do VS Code (Ctrl+Shift+B)
 ├── disco.img                # disco de 16 MB (criado vazio se não existir; o build nunca o apaga)
 ├── src/
@@ -753,6 +753,6 @@ Mailos/Desenvolvimento/
 
 ---
 
-**Mailos Beta v0.1 — Construção 0.7.2026**
+**Mailos Beta v0.1 — Construção 0.8.2026**
 
 Sistema operacional independente para x86 de 32 bits.

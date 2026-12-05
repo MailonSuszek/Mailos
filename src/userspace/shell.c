@@ -18,17 +18,19 @@ typedef unsigned int u32;
 typedef unsigned char u8;
 
 /* numeros de chamada de sistema (espelham src/include/syscall.h) */
-#define SYS_ESCREVER            1
-#define SYS_LER_TECLA           13
-#define SYS_LISTAR_DISCOS       27
-#define SYS_FORMATAR_DISCO      28
-#define SYS_INSTALAR_SISTEMA    29
-#define SYS_DISCO_ULTRA_MONTADO 30
-#define SYS_REINICIAR           19
-#define SYS_REDE_INFO           31
-#define SYS_LISTAR_ATUALIZACOES 32
-#define SYS_APLICAR_ATUALIZACAO 33
-#define SYS_SOBRE               34
+#define SYS_ESCREVER                  1
+#define SYS_LER_TECLA                 13
+#define SYS_LISTAR_DISCOS             27
+#define SYS_FORMATAR_DISCO            28
+#define SYS_INSTALAR_SISTEMA          29
+#define SYS_DISCO_ULTRA_MONTADO       30
+#define SYS_REINICIAR                 19
+#define SYS_REDE_INFO                 31
+#define SYS_LISTAR_ATUALIZACOES       32
+#define SYS_APLICAR_ATUALIZACAO       33
+#define SYS_SOBRE                      34
+#define SYS_GITHUB_BAIXAR_ATUALIZACAO  35
+#define SYS_GITHUB_LISTAR_ATUALIZACOES 36
 
 /* espelho de info_disco_t (src/include/disco.h): layout identico */
 typedef struct {
@@ -340,23 +342,24 @@ static int analisar_numero(const char *texto)
 static void comando_atualizar(void)
 {
     pacote_atualizacao_t pacotes[ATUALIZACOES_MAXIMO];
-    int total = syscall(SYS_LISTAR_ATUALIZACOES, (u32)pacotes,
-                        ATUALIZACOES_MAXIMO, 0);
-    if (total == -2) {
-        print("Atualizacao so pelo disco: inicie o sistema instalado no disco.\n");
-        return;
-    }
+
+    print("Buscando atualizacoes no GitHub (MailonSuszek/Mailos)...\n");
+    int total = syscall(SYS_GITHUB_LISTAR_ATUALIZACOES, 0, (u32)pacotes,
+                        ATUALIZACOES_MAXIMO);
     if (total < 0) {
-        print("Atualizacoes indisponiveis (nenhum disco montado).\n");
-        print("Rode formatar disco <nome> e instalar primeiro.\n");
+        print("Nao foi possivel buscar atualizacoes no GitHub (erro ");
+        if (total < 0) { print("-"); print_numero((u32)(-total)); }
+        else print_numero((u32)total);
+        print(").\n");
+        print("Verifique: rede/DNS, internet do host (QEMU slirp) e se existe release .auto.\n");
         return;
     }
     if (!total) {
-        print("Nenhum pacote de atualizacao encontrado em /atualizacao.\n");
-        print("Rode instalar primeiro para copiar o pacote desta compilacao para o disco.\n");
+        print("Nenhum pacote de atualizacao encontrado nos Releases do GitHub.\n");
         return;
     }
-    print("Pacotes de atualizacao disponiveis:\n");
+
+    print("Pacotes de atualizacao disponiveis (GitHub Releases):\n");
     int i;
     for (i = 0; i < total; i++) {
         print_numero((u32)(i + 1));
@@ -367,6 +370,7 @@ static void comando_atualizar(void)
         print(" bytes)");
         print("\n");
     }
+
     char resposta[32];
     print("Qual pacote deseja instalar? (numero + Enter, ou Enter para cancelar): ");
     ler_linha(resposta, sizeof(resposta), 0);
@@ -379,14 +383,37 @@ static void comando_atualizar(void)
         print("Numero invalido. Atualizacao cancelada.\n");
         return;
     }
-    print("Instalando ");
+
+    char nome_salvo[64];
+    for (i = 0; i < 64; i++) nome_salvo[i] = 0;
+    print("Baixando ");
     print(pacotes[numero - 1].nome);
     print(" ...\n");
-    int r = syscall(SYS_APLICAR_ATUALIZACAO,
-                    (u32)pacotes[numero - 1].nome, 0, 0);
+    int rb = syscall(SYS_GITHUB_BAIXAR_ATUALIZACAO, 0,
+                     (u32)pacotes[numero - 1].nome, (u32)nome_salvo);
+    if (rb != 0) {
+        print("Falha ao baixar o pacote (erro ");
+        if (rb < 0) { print("-"); print_numero((u32)(-rb)); }
+        else print_numero((u32)rb);
+        print(").\n");
+        return;
+    }
+    if (!nome_salvo[0]) {
+        /* usa o nome escolhido se o kernel nao preencheu */
+        int k;
+        for (k = 0; pacotes[numero - 1].nome[k] && k < 63; k++)
+            nome_salvo[k] = pacotes[numero - 1].nome[k];
+        nome_salvo[k] = 0;
+    }
+
+    print("Instalando ");
+    print(nome_salvo);
+    print(" ...\n");
+    int r = syscall(SYS_APLICAR_ATUALIZACAO, (u32)nome_salvo, 0, 0);
     if (r != 0) {
         print("Falha ao instalar o pacote (erro ");
-        print_numero((u32)(-r));
+        if (r < 0) { print("-"); print_numero((u32)(-r)); }
+        else print_numero((u32)r);
         print(").\n");
         return;
     }
@@ -423,13 +450,16 @@ static void comando_sobre(void)
 
 static void comando_ajuda(int mostrar_atualizar)
 {
+    /* mostrar_atualizar == 1 quando iniciado pelo disco */
     print("Comandos disponiveis:\n");
-    print("  discos                  lista os discos disponiveis, com nome\n");
-    print("  formatar disco <nome>   formata o disco em Ultra (vazio, sem arquivos)\n");
-    print("  instalar                instala o sistema no disco Ultra (pede confirmacao)\n");
+    if (!mostrar_atualizar) {
+        print("  discos                  lista os discos disponiveis, com nome\n");
+        print("  formatar disco <nome>   formata o disco em Ultra (vazio, sem arquivos)\n");
+        print("  instalar                instala o sistema no disco Ultra (pede confirmacao)\n");
+    }
     print("  rede                    mostra MAC, IP, gateway e contadores da rede\n");
     if (mostrar_atualizar)
-        print("  atualizar               lista os pacotes e instala o numero escolhido\n");
+        print("  atualizar               lista os pacotes no GitHub Releases e instala o escolhido\n");
     print("  sobre                   mostra informacoes do sistema e a ultima atualizacao\n");
     print("  ajuda                   mostra esta lista\n");
 }
@@ -452,9 +482,9 @@ void _start(void)
         extrair_palavra(linha, 1, palavra2, sizeof(palavra2));
         if (!palavra1[0]) continue;
 
-        if (texto_igual(palavra1, "discos")) {
+        if (origem_iso && texto_igual(palavra1, "discos")) {
             comando_discos();
-        } else if (texto_igual(palavra1, "formatar")) {
+        } else if (origem_iso && texto_igual(palavra1, "formatar")) {
             extrair_palavra(linha, 1, palavra2, sizeof(palavra2));
             if (texto_igual(palavra2, "disco")) {
                 extrair_palavra(linha, 2, palavra3, sizeof(palavra3));
@@ -462,7 +492,7 @@ void _start(void)
             } else {
                 comando_formatar(palavra2);
             }
-        } else if (texto_igual(palavra1, "instalar")) {
+        } else if (origem_iso && texto_igual(palavra1, "instalar")) {
             comando_instalar();
         } else if (texto_igual(palavra1, "rede")) {
             comando_rede();

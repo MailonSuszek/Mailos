@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================================
-# Mailos Beta v0.1 - Construcao 0.7.2026
+# Mailos Beta v0.1 - Construcao 0.8.2026
 # Compila o nucleo, cria a imagem de disquete, gera a ISO com genisoimage e
 # executa o QEMU com a ISO.
 #
@@ -37,14 +37,14 @@ for ferramenta in gcc ld nasm objcopy genisoimage qemu-system-i386 tar; do
 done
 
 echo "=============================================================="
-echo " Mailos Beta v0.1 - Construcao 0.7.2026"
+echo " Mailos Beta v0.1 - Construcao 0.8.2026"
 echo "=============================================================="
 
 rm -rf build/obj build/iso build/pacote_tmp
-mkdir -p build/obj build/iso/iso build/iso/nucleo build/iso/usr build/iso/docs build/iso/disco "build/iso/atualização"
+mkdir -p build/obj build/iso/iso build/iso/nucleo build/iso/usr build/iso/docs build/iso/disco
 
 # --- pacote de atualizacao: a letra do sufixo avanca a cada compilacao ---
-# 0_7_2026_a.auto, 0_7_2026_b.auto, ..., 0_7_2026_z.auto, 0_7_2026_aa.auto...
+# 0_8_2026_a.auto, 0_8_2026_a.auto, ..., 0_8_2026_a.auto, 0_8_2026_a.auto...
 # O contador fica em atualização/contador.txt (pasta do projeto); cada
 # compilacao gera um pacote novo la e, via o comando "instalar" dentro do
 # Mailos, tambem no disco Ultra. A iso carrega o pacote apenas como
@@ -53,7 +53,7 @@ mkdir -p build/obj build/iso/iso build/iso/nucleo build/iso/usr build/iso/docs b
 # o ultimo valor usado fica em atualização/construcao.txt e, se for outro,
 # o contador e zerado automaticamente.
 mkdir -p "atualização"
-CONSTRUCAO_PACOTE="0_7_2026"
+CONSTRUCAO_PACOTE="0_8_2026"
 CONTADOR_ARQ="atualização/contador.txt"
 CONSTRUCAO_ARQ="atualização/construcao.txt"
 CONTADOR=0
@@ -81,7 +81,7 @@ printf %s "$PACOTE" > build/pacote_nome.txt
 cat > build/pacote_manifesto.txt <<EOF
 MAILOS BETA v0.1 - PACOTE DE ATUALIZACAO
 pacote: $PACOTE
-versao: 0.7.2026
+versao: 0.8.2026
 data da compilacao: $(date +%Y-%m-%d)
 conteudo:
   manifesto.txt
@@ -174,10 +174,9 @@ cp build/shell.usr build/iso/usr/shell.usr
 cp build/inimin.disk build/iso/disco/inimin.disk
 cp build/inicio.disk build/iso/disco/inicio.disk
 cp src/fonts/mailos-12x24.fnt build/iso/fontes/mailos-12x24.fnt
-# pacote de atualizacao (.auto): tar ustar com tudo para o gerenciador usar
-# na pasta do projeto (atualização/) e, via o comando "instalar" dentro do
-# Mailos, no disco Ultra (ver vfs.c). A copia na ISO e so distribuicao:
-# o boot pela ISO nao aplica atualizacao.
+# pacote de atualizacao (.auto): tar ustar com tudo para o gerenciador usar.
+# Gerado na pasta do projeto (atualização/) para publicar no GitHub Releases.
+# O pacote NAO entra na ISO: o comando "atualizar" (no disco) baixa do GitHub.
 mkdir -p build/pacote_tmp/nucleo build/pacote_tmp/usr build/pacote_tmp/fontes \
          build/pacote_tmp/disco "build/pacote_tmp/atualização"
 cp build/pacote_manifesto.txt build/pacote_tmp/manifesto.txt
@@ -191,10 +190,9 @@ tar --format=ustar --owner=0 --group=0 --numeric-owner --mode='0644' --mtime='19
     -cf "atualização/$PACOTE" -C build/pacote_tmp \
     manifesto.txt nucleo/mailos.krn usr/shell.usr "atualização/gere.atua" \
     fontes/mailos-12x24.fnt disco/inimin.disk disco/inicio.disk
-cp "atualização/$PACOTE" "build/iso/atualização/$PACOTE"
-echo "      pacote: atualização/$PACOTE ($(stat -c %s "atualização/$PACOTE") bytes, tar)"
+echo "      pacote: atualização/$PACOTE ($(stat -c %s "atualização/$PACOTE") bytes, tar) [nao vai na ISO]"
 cat > build/iso/docs/LEIAME.TXT <<'EOF'
-MAILOS BETA v0.1 - CONSTRUCAO 0.7.2026
+MAILOS BETA v0.1 - CONSTRUCAO 0.8.2026
 Sistema operacional independente para arquitetura x86 (32 bits).
 ISO inicializavel (El Torito sem emulacao) lendo arquivos do CD-ROM.
 Layout (cada arquivo separado, sem imagens .img):
@@ -205,8 +203,9 @@ Layout (cada arquivo separado, sem imagens .img):
   disco/inimin.disk        estagio 1 de boot por disco (setor 0 do disco.img)
   disco/inicio.disk        estagio 2 de boot por disco (bloco 275 do disco.img)
   fontes/mailos-12x24.fnt  fonte bitmap 12x24 usada no modo de video
-  atualização/0_7_2026_X.auto pacote de atualizacao (distribuicao; o instalar grava no disco)
   docs/LEIAME.TXT          este arquivo
+Atualizacoes: o comando "atualizar" (no sistema instalado no disco) busca
+os pacotes .auto nos Releases do GitHub e instala o escolhido.
 O bootloader Mailos carrega os arquivos diretamente do CD-ROM (ISO9660).
 A interface inicia sempre em modo de video (framebuffer VBE), sem modo texto,
 e exibe os textos com a fonte bitmap .fnt.

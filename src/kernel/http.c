@@ -6,10 +6,13 @@
  */
 #include "http.h"
 #include "rede.h"
+#include "tls.h"
 #include "string.h"
+#include "serial.h"
+#include "console.h"
 
 #define HTTP_RX_LOTE    512
-#define HTTP_LINHA_MAX  256
+#define HTTP_LINHA_MAX  1024
 #define HTTP_PEDIDO_MAX 400
 
 typedef enum {
@@ -137,11 +140,14 @@ int http_obter(http_pedido_t *pedido)
                 fim = (u32)lido;
             } else if (lido == 0) {
                 estado = ESTADO_ERRO; /* timeout */
+                pedido->status = -5;
                 break;
             } else if (estado == ESTADO_CORPO && !tem_comprimento) {
                 estado = ESTADO_FIM;  /* corpo sem tamanho: vai ate fechar */
                 break;
             } else {
+                serial_escrever("[http dbg] conexao fechou no meio\n");
+                console_escrever("[http dbg] conexao fechou no meio\n");
                 estado = ESTADO_ERRO; /* fechou no meio da resposta */
                 break;
             }
@@ -200,7 +206,7 @@ int http_obter(http_pedido_t *pedido)
         /* estados de linha: status, cabecalhos e tamanho do chunk */
         if (c != '\n') {
             if (tam_linha < HTTP_LINHA_MAX - 1) linha[tam_linha++] = (char)c;
-            else estado = ESTADO_ERRO;
+            /* linha maior que o buffer: ignora o excedente (nao e erro) */
             continue;
         }
         linha[tam_linha] = 0;
@@ -209,6 +215,12 @@ int http_obter(http_pedido_t *pedido)
 
         if (estado == ESTADO_STATUS) {
             if (linha[0] != 'H' || linha[8] != ' ') {
+                serial_escrever("[http dbg] status invalida: ");
+                serial_escrever(linha);
+                serial_escrever("\n");
+                console_escrever("[http dbg] status invalida: ");
+                console_escrever(linha);
+                console_escrever("\n");
                 estado = ESTADO_ERRO;
                 continue;
             }
@@ -241,5 +253,179 @@ int http_obter(http_pedido_t *pedido)
 
     rede_tcp_fechar(porta_local);
     pedido->total = (int)total;
-    return estado == ESTADO_ERRO ? -4 : 0;
+    if (estado == ESTADO_ERRO) return pedido->status == -5 ? -5 : -4;
+    return 0;
+}
+
+static int enviar_pedido_tls(tls_sessao_t *sessao, const char *host, const char *caminho)
+{
+    char pedido[HTTP_PEDIDO_MAX];
+    if (strlen(host) + strlen(caminho) + 100 > sizeof(pedido)) return -1;
+    strcpy(pedido, "GET ");
+    strcat(pedido, caminho);
+    strcat(pedido, " HTTP/1.1\r\nHost: ");
+    strcat(pedido, host);
+    strcat(pedido, "\r\nUser-Agent: Mailos/0.1\r\nAccept: */*\r\n"
+                   "Connection: close\r\n\r\n");
+    return tls_enviar(sessao, (const u8 *)pedido, (u32)strlen(pedido));
+}
+
+int https_obter(http_pedido_t *pedido)
+{
+    if (!pedido || !pedido->host || !pedido->caminho || !pedido->corpo ||
+        !pedido->capacidade) return -1;
+    u32 porta = pedido->porta ? pedido->porta : 443;
+    if (porta > 0xFFFF) return -1;
+    u32 timeout = pedido->timeout_ms ? pedido->timeout_ms : 15000;
+
+    u32 ip;
+    if (!rede_analisar_ip(pedido->host, &ip)) {
+        if (rede_resolver(pedido->host, &ip, timeout) != 1) return -1;
+    }
+
+    tls_sessao_t sessao;
+    if (tls_conectar(&sessao, pedido->host, ip, (u16)porta, timeout) != 0)
+        return -2;
+
+    if (enviar_pedido_tls(&sessao, pedido->host, pedido->caminho) < 0) {
+        tls_fechar(&sessao);
+        return -3;
+    }
+
+    pedido->status = 0;
+    pedido->total = 0;
+    pedido->tipo[0] = 0;
+    pedido->local[0] = 0;
+
+    estado_http_t estado = ESTADO_STATUS;
+    char linha[HTTP_LINHA_MAX];
+    u32 tam_linha = 0;
+    u8 lote[HTTP_RX_LOTE];
+    u32 inicio = 0, fim = 0;
+    u32 restante = 0, restante_chunk = 0, total = 0, guardado = 0;
+    u32 crlf_lido = 0;
+    int tem_comprimento = 0;
+    int chunked = 0;
+
+    while (estado != ESTADO_FIM && estado != ESTADO_ERRO) {
+        if (inicio >= fim) {
+            int lido = tls_receber(&sessao, lote, sizeof(lote), timeout);
+            if (lido > 0) {
+                inicio = 0;
+                fim = (u32)lido;
+            } else if (lido == 0) {
+                estado = ESTADO_ERRO; /* timeout */
+                pedido->status = -5;
+                break;
+            } else if (estado == ESTADO_CORPO && !tem_comprimento) {
+                estado = ESTADO_FIM;  /* corpo sem tamanho: vai ate fechar */
+                break;
+            } else {
+                serial_escrever("[http dbg] conexao fechou no meio\n");
+                console_escrever("[http dbg] conexao fechou no meio\n");
+                estado = ESTADO_ERRO; /* fechou no meio da resposta */
+                break;
+            }
+        }
+
+        if (estado == ESTADO_CORPO) {
+            u32 consumir = fim - inicio;
+            if (tem_comprimento && consumir > restante) consumir = restante;
+            u32 caber = pedido->capacidade - guardado;
+            u32 copiar = consumir > caber ? caber : consumir;
+            if (copiar) {
+                memcpy(pedido->corpo + guardado, lote + inicio, copiar);
+                guardado += copiar;
+            }
+            inicio += consumir;
+            total += consumir;
+            if (tem_comprimento) {
+                restante -= consumir;
+                if (!restante) estado = ESTADO_FIM;
+            }
+            continue;
+        }
+
+        if (estado == ESTADO_CHUNK_DADOS) {
+            u32 disponivel = fim - inicio;
+            u32 consumir = disponivel < restante_chunk ? disponivel : restante_chunk;
+            u32 caber = pedido->capacidade - guardado;
+            u32 copiar = consumir > caber ? caber : consumir;
+            if (copiar) {
+                memcpy(pedido->corpo + guardado, lote + inicio, copiar);
+                guardado += copiar;
+            }
+            inicio += consumir;
+            total += consumir;
+            restante_chunk -= consumir;
+            if (!restante_chunk) estado = ESTADO_CHUNK_FIM;
+            continue;
+        }
+
+        u8 c = lote[inicio++];
+
+        if (estado == ESTADO_CHUNK_FIM) {
+            if (c == '\r' || c == '\n') {
+                if (++crlf_lido == 2) {
+                    crlf_lido = 0;
+                    tam_linha = 0;
+                    estado = ESTADO_CHUNK_TAMANHO;
+                }
+            } else {
+                estado = ESTADO_ERRO;
+            }
+            continue;
+        }
+
+        if (c != '\n') {
+            if (tam_linha < HTTP_LINHA_MAX - 1) linha[tam_linha++] = (char)c;
+            /* linha maior que o buffer: ignora o excedente (nao e erro) */
+            continue;
+        }
+        linha[tam_linha] = 0;
+        if (tam_linha && linha[tam_linha - 1] == '\r') linha[--tam_linha] = 0;
+        tam_linha = 0;
+
+        if (estado == ESTADO_STATUS) {
+            if (linha[0] != 'H' || linha[8] != ' ') {
+                serial_escrever("[http dbg] status invalida: ");
+                serial_escrever(linha);
+                serial_escrever("\n");
+                console_escrever("[http dbg] status invalida: ");
+                console_escrever(linha);
+                console_escrever("\n");
+                estado = ESTADO_ERRO;
+                continue;
+            }
+            pedido->status = (int)texto_para_u32(linha + 9);
+            estado = ESTADO_CABECALHOS;
+        } else if (estado == ESTADO_CABECALHOS) {
+            if (!linha[0]) {
+                if (chunked) estado = ESTADO_CHUNK_TAMANHO;
+                else if (tem_comprimento && !restante) estado = ESTADO_FIM;
+                else estado = ESTADO_CORPO;
+                continue;
+            }
+            const char *valor;
+            if (cabecalho_eh(linha, "content-length", &valor)) {
+                restante = texto_para_u32(valor);
+                tem_comprimento = 1;
+            } else if (cabecalho_eh(linha, "transfer-encoding", &valor)) {
+                if (minusculo(valor[0]) == 'c') chunked = 1;
+            } else if (cabecalho_eh(linha, "location", &valor)) {
+                copiar_texto(pedido->local, sizeof(pedido->local), valor);
+            } else if (cabecalho_eh(linha, "content-type", &valor)) {
+                copiar_texto(pedido->tipo, sizeof(pedido->tipo), valor);
+            }
+        } else {
+            restante_chunk = texto_para_hex(linha);
+            if (!restante_chunk) estado = ESTADO_FIM;
+            else estado = ESTADO_CHUNK_DADOS;
+        }
+    }
+
+    tls_fechar(&sessao);
+    pedido->total = (int)total;
+    if (estado == ESTADO_ERRO) return pedido->status == -5 ? -5 : -4;
+    return 0;
 }

@@ -1,6 +1,6 @@
 MAILOS BETA v0.1 - PACOTE DE ATUALIZACAO
-pacote: 0_7_2026_v.auto
-versao: 0.7.2026
+pacote: 0_8_2026_l.auto
+versao: 0.8.2026
 data da compilacao: 2026-12-05
 conteudo:
   manifesto.txt

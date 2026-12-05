@@ -17,6 +17,7 @@
 #include "rede.h"
 #include "versao.h"
 #include "bootinfo.h"
+#include "github.h"
 
 static int ponteiro_valido(u32 ponteiro)
 {
@@ -199,12 +200,49 @@ void syscall_despachar(registros_t *r)
             break;
         }
         case SYS_APLICAR_ATUALIZACAO:
-            /* ebx = nome do pacote (ex.: "0_7_2026_e.auto") */
+            /* ebx = nome do pacote (ex.: "0_8_2026_a.auto") */
             if (ponteiro_valido(r->ebx))
                 r->eax = (u32)vfs_aplicar_pacote((const char *)r->ebx);
             else
                 r->eax = (u32)-1;
             break;
+        case SYS_GITHUB_BAIXAR_ATUALIZACAO: {
+            /* ebx = repo "dono/repo" (0 = padrao), ecx = nome/"ultimo" (0 = ultimo),
+             * edx = buffer para nome salvo (64 bytes, opcional) */
+            const char *repo = 0;
+            const char *nome = 0;
+            char *saida = 0;
+            if (r->ebx) {
+                if (!ponteiro_valido(r->ebx)) { r->eax = (u32)-1; break; }
+                repo = (const char *)r->ebx;
+            }
+            if (r->ecx) {
+                if (!ponteiro_valido(r->ecx)) { r->eax = (u32)-1; break; }
+                nome = (const char *)r->ecx;
+            }
+            if (r->edx) {
+                if (!ponteiro_escrevivel(r->edx, 64)) { r->eax = (u32)-1; break; }
+                saida = (char *)r->edx;
+            }
+            r->eax = (u32)github_baixar_atualizacao(repo, nome, saida, 64);
+            break;
+        }
+        case SYS_GITHUB_LISTAR_ATUALIZACOES: {
+            /* ebx = repo (0 = padrao), ecx = buffer pacote_atualizacao_t[], edx = maximo */
+            const char *repo = 0;
+            if (r->ebx) {
+                if (!ponteiro_valido(r->ebx)) { r->eax = (u32)-1; break; }
+                repo = (const char *)r->ebx;
+            }
+            u32 maximo = r->edx > ATUALIZACOES_MAXIMO ? ATUALIZACOES_MAXIMO : r->edx;
+            if (!maximo || !ponteiro_escrevivel(r->ecx, maximo * sizeof(pacote_atualizacao_t))) {
+                r->eax = (u32)-1;
+                break;
+            }
+            r->eax = (u32)github_listar_atualizacoes(repo,
+                        (pacote_atualizacao_t *)r->ecx, maximo);
+            break;
+        }
         case SYS_SOBRE:
             /* ebx = info_sistema_t: versao, construcao, ultima atualizacao
              * e origem do boot */
