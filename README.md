@@ -1,4 +1,4 @@
-# Mailos Beta v0.1 — Construção 0.8.2026
+# Mailos Beta v0.1 — Construção 0.9.2026
 
 Sistema operacional experimental escrito do zero para **x86 de 32 bits**, com
 bootloader próprio, kernel monolítico, sistema de arquivos **UltraFS**, pilha
@@ -26,7 +26,7 @@ arquivos, as mensagens e a interface estão em português.
 | Arquivos | VFS + UltraFS com inodes, diretórios e dispositivos em `/dev` |
 | Discos | ATA PIO, SATA AHCI e NVMe por polling/DMA |
 | Rede | Intel e1000, ARP, IPv4, ICMP, UDP e TCP |
-| Atualização | Pacote `0_8_2026_<letra>.auto` a cada compilação; `atualizar` lista e aplica só no sistema do disco (a ISO carrega o pacote apenas para distribuição) |
+| Atualização | Pacote `0_9_2026_<letra>.auto` a cada compilação; `atualizar` baixa dos Releases do GitHub e aplica só no sistema do disco (a ISO leva a pasta `atualização/` vazia) |
 | Entrada | Teclado e mouse PS/2, serial e framebuffer VBE |
 | USB | Detecção e inicialização de UHCI, OHCI, EHCI e xHCI |
 | Energia | ACPI com fallback para os métodos do QEMU |
@@ -210,10 +210,12 @@ Chamadas implementadas em `syscall.c`:
 | 32 | `SYS_LISTAR_ATUALIZACOES` | lista os pacotes `.auto` de `/atualização` no disco |
 | 33 | `SYS_APLICAR_ATUALIZACAO` | aplica um pacote pelo nome (substitui arquivos + área de boot) |
 | 34 | `SYS_SOBRE` | preenche `info_sistema_t` (versão, construção, última atualização e origem do boot) |
+| 35 | `SYS_GITHUB_BAIXAR_ATUALIZACAO` | baixa um pacote `.auto` dos Releases do GitHub para `/atualização` |
+| 36 | `SYS_GITHUB_LISTAR_ATUALIZACOES` | lista os pacotes `.auto` dos Releases do GitHub |
 
 O shell de usuário usa estas chamadas para escrever, ler teclas e executar
 `discos` (27), `formatar disco <nome>` (28), `instalar` (29/30), `rede` (31),
-`atualizar` (32/33) e `sobre` (34).
+`atualizar` (36 lista, 35 baixa e 33 aplica) e `sobre` (34).
 
 ---
 
@@ -318,8 +320,9 @@ udp::5556 -> 10.0.2.15:5556
 
 Dentro do Mailos, o shell tem um comando de rede: `rede` mostra MAC, IP,
 gateway, DNS e contadores (RX/TX, falhas e ARP/ICMP/UDP/TCP). O cliente
-HTTP/1.1 (`http_obter`) é uma API do kernel usada pelo futuro cliente de
-atualizações, sem comando no shell.
+HTTP/1.1 (`http_obter`) é uma API do kernel usada pelo cliente de
+atualizações (`github.c`), chamado pelo comando `atualizar` do shell para
+listar e baixar os pacotes dos Releases.
 
 O outro teste é feito pelo hospedeiro, com o QEMU em execução (a pilha de
 rede processa os pacotes e responde nos servidores de eco):
@@ -446,10 +449,12 @@ comandos:
 | `formatar disco <nome>` | formata o disco em Ultra, vazio |
 | `instalar` | instala o sistema no disco Ultra montado, após confirmação (`s` + Enter) |
 | `rede` | mostra MAC, IP, máscara, gateway, DNS e contadores da rede e1000 |
-| `atualizar` | lista os pacotes `.auto` numerados e instala o número escolhido (Enter cancela; depois pergunta se reinicia) — só existe quando o sistema foi iniciado pelo disco |
+| `atualizar` | busca os pacotes `.auto` nos Releases do GitHub (`MailonSuszek/Mailos`), baixa o escolhido para `/atualização` e instala (Enter cancela; depois pergunta se reinicia) — só existe quando o sistema foi iniciado pelo disco |
 | `sobre` | mostra informações do sistema e a última atualização aplicada (ou "nunca recebeu atualização") |
 | `ajuda` | mostra estes comandos |
 
+`discos`, `formatar disco` e `instalar` só existem quando o sistema foi
+iniciado pela ISO; `atualizar` só existe quando foi iniciado pelo disco.
 Não há outros comandos interativos nesta construção (arquivos, USB,
 energia etc. existem como serviços de kernel/syscalls, sem comando de shell).
 
@@ -461,6 +466,7 @@ O shell em espaço do usuário (`src/userspace/shell.c`) reconhece:
 Mailos:/> discos
 Discos disponiveis:
   ata0m  QEMU HARDDISK  16 MB  vazio (sem Ultra)
+Para formatar, use: formatar disco <nome>
 
 Mailos:/> formatar disco ata0m
 Disco ata0m formatado em Ultra (vazio, sem nenhum arquivo).
@@ -469,6 +475,14 @@ Mailos:/> instalar
 Instalar o sistema no disco ata0m (Ultra)?
 Digite s e aperte Enter para confirmar, ou Enter para cancelar: s
 Sistema instalado no disco ata0m.
+
+Mailos:/> sobre
+Mailos - sistema operacional independente para x86 (32 bits)
+Nucleo proprio, shell em espaco de usuario (ring 3) e UltraFS.
+
+Versao: 0.1
+Construcao: 0.9.2026
+Ultima atualizacao: nunca recebeu atualização
 ```
 
 ```text
@@ -477,6 +491,7 @@ Rede (e1000):
   MAC: 52:54:00:12:34:56
   IP: 10.0.2.15  Mascara: 255.255.255.0
   Gateway: 10.0.2.2
+  DNS: 10.0.2.3
   Pacotes RX: 7 (428 bytes)  TX: 5 (322 bytes)
   Falhas de TX: 0
   ARP/ICMP/UDP/TCP: 1/0/1/3
@@ -496,14 +511,15 @@ qemu-system-i386 -m 256M -boot c \
   nenhum arquivo, e passa a montá-lo. Aceita também o índice (`formatar disco 0`).
 - `instalar` — pega o disco Ultra montado, pede confirmação e **só instala se
   você digitar `s` e apertar Enter** (Enter sozinho cancela). A instalação
-  espelha no disco a estrutura de pastas da ISO (incluindo `atualização/`,
-  com o gerenciador e o pacote `.auto` da compilação) e a área de boot
-  (setor 0 + blocos 274–2321), de modo que o disco passa a iniciar o
-  sistema sozinho.
-- `atualizar` — lista os pacotes `.auto` de `/atualização` numerados,
-  pede o número (ou Enter para cancelar), substitui os arquivos e a área
-  de boot pelo pacote escolhido e pergunta se reinicia na hora (`s`) ou
-  depois (Enter) — ver "Atualização" abaixo.
+  espelha no disco a estrutura de pastas da ISO e grava em `/atualização/`
+  o gerenciador (`gere.atua`) e o pacote `.auto` da compilação (regenerado
+  no disco), além da área de boot (setor 0 + blocos 274–2321), de modo que
+  o disco passa a iniciar o sistema sozinho.
+- `atualizar` — busca os pacotes `.auto` nos Releases do GitHub
+  (`MailonSuszek/Mailos`), mostra a lista numerada, pede o número (ou Enter
+  para cancelar), baixa o escolhido para `/atualização`, substitui os
+  arquivos e a área de boot e pergunta se reinicia na hora (`s`) ou depois
+  (Enter) — ver "Atualização" abaixo.
 - `sobre` — mostra a versão do sistema e a última atualização aplicada
   (registrada em `/atualização/ULTIMA.TXT` no disco); sem nenhuma, mostra
   "nunca recebeu atualização".
@@ -517,20 +533,23 @@ A pasta **`atualização/`** aparece no projeto, na ISO e no disco:
 
 - **No projeto** (`Mailos/Desenvolvimento/atualização/`): `gerenciador.c`
   (código-fonte do gerenciador), `contador.txt` (conta as compilações) e os
-  pacotes gerados (`0_8_2026_a.auto`, `0_8_2026_a.auto`, ...);
+  pacotes gerados (`0_9_2026_a.auto`, `0_9_2026_b.auto`, ...);
 - **Na ISO** (`atualização/`): o pacote da compilação atual, apenas como
   distribuição (o boot pela ISO não aplica atualização);
-- **No disco Ultra**, na pasta `/atualização/`, gravados pelo comando
-  `instalar`: o `gere.atua` e o mesmo pacote (regenerado no disco a
-  partir dos arquivos em memória/embutidos, nos mesmos moldes de tar).
+- **No disco Ultra**, na pasta `/atualização/`: o `gere.atua` e o pacote
+  `.auto` da compilação gravados pelo comando `instalar` (regenerado no
+  disco a partir dos arquivos em memória/embutidos, nos mesmos moldes de
+  tar) e os pacotes baixados dos Releases do GitHub pelo `atualizar`.
 
 A **ISO nunca é atualizada**: iniciado pela ISO, o comando `atualizar` nem
 existe no shell (a `ajuda` não o lista e digitá-lo diz "comando
 desconhecido"), e o `sobre` mostra sempre
-"nunca recebeu atualização". O pacote da ISO chega ao disco pelo comando
-`instalar`, e a atualização em si é aplicada pelo sistema iniciado do disco.
+"nunca recebeu atualização". A pasta `atualização/` da ISO vai vazia,
+apenas como estrutura para passar ao disco; os pacotes são baixados do
+GitHub para a pasta do sistema instalado, e a atualização em si é aplicada
+pelo sistema iniciado do disco.
 
-Cada compilação gera um pacote novo `0_8_2026_<letra>.auto` — a letra vem
+Cada compilação gera um pacote novo `0_9_2026_<letra>.auto` — a letra vem
 do contador (`a`, `b`, `c`, ..., `z`, `aa`, ...) e avança sempre dentro da
 mesma construção, então nunca sobrescreve o pacote da compilação anterior
 no projeto. **Quando a construção muda** (a base do nome em `compilar.sh`),
@@ -552,23 +571,28 @@ disco/inicio.disk                 estágio 2 de disco
 
 O primeiro comando do gerenciador é o **`atualizar`** no prompt. Como
 esta construção ainda não tem `exec` de programas de usuário, o binário
-`gere.atua` continua apenas avisando e saindo; quem lista e aplica os
-pacotes é o serviço do kernel (`vfs_listar_pacotes`/`vfs_aplicar_pacote`)
-chamado pelo shell. O fluxo é:
+`gere.atua` continua apenas avisando e saindo; quem busca, baixa e aplica
+os pacotes é o shell, pelas chamadas do kernel de listagem e download do
+GitHub (`github.c`) e de aplicação (`vfs_aplicar_pacote`). O fluxo é:
 
 ```text
 Mailos:/> atualizar
-Pacotes de atualizacao disponiveis:
-1 - 0_8_2026_a.auto (113152 bytes)
+Buscando atualizacoes no GitHub (MailonSuszek/Mailos)...
+Pacotes de atualizacao disponiveis (GitHub Releases):
+1 - 0_9_2026_c.auto (143360 bytes)
 Qual pacote deseja instalar? (numero + Enter, ou Enter para cancelar): 1
-Instalando 0_8_2026_a.auto ...
+Baixando 0_9_2026_c.auto ...
+Instalando 0_9_2026_c.auto ...
 Pacote instalado com sucesso.
 Reiniciar agora? Digite s e aperte Enter para reiniciar, ou Enter para sair sem reiniciar:
 ```
 
-- A lista vem só de `/atualização` do disco montado. A lista é numerada
-  a partir de 1 em ordem de nome; **Enter sozinho cancela** (número
-  inválido também). Sem disco instalado, `atualizar` avisa. Iniciado pela
+- A lista vem dos Releases do GitHub (assets `.auto` das últimas 10
+  releases, sem duplicados), numerada a partir de 1; **Enter sozinho
+  cancela** (número inválido também). Sem rede/DNS no hospedeiro o shell
+  avisa "Nao foi possivel buscar atualizacoes no GitHub" e sugere verificar
+  rede, internet do host (QEMU slirp) e releases. O pacote escolhido é
+  baixado para `/atualização` do disco antes de ser aplicado. Iniciado pela
   ISO o comando nem existe (atualização é só do sistema instalado no disco).
 - Aplicar é **substituição de arquivos**: o kernel valida o tar inteiro
   (checksums e entradas de boot), substitui cada arquivo conhecido pelo
@@ -667,7 +691,7 @@ comando de shell para USB).
 ```text
 Mailos/Desenvolvimento/
 ├── compilar.sh              # build, ISO, disco e QEMU
-├── atualização/             # gerenciador.c, contador.txt, construcao.txt e pacotes 0_8_2026_<letra>.auto
+├── atualização/             # gerenciador.c, contador.txt, construcao.txt e pacotes 0_9_2026_<letra>.auto
 ├── .vscode/tasks.json       # tarefas do VS Code (Ctrl+Shift+B)
 ├── disco.img                # disco de 16 MB (criado vazio se não existir; o build nunca o apaga)
 ├── src/
@@ -734,6 +758,8 @@ Mailos/Desenvolvimento/
 - O DHCP é cliente só no boot (sem renovação da concessão); o DNS
   aprendido é usado pelo cliente HTTP (consulta A). TCP/UDP do shell são
   servidores de eco, e o cliente TCP é uma API apenas do kernel.
+- O `atualizar` depende da rede/DNS do hospedeiro (slirp do QEMU) para
+  consultar o GitHub; sem internet a busca falha.
 - O TCP (servidor e cliente) não retransmite segmentos perdidos nem faz
   controle de janela completo; a fila de recepção do cliente tem 2048
   bytes por conexão.
@@ -753,6 +779,6 @@ Mailos/Desenvolvimento/
 
 ---
 
-**Mailos Beta v0.1 — Construção 0.8.2026**
+**Mailos Beta v0.1 — Construção 0.9.2026**
 
 Sistema operacional independente para x86 de 32 bits.

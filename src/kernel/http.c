@@ -12,8 +12,8 @@
 #include "console.h"
 
 #define HTTP_RX_LOTE    512
-#define HTTP_LINHA_MAX  1024
-#define HTTP_PEDIDO_MAX 400
+#define HTTP_LINHA_MAX  2048
+#define HTTP_PEDIDO_MAX 2048
 
 typedef enum {
     ESTADO_STATUS,

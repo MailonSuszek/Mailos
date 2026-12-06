@@ -124,13 +124,13 @@ static int gh_parse_url(const char *url, char *host, u32 host_tam,
 
 static int gh_obter_url(const char *url, u8 *corpo, u32 capacidade, u32 *total_out)
 {
-    char url_atual[768];
+    char url_atual[2048];
     strncpy(url_atual, url, sizeof(url_atual) - 1);
     url_atual[sizeof(url_atual) - 1] = 0;
 
     for (int redir = 0; redir < GH_MAX_REDIRECTS; redir++) {
         char host[128];
-        char caminho[256];
+        char caminho[2048];
         u16 porta;
         int https;
         if (gh_parse_url(url_atual, host, sizeof(host), caminho, sizeof(caminho),
@@ -159,7 +159,7 @@ static int gh_obter_url(const char *url, u8 *corpo, u32 capacidade, u32 *total_o
                 url_atual[sizeof(url_atual) - 1] = 0;
             } else {
                 /* relativa: monta simples */
-                char nova[768];
+                char nova[2048];
                 strcpy(nova, https ? "https://" : "http://");
                 strcat(nova, host);
                 if (pedido.local[0] != '/') strcat(nova, "/");
@@ -316,7 +316,7 @@ int github_listar_atualizacoes(const char *repo, pacote_atualizacao_t *lista,
                 strncpy(lista[encontrados].nome, nome, sizeof(lista[encontrados].nome) - 1);
                 /* tenta pegar size (janela pequena a frente) */
                 u32 janela = (u32)(fim - nome_pos);
-                if (janela > 1024) janela = 1024;
+                if (janela > 4096) janela = 4096;
                 const char *sp = gh_acha(nome_pos, "\"size\":", janela);
                 if (sp) {
                     sp += 7;

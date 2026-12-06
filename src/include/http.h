@@ -6,7 +6,7 @@
 
 #define HTTP_PORTA_PADRAO 80
 #define HTTP_TIPO_MAX     63
-#define HTTP_LOCAL_MAX    511
+#define HTTP_LOCAL_MAX    2047
 
 /* Pedido/resposta do cliente HTTP (GET). O chamador preenche os campos de
  * entrada e fornece o buffer do corpo; o kernel preenche os de saida.
