@@ -6,7 +6,7 @@
 
 #define HTTP_PORTA_PADRAO 80
 #define HTTP_TIPO_MAX     63
-#define HTTP_LOCAL_MAX    2047
+#define HTTP_LOCAL_MAX    4095
 
 /* Pedido/resposta do cliente HTTP (GET). O chamador preenche os campos de
  * entrada e fornece o buffer do corpo; o kernel preenche os de saida.
@@ -28,7 +28,8 @@ typedef struct {
 } http_pedido_t;
 
 /* Faz um GET HTTP/1.1. Retorno: 0 = resposta lida (ver status),
- * -1 = rede/DNS, -2 = conexao, -3 = envio, -4 = resposta invalida/timeout. */
+ * -1 = rede/DNS, -2 = conexao, -3 = envio, -4 = resposta invalida/timeout,
+ * -6 = Location do redirect nao coube no buffer (nao tente seguir). */
 int http_obter(http_pedido_t *pedido);
 
 /* Igual ao http_obter, mas por HTTPS (TLS 1.3, porta padrao 443).

@@ -18,6 +18,7 @@
 #include "versao.h"
 #include "bootinfo.h"
 #include "github.h"
+#include "video.h"
 
 static int ponteiro_valido(u32 ponteiro)
 {
@@ -200,7 +201,7 @@ void syscall_despachar(registros_t *r)
             break;
         }
         case SYS_APLICAR_ATUALIZACAO:
-            /* ebx = nome do pacote (ex.: "0_10_2026_a.auto") */
+            /* ebx = nome do pacote (ex.: "0_11_2026_a.auto") */
             if (ponteiro_valido(r->ebx))
                 r->eax = (u32)vfs_aplicar_pacote((const char *)r->ebx);
             else
@@ -260,6 +261,39 @@ void syscall_despachar(registros_t *r)
                 r->eax = (u32)-1;
             }
             break;
+        case SYS_VIDEO_INFO:
+            /* ebx = info_video_modo_t (resolucao/pitch/bpp/ativo) */
+            if (ponteiro_escrevivel(r->ebx, sizeof(info_video_modo_t))) {
+                video_obter_modo((info_video_modo_t *)r->ebx);
+                r->eax = 0;
+            } else {
+                r->eax = (u32)-1;
+            }
+            break;
+        case SYS_VIDEO_ATUALIZAR: {
+            /* ebx = video_quadro_t: copia pixels do usuario para a tela */
+            if (!ponteiro_escrevivel(r->ebx, sizeof(video_quadro_t))) {
+                r->eax = (u32)-1;
+                break;
+            }
+            video_quadro_t *quadro = (video_quadro_t *)r->ebx;
+            u32 passo = quadro->passo ? quadro->passo : quadro->largura;
+            u32 bytes = 0;
+            int ok = quadro->pixels && passo && quadro->altura;
+            if (ok) {
+                if (passo > 0xFFFFFFFFu / quadro->altura) ok = 0;
+                else {
+                    bytes = passo * quadro->altura;
+                    if (bytes > 0xFFFFFFFFu / 4) ok = 0;
+                    else bytes *= 4;
+                }
+            }
+            if (ok && ponteiro_escrevivel((u32)quadro->pixels, bytes))
+                r->eax = (u32)video_atualizar(quadro);
+            else
+                r->eax = (u32)-1;
+            break;
+        }
         default:
             r->eax = (u32)-1;
             break;

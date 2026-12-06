@@ -1,4 +1,4 @@
-# Mailos Beta v0.1 — Construção 0.10.2026
+# Mailos Beta v0.1 — Construção 0.11.2026
 
 Sistema operacional experimental escrito do zero para **x86 de 32 bits**, com
 bootloader próprio, kernel monolítico, sistema de arquivos **UltraFS**, pilha
@@ -26,9 +26,9 @@ arquivos, as mensagens e a interface estão em português.
 | Arquivos | VFS + UltraFS com inodes, diretórios e dispositivos em `/dev` |
 | Discos | ATA PIO, SATA AHCI e NVMe por polling/DMA |
 | Rede | Intel e1000, ARP, IPv4, ICMP, UDP e TCP |
-| Atualização | Pacote `0_10_2026_<letra>.auto` a cada compilação; `atualizar` baixa dos Releases do GitHub e aplica só no sistema do disco (a ISO leva a pasta `atualização/` vazia) |
+| Atualização | Pacote `0_11_2026_<letra>.auto` a cada compilação; `atualizar` baixa dos Releases do GitHub e aplica só no sistema do disco (a ISO leva a pasta `atualização/` vazia) |
 | Entrada | Teclado e mouse PS/2, serial e framebuffer VBE |
-| Gráficos | Framebuffer VBE no kernel + `libgfx`: biblioteca de espaço de usuário (`.gfx`) que desenha em um buffer de memória, independente do kernel |
+| Gráficos | Framebuffer VBE no kernel + `libgfx` (`.gfx`, desenha em buffer de memória) e `libfer` (`.fer`, gerencia resolução, pixels, buffers e atualização da tela via syscalls) |
 | USB | Detecção e inicialização de UHCI, OHCI, EHCI e xHCI |
 | Energia | ACPI com fallback para os métodos do QEMU |
 
@@ -213,6 +213,8 @@ Chamadas implementadas em `syscall.c`:
 | 34 | `SYS_SOBRE` | preenche `info_sistema_t` (versão, construção, última atualização e origem do boot) |
 | 35 | `SYS_GITHUB_BAIXAR_ATUALIZACAO` | baixa um pacote `.auto` dos Releases do GitHub para `/atualização` |
 | 36 | `SYS_GITHUB_LISTAR_ATUALIZACOES` | lista os pacotes `.auto` dos Releases do GitHub |
+| 37 | `SYS_VIDEO_INFO` | preenche `info_video_modo_t` (resolução, pitch, bpp e ativo) |
+| 38 | `SYS_VIDEO_ATUALIZAR` | copia um quadro de pixels do usuário para o framebuffer (`video_quadro_t`) |
 
 O shell de usuário usa estas chamadas para escrever, ler teclas e executar
 `discos` (27), `formatar disco <nome>` (28), `instalar` (29/30), `rede` (31),
@@ -452,6 +454,38 @@ Na ISO a biblioteca vai em `usr/`: `usr/gfx.gfx` (a API) e `usr/libgfx.gfx`
 (a biblioteca compilada, um arquivo `ar`). O `compilar.sh` também coloca a
 fonte `mailos-12x24.fnt` em `usr/` (a pasta `fontes/` não existe mais na ISO).
 
+### Biblioteca de framebuffer (libfer)
+
+Complementa a libgfx: enquanto a `.gfx` só desenha em memória, a `.fer`
+gerencia o **framebuffer de verdade** pelo espaço de usuário:
+
+- `grafico/fer.fer` — a API (tipos e funções);
+- `grafico/libfer.fer` — a implementação.
+
+Ela consulta a resolução no núcleo (`SYS_VIDEO_INFO`), desenha pixels e
+retângulos em um buffer do chamador (com passo/stride configurável), mantém
+dois buffers para double buffering (`fer_alternar`) e atualiza a tela com
+`fer_atualizar` / `fer_atualizar_area` (`SYS_VIDEO_ATUALIZAR`, com recorte
+feito pelo núcleo). O buffer é do chamador, como na libgfx: a biblioteca não
+aloca memória.
+
+```c
+fer_modo_t modo;
+fer_buffer_t frente, tras;
+unsigned int pixels_frente[...], pixels_tras[...];
+
+if (fer_iniciar(&modo)) {
+    fer_buffer_iniciar(&frente, pixels_frente, modo.largura, modo.altura);
+    fer_buffer_iniciar(&tras, pixels_tras, modo.largura, modo.altura);
+    fer_limpar(&tras, FER_RGB(0, 0, 0));
+    fer_retangulo(&tras, 10, 10, 100, 50, FER_RGB(255, 0, 0));
+    fer_atualizar(&tras, 0, 0);
+}
+```
+
+Na ISO vão `usr/fer.fer` (a API) e `usr/libfer.fer` (a implementação
+compilada, um arquivo `ar`).
+
 ---
 
 ## Daemons e biblioteca C
@@ -512,7 +546,7 @@ Mailos:/> sobre
 Mailos Beta - sistema operacional x86 (32 bits)
 Sistema de arquivos: Ultra
 Versão: 0.1
-Construção: 0.10.2026
+Construção: 0.11.2026
 Última atualização: nunca recebeu atualização
 ```
 
@@ -566,7 +600,7 @@ A pasta **`atualização/`** aparece no projeto, na ISO e no disco:
 
 - **No projeto** (`Mailos/Desenvolvimento/atualização/`): `gerenciador.c`
   (código-fonte do gerenciador), `contador.txt` (conta as compilações) e os
-  pacotes gerados (`0_10_2026_a.auto`, `0_10_2026_b.auto`, ...);
+  pacotes gerados (`0_11_2026_a.auto`, `0_11_2026_b.auto`, ...);
 - **Na ISO** (`atualização/`): o pacote da compilação atual, apenas como
   distribuição (o boot pela ISO não aplica atualização);
 - **No disco Ultra**, na pasta `/atualização/`: o `gere.atua` e o pacote
@@ -582,13 +616,24 @@ apenas como estrutura para passar ao disco; os pacotes são baixados do
 GitHub para a pasta do sistema instalado, e a atualização em si é aplicada
 pelo sistema iniciado do disco.
 
-Cada compilação gera um pacote novo `0_10_2026_<letra>.auto` — a letra vem
+Cada compilação gera um pacote novo `0_11_2026_<letra>.auto` — a letra vem
 do contador (`a`, `b`, `c`, ..., `z`, `aa`, ...) e avança sempre dentro da
 mesma construção, então nunca sobrescreve o pacote da compilação anterior
 no projeto. **Quando a construção muda** (a base do nome em `compilar.sh`),
 o contador é zerado automaticamente e a letra **volta para o `_a`**
 (arquivo `atualização/construcao.txt` guarda a construção do último
-pacote). O pacote é
+pacote).
+
+Se o download pelo Release falhar (por exemplo, redirect assinado do GitHub
+maior que os buffers de uma versão antiga do cliente HTTP), o kernel tenta
+um **espelho de recuperação**: baixa o mesmo `.auto` de
+`https://raw.githubusercontent.com/<repo>/main/atualização/<nome>` (URL
+curta, resposta 200 direta, sem redirect). Basta o pacote estar commitado e
+enviado ao repositório; se não estiver, o erro original do Release é
+mantido. O caminho que sempre funciona é dar boot pela ISO e rodar
+`instalar` no disco.
+
+O pacote é
 um **tar ustar** com tudo de que o gerenciador vai precisar para atualizar
 o sistema:
 
@@ -618,10 +663,10 @@ GitHub (`github.c`) e de aplicação (`vfs_aplicar_pacote`). O fluxo é:
 Mailos:/> atualizar
 Buscando atualizacoes no GitHub (MailonSuszek/Mailos)...
 Pacotes de atualizacao disponiveis (GitHub Releases):
-1 - 0_10_2026_c.auto (143360 bytes)
+1 - 0_11_2026_c.auto (143360 bytes)
 Qual pacote deseja instalar? (numero + Enter, ou Enter para cancelar): 1
-Baixando 0_10_2026_c.auto ...
-Instalando 0_10_2026_c.auto ...
+Baixando 0_11_2026_c.auto ...
+Instalando 0_11_2026_c.auto ...
 Pacote instalado com sucesso.
 Reiniciar agora? Digite s e aperte Enter para reiniciar, ou Enter para sair sem reiniciar:
 ```
@@ -730,10 +775,10 @@ comando de shell para USB).
 ```text
 Mailos/Desenvolvimento/
 ├── compilar.sh              # build, ISO, disco e QEMU
-├── atualização/             # gerenciador.c, contador.txt, construcao.txt e pacotes 0_10_2026_<letra>.auto
+├── atualização/             # gerenciador.c, contador.txt, construcao.txt e pacotes 0_11_2026_<letra>.auto
 ├── .vscode/tasks.json       # tarefas do VS Code (Ctrl+Shift+B)
 ├── disco.img                # disco de 16 MB (criado vazio se não existir; o build nunca o apaga)
-├── grafico/                 # libgfx: gfx.gfx (API) e libgfx.gfx (implementação), extensão .gfx
+├── grafico/                 # libgfx (gfx.gfx/libgfx.gfx, .gfx) e libfer (fer.fer/libfer.fer, .fer)
 ├── src/
 │   ├── boot/
 │   │   ├── estagio1.asm     # setor de boot do CD (inimin.iso, 512 bytes)
@@ -819,6 +864,6 @@ Mailos/Desenvolvimento/
 
 ---
 
-**Mailos Beta v0.1 — Construção 0.10.2026**
+**Mailos Beta v0.1 — Construção 0.11.2026**
 
 Sistema operacional independente para x86 de 32 bits.

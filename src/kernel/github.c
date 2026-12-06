@@ -124,13 +124,13 @@ static int gh_parse_url(const char *url, char *host, u32 host_tam,
 
 static int gh_obter_url(const char *url, u8 *corpo, u32 capacidade, u32 *total_out)
 {
-    char url_atual[2048];
+    char url_atual[4096];
     strncpy(url_atual, url, sizeof(url_atual) - 1);
     url_atual[sizeof(url_atual) - 1] = 0;
 
     for (int redir = 0; redir < GH_MAX_REDIRECTS; redir++) {
         char host[128];
-        char caminho[2048];
+        char caminho[4096];
         u16 porta;
         int https;
         if (gh_parse_url(url_atual, host, sizeof(host), caminho, sizeof(caminho),
@@ -159,7 +159,7 @@ static int gh_obter_url(const char *url, u8 *corpo, u32 capacidade, u32 *total_o
                 url_atual[sizeof(url_atual) - 1] = 0;
             } else {
                 /* relativa: monta simples */
-                char nova[2048];
+                char nova[4096];
                 strcpy(nova, https ? "https://" : "http://");
                 strcat(nova, host);
                 if (pedido.local[0] != '/') strcat(nova, "/");
@@ -177,7 +177,10 @@ static int gh_obter_url(const char *url, u8 *corpo, u32 capacidade, u32 *total_o
             continue;
         }
 
-        if (pedido.status != 200) return -4;
+        if (pedido.status != 200) {
+            console_printf("atualizar: HTTP %d em %s\n", pedido.status, host);
+            return -4;
+        }
         if (total_out) *total_out = (u32)pedido.total;
         /* retorna bytes guardados (limitado pela capacidade) */
         u32 guardado = (u32)pedido.total;
@@ -384,13 +387,25 @@ int github_baixar_atualizacao(const char *repo, const char *nome,
 
     u32 tam_pacote = 0;
     r = gh_obter_url(asset.url, pacote, GH_MAX_PKG, &tam_pacote);
-    if (r < 0) {
-        kfree(pacote);
-        return -40 + r;
-    }
-    if (tam_pacote == 0 || tam_pacote > GH_MAX_PKG) {
-        kfree(pacote);
-        return -46;
+    if (r < 0 || tam_pacote == 0 || tam_pacote > GH_MAX_PKG) {
+        int erro_release = (r < 0) ? (-40 + r) : -46;
+        /* espelho de recuperacao: o .auto tambem pode estar no proprio
+         * repositorio (raw.githubusercontent.com responde direto, sem o
+         * redirect assinado do Release, entao funciona ate em versoes
+         * antigas com buffers pequenos). Se nao existir la, mantem o erro
+         * original do Release. */
+        char url_espelho[512];
+        snprintf(url_espelho, sizeof(url_espelho),
+                 "https://raw.githubusercontent.com/%s/main/atualiza%%C3%%A7%%C3%%A3o/%s",
+                 usar_repo, asset.nome);
+        tam_pacote = 0;
+        console_printf("atualizar: Release falhou (%d); tentando espelho %s\n",
+                       erro_release, asset.nome);
+        r = gh_obter_url(url_espelho, pacote, GH_MAX_PKG, &tam_pacote);
+        if (r < 0 || tam_pacote == 0 || tam_pacote > GH_MAX_PKG) {
+            kfree(pacote);
+            return erro_release;
+        }
     }
 
     /* salva em /atualização/<nome> */

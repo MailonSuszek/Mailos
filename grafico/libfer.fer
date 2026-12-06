@@ -1,0 +1,123 @@
+/* Mailos Beta v0.1 - libfer: implementacao do framebuffer de usuario
+ *
+ * Fala com o nucleo somente por int 0x80 (SYS_VIDEO_INFO e
+ * SYS_VIDEO_ATUALIZAR). A API fica em fer.fer; o compilar.sh gera
+ * usr/libfer.fer na ISO.
+ */
+#include "fer.fer"
+
+typedef unsigned int u32;
+
+/* numeros de chamada de sistema (espelham src/include/syscall.h) */
+#define SYS_VIDEO_INFO       37
+#define SYS_VIDEO_ATUALIZAR  38
+
+/* espelho de video_quadro_t (src/include/video.h): layout identico */
+typedef struct {
+    const fer_cor_t *pixels;
+    u32 x, y;
+    u32 largura, altura;
+    u32 passo;
+} fer_quadro_t;
+
+static int fer_syscall(u32 num, u32 a1, u32 a2, u32 a3)
+{
+    int ret;
+    __asm__ volatile("int $0x80"
+                     : "=a"(ret)
+                     : "a"(num), "b"(a1), "c"(a2), "d"(a3)
+                     : "memory");
+    return ret;
+}
+
+int fer_iniciar(fer_modo_t *modo)
+{
+    if (!modo) return 0;
+    if (fer_syscall(SYS_VIDEO_INFO, (u32)modo, 0, 0) != 0) return 0;
+    return modo->ativo ? 1 : 0;
+}
+
+void fer_buffer_iniciar(fer_buffer_t *b, fer_cor_t *pixels, int largura, int altura)
+{
+    if (!b) return;
+    b->pixels = pixels;
+    b->largura = largura > 0 ? largura : 0;
+    b->altura = altura > 0 ? altura : 0;
+    b->passo = b->largura;
+}
+
+void fer_buffer_passo(fer_buffer_t *b, int passo)
+{
+    if (!b) return;
+    b->passo = passo > 0 ? passo : b->largura;
+}
+
+static int fer_dentro(const fer_buffer_t *b, int x, int y)
+{
+    return b && b->pixels && x >= 0 && y >= 0 && x < b->largura && y < b->altura;
+}
+
+static int fer_passo(const fer_buffer_t *b)
+{
+    return b->passo > 0 ? b->passo : b->largura;
+}
+
+void fer_limpar(fer_buffer_t *b, fer_cor_t cor)
+{
+    if (!b || !b->pixels) return;
+    for (int y = 0; y < b->altura; y++)
+        for (int x = 0; x < b->largura; x++)
+            b->pixels[y * fer_passo(b) + x] = cor;
+}
+
+void fer_ponto(fer_buffer_t *b, int x, int y, fer_cor_t cor)
+{
+    if (!fer_dentro(b, x, y)) return;
+    b->pixels[y * fer_passo(b) + x] = cor;
+}
+
+void fer_retangulo(fer_buffer_t *b, int x, int y, int largura, int altura,
+                   fer_cor_t cor)
+{
+    if (largura <= 0 || altura <= 0) return;
+    for (int linha = 0; linha < altura; linha++)
+        for (int coluna = 0; coluna < largura; coluna++)
+            fer_ponto(b, x + coluna, y + linha, cor);
+}
+
+static int fer_enviar(const fer_buffer_t *b, int x, int y, int largura,
+                      int altura, int tela_x, int tela_y)
+{
+    if (!b || !b->pixels || largura <= 0 || altura <= 0) return -1;
+    if (x < 0 || y < 0 || tela_x < 0 || tela_y < 0) return -1;
+    if (x > b->largura - largura || y > b->altura - altura) return -1;
+
+    fer_quadro_t quadro;
+    quadro.pixels = b->pixels + y * fer_passo(b) + x;
+    quadro.x = (u32)tela_x;
+    quadro.y = (u32)tela_y;
+    quadro.largura = (u32)largura;
+    quadro.altura = (u32)altura;
+    quadro.passo = (u32)fer_passo(b);
+    return fer_syscall(SYS_VIDEO_ATUALIZAR, (u32)&quadro, 0, 0);
+}
+
+int fer_atualizar(const fer_buffer_t *b, int x, int y)
+{
+    if (!b) return -1;
+    return fer_enviar(b, 0, 0, b->largura, b->altura, x, y);
+}
+
+int fer_atualizar_area(const fer_buffer_t *b, int x, int y, int largura,
+                       int altura, int tela_x, int tela_y)
+{
+    return fer_enviar(b, x, y, largura, altura, tela_x, tela_y);
+}
+
+void fer_alternar(fer_buffer_t *a, fer_buffer_t *b)
+{
+    if (!a || !b) return;
+    fer_buffer_t troca = *a;
+    *a = *b;
+    *b = troca;
+}

@@ -114,3 +114,34 @@ void video_cursor(u32 coluna, u32 linha, u8 atributo, int visivel)
     video_retangulo(x, y, LARGURA_CARACTERE, 2, cor);
 }
 
+int video_obter_modo(info_video_modo_t *modo)
+{
+    if (!modo) return -1;
+    modo->largura = largura;
+    modo->altura = altura;
+    modo->pitch = pitch;
+    modo->bpp = ativo ? 32 : 0;
+    modo->ativo = ativo;
+    return 0;
+}
+
+int video_atualizar(const video_quadro_t *quadro)
+{
+    if (!ativo || !quadro || !quadro->pixels) return -1;
+    if (!quadro->largura || !quadro->altura) return -1;
+    if (quadro->x >= largura || quadro->y >= altura) return -1;
+
+    u32 w = quadro->largura;
+    u32 h = quadro->altura;
+    if (w > largura - quadro->x) w = largura - quadro->x;
+    if (h > altura - quadro->y) h = altura - quadro->y;
+    u32 passo = quadro->passo ? quadro->passo : quadro->largura;
+
+    for (u32 l = 0; l < h; l++) {
+        const u32 *origem = quadro->pixels + l * passo;
+        u32 *destino = (u32 *)(framebuffer + (quadro->y + l) * pitch + quadro->x * 4);
+        for (u32 c = 0; c < w; c++) destino[c] = origem[c] & 0x00FFFFFF;
+    }
+    return 0;
+}
+

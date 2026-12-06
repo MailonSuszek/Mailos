@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================================
-# Mailos Beta v0.1 - Construcao 0.10.2026
+# Mailos Beta v0.1 - Construcao 0.11.2026
 # Compila o nucleo, cria a imagem de disquete, gera a ISO com genisoimage e
 # executa o QEMU com a ISO.
 #
@@ -37,14 +37,14 @@ for ferramenta in gcc ld nasm objcopy genisoimage qemu-system-i386 tar ar; do
 done
 
 echo "=============================================================="
-echo " Mailos Beta v0.1 - Construcao 0.10.2026"
+echo " Mailos Beta v0.1 - Construcao 0.11.2026"
 echo "=============================================================="
 
 rm -rf build/obj build/iso build/pacote_tmp
 mkdir -p build/obj build/iso/inicio/iso build/iso/inicio/disco build/iso/nucleo build/iso/usr build/iso/docs
 
 # --- pacote de atualizacao: a letra do sufixo avanca a cada compilacao ---
-# 0_10_2026_a.auto, 0_10_2026_a.auto, ..., 0_10_2026_a.auto, 0_10_2026_a.auto...
+# 0_11_2026_a.auto, 0_11_2026_a.auto, ..., 0_11_2026_a.auto, 0_11_2026_a.auto...
 # O contador fica em atualização/contador.txt (pasta do projeto); cada
 # compilacao gera um pacote novo la e, via o comando "instalar" dentro do
 # Mailos, tambem no disco Ultra. A iso carrega o pacote apenas como
@@ -53,7 +53,7 @@ mkdir -p build/obj build/iso/inicio/iso build/iso/inicio/disco build/iso/nucleo 
 # o ultimo valor usado fica em atualização/construcao.txt e, se for outro,
 # o contador e zerado automaticamente.
 mkdir -p "atualização"
-CONSTRUCAO_PACOTE="0_10_2026"
+CONSTRUCAO_PACOTE="0_11_2026"
 CONTADOR_ARQ="atualização/contador.txt"
 CONSTRUCAO_ARQ="atualização/construcao.txt"
 CONTADOR=0
@@ -81,7 +81,7 @@ printf %s "$PACOTE" > build/pacote_nome.txt
 cat > build/pacote_manifesto.txt <<EOF
 MAILOS BETA v0.1 - PACOTE DE ATUALIZACAO
 pacote: $PACOTE
-versao: 0.10.2026
+versao: 0.11.2026
 data da compilacao: $(date +%Y-%m-%d)
 conteudo:
   manifesto.txt
@@ -158,6 +158,14 @@ gcc -m32 -std=gnu11 -O2 -ffreestanding -fno-pie -fno-pic -fno-stack-protector \
     -x c -c grafico/libgfx.gfx -o build/userspace/libgfx.o
 ar rcs build/libgfx.gfx build/userspace/libgfx.o
 
+# biblioteca de framebuffer de espaco de usuario (extensao .fer):
+# fer.fer e a API; libfer.fer e a implementacao compilada em usr/libfer.fer
+echo "      gcc grafico/libfer.fer (biblioteca de framebuffer, espaco de usuario)"
+gcc -m32 -std=gnu11 -O2 -ffreestanding -fno-pie -fno-pic -fno-stack-protector \
+    -fno-builtin -mno-sse -mno-mmx -mno-80387 -msoft-float -nostdlib \
+    -x c -c grafico/libfer.fer -o build/userspace/libfer.o
+ar rcs build/libfer.fer build/userspace/libfer.o
+
 echo "[2/6] Montando assembly..."
 for asm in src/boot/entrada.asm src/kernel/*.asm; do
     nome="$(basename "$asm" .asm)"
@@ -183,6 +191,8 @@ cp build/mailos.krn build/iso/nucleo/mailos.krn
 cp build/shell.usr build/iso/usr/shell.usr
 cp grafico/gfx.gfx build/iso/usr/gfx.gfx
 cp build/libgfx.gfx build/iso/usr/libgfx.gfx
+cp grafico/fer.fer build/iso/usr/fer.fer
+cp build/libfer.fer build/iso/usr/libfer.fer
 cp src/fonts/mailos-12x24.fnt build/iso/usr/mailos-12x24.fnt
 # pacote de atualizacao (.auto): tar ustar com tudo para o gerenciador usar.
 # Gerado na pasta do projeto (atualização/) para publicar no GitHub Releases.
@@ -207,7 +217,7 @@ echo "      pacote: atualização/$PACOTE ($(stat -c %s "atualização/$PACOTE")
 # o comando "atualizar" baixa do GitHub e instala os pacotes .auto
 mkdir -p build/iso/atualização
 cat > build/iso/docs/LEIAME.TXT <<'EOF'
-MAILOS BETA v0.1 - CONSTRUCAO 0.10.2026
+MAILOS BETA v0.1 - CONSTRUCAO 0.11.2026
 Sistema operacional independente para arquitetura x86 (32 bits).
 ISO inicializavel (El Torito sem emulacao) lendo arquivos do CD-ROM.
 Layout (cada arquivo separado, sem imagens .img):
@@ -220,6 +230,8 @@ Layout (cada arquivo separado, sem imagens .img):
   usr/mailos-12x24.fnt     fonte bitmap 12x24 usada no modo de video
   usr/gfx.gfx              cabecalho da biblioteca grafica (espaco de usuario)
   usr/libgfx.gfx           biblioteca grafica compilada (desenha em buffer de memoria)
+  usr/fer.fer              cabecalho da biblioteca de framebuffer (espaco de usuario)
+  usr/libfer.fer           biblioteca de framebuffer compilada (resolucao/pixels/buffers/tela)
   atualização/             pasta vazia: destino dos pacotes baixados do GitHub
   docs/LEIAME.TXT          este arquivo
 Atualizacoes: a pasta atualização/ vai vazia para o disco; no sistema
@@ -229,7 +241,7 @@ O bootloader Mailos carrega os arquivos diretamente do CD-ROM (ISO9660).
 A interface inicia sempre em modo de video (framebuffer VBE), sem modo texto,
 e exibe os textos com a fonte bitmap .fnt.
 EOF
-genisoimage -quiet -R -J -V "MAILOS_BETA_0_10_2026" \
+genisoimage -quiet -R -J -V "MAILOS_BETA_0_11_2026" \
     -b inicio/iso/inimin.iso -no-emul-boot -boot-load-size 1 \
     -o build/mailos.iso build/iso
 echo "      ISO: build/mailos.iso ($(stat -c %s build/mailos.iso) bytes)"

@@ -1,0 +1,73 @@
+/* Mailos Beta v0.1 - libfer: framebuffer do Mailos no espaco de usuario
+ *
+ * Gerencia a resolucao da tela, pixels, buffers de desenho e a atualizacao
+ * (flush) do buffer para o framebuffer VBE, falando com o nucleo por
+ * chamadas de sistema (int 0x80). Os pixels sao 32 bpp no formato
+ * 0x00RRGGBB, o mesmo do framebuffer do Mailos.
+ *
+ * Os arquivos da biblioteca usam a extensao .fer:
+ *   fer.fer      esta API (declaracoes)
+ *   libfer.fer   a implementacao (compilada em usr/libfer.fer na ISO)
+ */
+#ifndef MAILOS_FER_H
+#define MAILOS_FER_H
+
+typedef unsigned int fer_cor_t;
+
+/* Modo de video atual (espelho de info_video_modo_t do nucleo). */
+typedef struct {
+    unsigned int largura;
+    unsigned int altura;
+    unsigned int pitch;   /* bytes por linha do framebuffer */
+    unsigned int bpp;     /* bits por pixel (32 = 0x00RRGGBB) */
+    int ativo;
+} fer_modo_t;
+
+/* Buffer de desenho: pixels do chamador + dimensoes.
+ * passo = pixels por linha (0 = largura, buffer compacto). */
+typedef struct {
+    fer_cor_t *pixels;
+    int largura;
+    int altura;
+    int passo;
+} fer_buffer_t;
+
+/* Monta uma cor 0x00RRGGBB a partir dos canais (0..255). */
+#define FER_RGB(r, g, b) \
+    ((((fer_cor_t)(r) & 0xFFu) << 16) | (((fer_cor_t)(g) & 0xFFu) << 8) | \
+     ((fer_cor_t)(b) & 0xFFu))
+
+/* Consulta a resolucao atual no nucleo.
+ * Retorno: 1 = tela ativa, 0 = sem tela (modo ainda preenchido). */
+int fer_iniciar(fer_modo_t *modo);
+
+/* Prepara um buffer sobre os pixels do chamador (passo = largura). */
+void fer_buffer_iniciar(fer_buffer_t *b, fer_cor_t *pixels, int largura, int altura);
+
+/* Define o passo (pixels por linha) do buffer; <= 0 volta para a largura. */
+void fer_buffer_passo(fer_buffer_t *b, int passo);
+
+/* Pinta o buffer inteiro com uma cor. */
+void fer_limpar(fer_buffer_t *b, fer_cor_t cor);
+
+/* Um pixel (ignorado se estiver fora do buffer). */
+void fer_ponto(fer_buffer_t *b, int x, int y, fer_cor_t cor);
+
+/* Retangulo preenchido. */
+void fer_retangulo(fer_buffer_t *b, int x, int y, int largura, int altura,
+                   fer_cor_t cor);
+
+/* Envia o buffer inteiro para a tela, com o canto superior esquerdo em
+ * (x, y). Retorno: 0 ok; negativo em erro (sem tela, fora dos limites...). */
+int fer_atualizar(const fer_buffer_t *b, int x, int y);
+
+/* Envia uma area do buffer (x, y, largura, altura) para a tela em
+ * (tela_x, tela_y). Retorno: 0 ok; negativo em erro. */
+int fer_atualizar_area(const fer_buffer_t *b, int x, int y, int largura,
+                       int altura, int tela_x, int tela_y);
+
+/* Double buffering: troca os conteudos de dois buffers. Desenhe no de tras
+ * e mostre o da frente com fer_atualizar. */
+void fer_alternar(fer_buffer_t *a, fer_buffer_t *b);
+
+#endif

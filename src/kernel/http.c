@@ -12,8 +12,8 @@
 #include "console.h"
 
 #define HTTP_RX_LOTE    512
-#define HTTP_LINHA_MAX  2048
-#define HTTP_PEDIDO_MAX 2048
+#define HTTP_LINHA_MAX  4096
+#define HTTP_PEDIDO_MAX 4096
 
 typedef enum {
     ESTADO_STATUS,
@@ -131,6 +131,8 @@ int http_obter(http_pedido_t *pedido)
     u32 crlf_lido = 0;
     int tem_comprimento = 0;
     int chunked = 0;
+    int linha_estourou = 0;
+    int local_truncado = 0;
 
     while (estado != ESTADO_FIM && estado != ESTADO_ERRO) {
         if (inicio >= fim) {
@@ -206,12 +208,19 @@ int http_obter(http_pedido_t *pedido)
         /* estados de linha: status, cabecalhos e tamanho do chunk */
         if (c != '\n') {
             if (tam_linha < HTTP_LINHA_MAX - 1) linha[tam_linha++] = (char)c;
-            /* linha maior que o buffer: ignora o excedente (nao e erro) */
+            else linha_estourou = 1; /* excedente ignorado: marca truncamento */
             continue;
         }
         linha[tam_linha] = 0;
         if (tam_linha && linha[tam_linha - 1] == '\r') linha[--tam_linha] = 0;
         tam_linha = 0;
+        if (linha_estourou) {
+            /* so o Location importa: se foi ele que nao coube, o redirect
+             * seria seguido com URL quebrada (404/403 no servidor) */
+            const char *valor;
+            if (cabecalho_eh(linha, "location", &valor)) local_truncado = 1;
+            linha_estourou = 0;
+        }
 
         if (estado == ESTADO_STATUS) {
             if (linha[0] != 'H' || linha[8] != ' ') {
@@ -228,6 +237,12 @@ int http_obter(http_pedido_t *pedido)
             estado = ESTADO_CABECALHOS;
         } else if (estado == ESTADO_CABECALHOS) {
             if (!linha[0]) {
+                if (local_truncado) {
+                    serial_escrever("[http dbg] Location do redirect truncado\n");
+                    console_escrever("http: Location do redirect maior que o buffer\n");
+                    estado = ESTADO_ERRO;
+                    continue;
+                }
                 if (chunked) estado = ESTADO_CHUNK_TAMANHO;
                 else if (tem_comprimento && !restante) estado = ESTADO_FIM;
                 else estado = ESTADO_CORPO;
@@ -253,7 +268,10 @@ int http_obter(http_pedido_t *pedido)
 
     rede_tcp_fechar(porta_local);
     pedido->total = (int)total;
-    if (estado == ESTADO_ERRO) return pedido->status == -5 ? -5 : -4;
+    if (estado == ESTADO_ERRO) {
+        if (local_truncado) return -6;
+        return pedido->status == -5 ? -5 : -4;
+    }
     return 0;
 }
 
@@ -306,6 +324,8 @@ int https_obter(http_pedido_t *pedido)
     u32 crlf_lido = 0;
     int tem_comprimento = 0;
     int chunked = 0;
+    int linha_estourou = 0;
+    int local_truncado = 0;
 
     while (estado != ESTADO_FIM && estado != ESTADO_ERRO) {
         if (inicio >= fim) {
@@ -379,12 +399,19 @@ int https_obter(http_pedido_t *pedido)
 
         if (c != '\n') {
             if (tam_linha < HTTP_LINHA_MAX - 1) linha[tam_linha++] = (char)c;
-            /* linha maior que o buffer: ignora o excedente (nao e erro) */
+            else linha_estourou = 1; /* excedente ignorado: marca truncamento */
             continue;
         }
         linha[tam_linha] = 0;
         if (tam_linha && linha[tam_linha - 1] == '\r') linha[--tam_linha] = 0;
         tam_linha = 0;
+        if (linha_estourou) {
+            /* so o Location importa: se foi ele que nao coube, o redirect
+             * seria seguido com URL quebrada (404/403 no servidor) */
+            const char *valor;
+            if (cabecalho_eh(linha, "location", &valor)) local_truncado = 1;
+            linha_estourou = 0;
+        }
 
         if (estado == ESTADO_STATUS) {
             if (linha[0] != 'H' || linha[8] != ' ') {
@@ -401,6 +428,12 @@ int https_obter(http_pedido_t *pedido)
             estado = ESTADO_CABECALHOS;
         } else if (estado == ESTADO_CABECALHOS) {
             if (!linha[0]) {
+                if (local_truncado) {
+                    serial_escrever("[http dbg] Location do redirect truncado\n");
+                    console_escrever("http: Location do redirect maior que o buffer\n");
+                    estado = ESTADO_ERRO;
+                    continue;
+                }
                 if (chunked) estado = ESTADO_CHUNK_TAMANHO;
                 else if (tem_comprimento && !restante) estado = ESTADO_FIM;
                 else estado = ESTADO_CORPO;
@@ -426,6 +459,9 @@ int https_obter(http_pedido_t *pedido)
 
     tls_fechar(&sessao);
     pedido->total = (int)total;
-    if (estado == ESTADO_ERRO) return pedido->status == -5 ? -5 : -4;
+    if (estado == ESTADO_ERRO) {
+        if (local_truncado) return -6;
+        return pedido->status == -5 ? -5 : -4;
+    }
     return 0;
 }
