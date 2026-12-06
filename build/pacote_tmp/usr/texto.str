@@ -1,0 +1,54 @@
+/* Mailos Beta v0.1 - libtexto: utilitarios de texto e memoria
+ *
+ * Funcoes puras, sem chamadas de sistema: manipulam texto, convertem
+ * numeros e copiam/preenchem memoria. Pode ser ligada em programas de
+ * usuario (ring 3) e no nucleo.
+ *
+ * Os arquivos da biblioteca usam a extensao .str:
+ *   texto.str      esta API (declaracoes)
+ *   libtexto.str   a implementacao (compilada em usr/libtexto.str na ISO)
+ */
+#ifndef MAILOS_TEXTO_H
+#define MAILOS_TEXTO_H
+
+typedef unsigned int texto_tamanho_t;
+
+/* Comprimento do texto (sem o terminador). */
+int texto_comprimento(const char *texto);
+
+/* 1 se os textos sao iguais, 0 se diferentes. */
+int texto_igual(const char *a, const char *b);
+
+/* 1 se texto comeca com prefixo. */
+int texto_comeca_com(const char *texto, const char *prefixo);
+
+/* Copia origem para destino (com terminador), ate maximo - 1 caracteres.
+ * Retorno: quantidade copiada (sem o terminador). */
+int texto_copiar(char *destino, const char *origem, int maximo);
+
+/* Concatena origem ao fim de destino, respeitando maximo (com terminador).
+ * Retorno: tamanho final do destino. */
+int texto_concatenar(char *destino, const char *origem, int maximo);
+
+/* Converte decimal ("123", "-45") em numero.
+ * Retorno: valor ou -1 se invalido/estourar. */
+int texto_para_numero(const char *texto);
+
+/* Converte valor (aceita negativo) em texto decimal terminado em 0.
+ * Retorno: tamanho escrito (sem o terminador) ou -1 se nao couber. */
+int numero_para_texto(int valor, char *saida, int maximo);
+
+/* Converte valor sem sinal em texto na base (2..16, minusculas).
+ * Retorno: tamanho escrito (sem o terminador) ou -1 se nao couber. */
+int numero_para_texto_base(unsigned int valor, int base, char *saida, int maximo);
+
+/* Preenche tamanho bytes de destino com valor. */
+void mem_definir(void *destino, int valor, texto_tamanho_t tamanho);
+
+/* Copia tamanho bytes (as areas podem se sobrepor). */
+void mem_copiar(void *destino, const void *origem, texto_tamanho_t tamanho);
+
+/* Compara tamanho bytes: <0, 0 ou >0 como memcmp. */
+int mem_comparar(const void *a, const void *b, texto_tamanho_t tamanho);
+
+#endif

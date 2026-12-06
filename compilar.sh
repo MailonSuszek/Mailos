@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================================
-# Mailos Beta v0.1 - Construcao 0.12.2026
+# Mailos Beta v0.1 - Construcao 0.13.2026
 # Compila o nucleo, cria a imagem de disquete, gera a ISO com genisoimage e
 # executa o QEMU com a ISO.
 #
@@ -37,14 +37,14 @@ for ferramenta in gcc ld nasm objcopy genisoimage qemu-system-i386 tar ar; do
 done
 
 echo "=============================================================="
-echo " Mailos Beta v0.1 - Construcao 0.12.2026"
+echo " Mailos Beta v0.1 - Construcao 0.13.2026"
 echo "=============================================================="
 
 rm -rf build/obj build/iso build/pacote_tmp
 mkdir -p build/obj build/iso/inicio/iso build/iso/inicio/disco build/iso/nucleo build/iso/usr build/iso/docs
 
 # --- pacote de atualizacao: a letra do sufixo avanca a cada compilacao ---
-# 0_12_2026_a.auto, 0_12_2026_a.auto, ..., 0_12_2026_a.auto, 0_12_2026_a.auto...
+# 0_13_2026_a.auto, 0_13_2026_a.auto, ..., 0_13_2026_a.auto, 0_13_2026_a.auto...
 # O contador fica em atualização/contador.txt (pasta do projeto); cada
 # compilacao gera um pacote novo la e, via o comando "instalar" dentro do
 # Mailos, tambem no disco Ultra. A iso carrega o pacote apenas como
@@ -53,7 +53,27 @@ mkdir -p build/obj build/iso/inicio/iso build/iso/inicio/disco build/iso/nucleo 
 # o ultimo valor usado fica em atualização/construcao.txt e, se for outro,
 # o contador e zerado automaticamente.
 mkdir -p "atualização"
-CONSTRUCAO_PACOTE="0_12_2026"
+CONSTRUCAO_PACOTE="0_13_2026"
+
+# Arquivos de usuario: vao para usr/ na ISO e no pacote de atualizacao.
+# Formato origem:destino. Uma biblioteca nova entra apenas aqui e ja passa a
+# ser copiada para a ISO, listada no manifesto e incluida no pacote .auto.
+ARQUIVOS_USR=(
+    "build/shell.usr:shell.usr"
+    "src/fonts/mailos-12x24.fnt:mailos-12x24.fnt"
+    "grafico/gfx.gfx:gfx.gfx"
+    "build/libgfx.gfx:libgfx.gfx"
+    "grafico/fer.fer:fer.fer"
+    "build/libfer.fer:libfer.fer"
+    "bibliotecas/texto.str:texto.str"
+    "build/libtexto.str:libtexto.str"
+    "bibliotecas/console.con:console.con"
+    "build/libconsole.con:libconsole.con"
+    "bibliotecas/memoria.mem:memoria.mem"
+    "build/libmemoria.mem:libmemoria.mem"
+    "bibliotecas/eventos.evt:eventos.evt"
+    "build/libeventos.evt:libeventos.evt"
+)
 CONTADOR_ARQ="atualização/contador.txt"
 CONSTRUCAO_ARQ="atualização/construcao.txt"
 CONTADOR=0
@@ -78,26 +98,23 @@ PACOTE="${CONSTRUCAO_PACOTE}_${SUFIXO}.auto"
 echo "      pacote de atualizacao: atualização/$PACOTE"
 mkdir -p build build/pacote_tmp
 printf %s "$PACOTE" > build/pacote_nome.txt
-cat > build/pacote_manifesto.txt <<EOF
-MAILOS BETA v0.1 - PACOTE DE ATUALIZACAO
-pacote: $PACOTE
-versao: 0.12.2026
-data da compilacao: $(date +%Y-%m-%d)
-conteudo:
-  manifesto.txt
-  nucleo/mailos.krn
-  usr/shell.usr
-  usr/mailos-12x24.fnt
-  usr/gfx.gfx
-  usr/libgfx.gfx
-  usr/fer.fer
-  usr/libfer.fer
-  docs/LEIAME.TXT
-  atualização/gere.atua
-  inicio/disco/inimin.disk
-  inicio/disco/inicio.disk
-Use o comando atualizar no Mailos para instalar este pacote.
-EOF
+{
+    echo "MAILOS BETA v0.1 - PACOTE DE ATUALIZACAO"
+    echo "pacote: $PACOTE"
+    echo "versao: 0.13.2026"
+    echo "data da compilacao: $(date +%Y-%m-%d)"
+    echo "conteudo:"
+    echo "  manifesto.txt"
+    echo "  nucleo/mailos.krn"
+    for par in "${ARQUIVOS_USR[@]}"; do
+        echo "  usr/${par##*:}"
+    done
+    echo "  docs/LEIAME.TXT"
+    echo "  atualização/gere.atua"
+    echo "  inicio/disco/inimin.disk"
+    echo "  inicio/disco/inicio.disk"
+    echo "Use o comando atualizar no Mailos para instalar este pacote."
+} > build/pacote_manifesto.txt
 
 # bootloaders (disco e CD): montados ANTES do nucleo; os de disco sao embutidos
 # no nucleo (src/kernel/bootdisk.asm) para o "instalar" gravar a area de boot.
@@ -135,14 +152,19 @@ for fonte in $(find src/kernel -name '*.c' | sort); do
     gcc "${CFLAGS[@]}" -c "$fonte" -o "build/obj/${nome}.o"
 done
 
-# espaco de usuario (ring 3): shell compilado como binario SEPARADO do nucleo
+# espaco de usuario (ring 3): shell e servidor grafico compilados como
+# binario SEPARADO do nucleo (a imagem shell.usr leva os dois programas,
+# cada um em um processo com pilha propria; a ligacao vem depois das libs)
 echo "      gcc src/userspace/shell.c (espaco de usuario ring 3)"
 mkdir -p build/userspace
 gcc -m32 -std=gnu11 -O2 -ffreestanding -fno-pie -fno-pic -fno-stack-protector \
     -fno-builtin -mno-sse -mno-mmx -mno-80387 -msoft-float -nostdlib \
     -c src/userspace/shell.c -o build/userspace/shell.o
-ld -m elf_i386 -T src/userspace/shell.ld -o build/userspace/shell.elf build/userspace/shell.o
-objcopy -O binary build/userspace/shell.elf build/shell.usr
+echo "      gcc src/userspace/servidor_grafico.c (servidor grafico ring 3)"
+gcc -m32 -std=gnu11 -O2 -ffreestanding -fno-pie -fno-pic -fno-stack-protector \
+    -fno-builtin -mno-sse -mno-mmx -mno-80387 -msoft-float -nostdlib \
+    -I bibliotecas -I grafico \
+    -c src/userspace/servidor_grafico.c -o build/userspace/servidor_grafico.o
 # shell de usuario como ARQUIVO SEPARADO na ISO (/usr), NAO embutido no nucleo
 
 echo "      gcc atualização/gerenciador.c (espaco de usuario ring 3)"
@@ -171,6 +193,40 @@ gcc -m32 -std=gnu11 -O2 -ffreestanding -fno-pie -fno-pic -fno-stack-protector \
     -x c -c grafico/libfer.fer -o build/userspace/libfer.o
 ar rcs build/libfer.fer build/userspace/libfer.o
 
+# bibliotecas de usuario de texto, console e memoria (independentes do nucleo):
+# fontes em bibliotecas/*.str, *.con e *.mem; o cabecalho e a biblioteca
+# compilada vao para usr/ na ISO com as mesmas extensoes
+echo "      gcc bibliotecas/libtexto.str (biblioteca de texto, espaco de usuario)"
+gcc -m32 -std=gnu11 -O2 -ffreestanding -fno-pie -fno-pic -fno-stack-protector \
+    -fno-builtin -mno-sse -mno-mmx -mno-80387 -msoft-float -nostdlib \
+    -x c -c bibliotecas/libtexto.str -o build/userspace/libtexto.o
+ar rcs build/libtexto.str build/userspace/libtexto.o
+
+echo "      gcc bibliotecas/libconsole.con (biblioteca de console, espaco de usuario)"
+gcc -m32 -std=gnu11 -O2 -ffreestanding -fno-pie -fno-pic -fno-stack-protector \
+    -fno-builtin -mno-sse -mno-mmx -mno-80387 -msoft-float -nostdlib \
+    -x c -c bibliotecas/libconsole.con -o build/userspace/libconsole.o
+ar rcs build/libconsole.con build/userspace/libconsole.o
+
+echo "      gcc bibliotecas/libmemoria.mem (biblioteca de memoria, espaco de usuario)"
+gcc -m32 -std=gnu11 -O2 -ffreestanding -fno-pie -fno-pic -fno-stack-protector \
+    -fno-builtin -mno-sse -mno-mmx -mno-80387 -msoft-float -nostdlib \
+    -x c -c bibliotecas/libmemoria.mem -o build/userspace/libmemoria.o
+ar rcs build/libmemoria.mem build/userspace/libmemoria.o
+
+echo "      gcc bibliotecas/libeventos.evt (biblioteca de eventos, espaco de usuario)"
+gcc -m32 -std=gnu11 -O2 -ffreestanding -fno-pie -fno-pic -fno-stack-protector \
+    -fno-builtin -mno-sse -mno-mmx -mno-80387 -msoft-float -nostdlib \
+    -x c -c bibliotecas/libeventos.evt -o build/userspace/libeventos.o
+ar rcs build/libeventos.evt build/userspace/libeventos.o
+
+# imagem de usuario: shell + servidor grafico + bibliotecas que eles usam.
+# A tabela .inicio (primeiros 8 bytes) aponta a entrada de cada programa.
+ld -m elf_i386 -T src/userspace/shell.ld -o build/userspace/shell.elf \
+    build/userspace/shell.o build/userspace/servidor_grafico.o \
+    build/libeventos.evt build/libfer.fer
+objcopy -O binary build/userspace/shell.elf build/shell.usr
+
 echo "[2/6] Montando assembly..."
 for asm in src/boot/entrada.asm src/kernel/*.asm; do
     nome="$(basename "$asm" .asm)"
@@ -193,17 +249,15 @@ cp build/inicio.iso build/iso/inicio/iso/inicio.iso
 cp build/inimin.disk build/iso/inicio/disco/inimin.disk
 cp build/inicio.disk build/iso/inicio/disco/inicio.disk
 cp build/mailos.krn build/iso/nucleo/mailos.krn
-cp build/shell.usr build/iso/usr/shell.usr
-cp grafico/gfx.gfx build/iso/usr/gfx.gfx
-cp build/libgfx.gfx build/iso/usr/libgfx.gfx
-cp grafico/fer.fer build/iso/usr/fer.fer
-cp build/libfer.fer build/iso/usr/libfer.fer
-cp src/fonts/mailos-12x24.fnt build/iso/usr/mailos-12x24.fnt
+# bibliotecas e programas de usuario: lista unica em ARQUIVOS_USR
+for par in "${ARQUIVOS_USR[@]}"; do
+    cp "${par%%:*}" "build/iso/usr/${par##*:}"
+done
 # na ISO: apenas a pasta atualização/ vazia, para passar ao disco - e ali que
 # o comando "atualizar" baixa do GitHub e instala os pacotes .auto
 mkdir -p build/iso/atualização
 cat > build/iso/docs/LEIAME.TXT <<'EOF'
-MAILOS BETA v0.1 - CONSTRUCAO 0.12.2026
+MAILOS BETA v0.1 - CONSTRUCAO 0.13.2026
 Sistema operacional independente para arquitetura x86 (32 bits).
 ISO inicializavel (El Torito sem emulacao) lendo arquivos do CD-ROM.
 Layout (cada arquivo separado, sem imagens .img):
@@ -212,12 +266,20 @@ Layout (cada arquivo separado, sem imagens .img):
   inicio/disco/inimin.disk estagio 1 de boot por disco (setor 0 do disco.img)
   inicio/disco/inicio.disk estagio 2 de boot por disco (bloco 275 do disco.img)
   nucleo/mailos.krn        nucleo do sistema (lido do CD-ROM pelo estagio 2)
-  usr/shell.usr            shell de usuario ring 3 (lido pelo estagio 2; separado do nucleo)
+  usr/shell.usr            shell + servidor grafico ring 3 (dois processos; lido pelo estagio 2)
   usr/mailos-12x24.fnt     fonte bitmap 12x24 usada no modo de video
   usr/gfx.gfx              cabecalho da biblioteca grafica (espaco de usuario)
   usr/libgfx.gfx           biblioteca grafica compilada (desenha em buffer de memoria)
   usr/fer.fer              cabecalho da biblioteca de framebuffer (espaco de usuario)
   usr/libfer.fer           biblioteca de framebuffer compilada (resolucao/pixels/buffers/tela)
+  usr/texto.str            cabecalho da biblioteca de texto (espaco de usuario)
+  usr/libtexto.str         biblioteca de texto compilada (texto, numeros, memoria)
+  usr/console.con          cabecalho da biblioteca de console (espaco de usuario)
+  usr/libconsole.con       biblioteca de console compilada (escrever, teclas, ler linha)
+  usr/memoria.mem          cabecalho da biblioteca de memoria (espaco de usuario)
+  usr/libmemoria.mem       biblioteca de memoria compilada (alocar/liberar)
+  usr/eventos.evt          cabecalho da biblioteca de eventos (espaco de usuario)
+  usr/libeventos.evt       biblioteca de eventos compilada (teclado e mouse)
   atualização/             pasta vazia: destino dos pacotes baixados do GitHub
   docs/LEIAME.TXT          este arquivo
 Atualizacoes: a pasta atualização/ vai vazia para o disco; no sistema
@@ -227,7 +289,7 @@ O bootloader Mailos carrega os arquivos diretamente do CD-ROM (ISO9660).
 A interface inicia sempre em modo de video (framebuffer VBE), sem modo texto,
 e exibe os textos com a fonte bitmap .fnt.
 EOF
-genisoimage -quiet -R -J -V "MAILOS_BETA_0_12_2026" \
+genisoimage -quiet -R -J -V "MAILOS_BETA_0_13_2026" \
     -b inicio/iso/inimin.iso -no-emul-boot -boot-load-size 1 \
     -o build/mailos.iso build/iso
 echo "      ISO: build/mailos.iso ($(stat -c %s build/mailos.iso) bytes)"
@@ -239,21 +301,25 @@ mkdir -p build/pacote_tmp/nucleo build/pacote_tmp/usr build/pacote_tmp/inicio/di
          "build/pacote_tmp/atualização" build/pacote_tmp/docs
 cp build/pacote_manifesto.txt build/pacote_tmp/manifesto.txt
 cp build/mailos.krn build/pacote_tmp/nucleo/mailos.krn
-cp build/shell.usr build/pacote_tmp/usr/shell.usr
+# tudo o que esta em usr/ na ISO entra no pacote (inclusive bibliotecas novas)
+cp -a build/iso/usr/. build/pacote_tmp/usr/
 cp build/gere.atua "build/pacote_tmp/atualização/gere.atua"
-cp src/fonts/mailos-12x24.fnt build/pacote_tmp/usr/mailos-12x24.fnt
-cp grafico/gfx.gfx build/pacote_tmp/usr/gfx.gfx
-cp build/libgfx.gfx build/pacote_tmp/usr/libgfx.gfx
-cp grafico/fer.fer build/pacote_tmp/usr/fer.fer
-cp build/libfer.fer build/pacote_tmp/usr/libfer.fer
 cp build/iso/docs/LEIAME.TXT build/pacote_tmp/docs/LEIAME.TXT
 cp build/inimin.disk build/pacote_tmp/inicio/disco/inimin.disk
 cp build/inicio.disk build/pacote_tmp/inicio/disco/inicio.disk
+ARQUIVOS_PACOTE=(
+    manifesto.txt
+    nucleo/mailos.krn
+    docs/LEIAME.TXT
+    atualização/gere.atua
+    inicio/disco/inimin.disk
+    inicio/disco/inicio.disk
+)
+for par in "${ARQUIVOS_USR[@]}"; do
+    ARQUIVOS_PACOTE+=("usr/${par##*:}")
+done
 tar --format=ustar --owner=0 --group=0 --numeric-owner --mode='0644' --mtime='1970-01-01 00:00:00' \
-    -cf "atualização/$PACOTE" -C build/pacote_tmp \
-    manifesto.txt nucleo/mailos.krn usr/shell.usr usr/mailos-12x24.fnt \
-    usr/gfx.gfx usr/libgfx.gfx usr/fer.fer usr/libfer.fer docs/LEIAME.TXT \
-    "atualização/gere.atua" inicio/disco/inimin.disk inicio/disco/inicio.disk
+    -cf "atualização/$PACOTE" -C build/pacote_tmp "${ARQUIVOS_PACOTE[@]}"
 echo "      pacote: atualização/$PACOTE ($(stat -c %s "atualização/$PACOTE") bytes, tar)"
 
 if [ ! -f disco.img ]; then

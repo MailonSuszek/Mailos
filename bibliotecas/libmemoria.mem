@@ -1,0 +1,43 @@
+/* Mailos Beta v0.1 - libmemoria: implementacao da alocacao de usuario
+ *
+ * Fala com o nucleo somente por int 0x80. A API fica em memoria.mem; o
+ * compilar.sh gera usr/libmemoria.mem na ISO.
+ */
+#include "memoria.mem"
+
+typedef unsigned int u32;
+
+/* numeros de chamada de sistema (espelham src/include/syscall.h) */
+#define SYS_ALOCAR   14
+#define SYS_LIBERAR  15
+
+static int memoria_syscall(u32 num, u32 a1, u32 a2, u32 a3)
+{
+    int ret;
+    __asm__ volatile("int $0x80"
+                     : "=a"(ret)
+                     : "a"(num), "b"(a1), "c"(a2), "d"(a3)
+                     : "memory");
+    return ret;
+}
+
+void *mem_alocar(unsigned int bytes)
+{
+    if (!bytes) return 0;
+    return (void *)memoria_syscall(SYS_ALOCAR, bytes, 0, 0);
+}
+
+void mem_liberar(void *ponteiro)
+{
+    if (ponteiro) memoria_syscall(SYS_LIBERAR, (u32)ponteiro, 0, 0);
+}
+
+void *mem_alocar_zerada(unsigned int bytes)
+{
+    void *ponteiro = mem_alocar(bytes);
+    unsigned char *p = (unsigned char *)ponteiro;
+    unsigned int i;
+    if (!ponteiro) return 0;
+    for (i = 0; i < bytes; i++) p[i] = 0;
+    return ponteiro;
+}

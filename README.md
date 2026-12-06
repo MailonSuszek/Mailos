@@ -1,4 +1,4 @@
-# Mailos Beta v0.1 — Construção 0.12.2026
+# Mailos Beta v0.1 — Construção 0.13.2026
 
 Sistema operacional experimental escrito do zero para **x86 de 32 bits**, com
 bootloader próprio, kernel monolítico, sistema de arquivos **UltraFS**, pilha
@@ -26,9 +26,10 @@ arquivos, as mensagens e a interface estão em português.
 | Arquivos | VFS + UltraFS com inodes, diretórios e dispositivos em `/dev` |
 | Discos | ATA PIO, SATA AHCI e NVMe por polling/DMA |
 | Rede | Intel e1000, ARP, IPv4, ICMP, UDP e TCP |
-| Atualização | Pacote `0_12_2026_<letra>.auto` a cada compilação; `atualizar` baixa dos Releases do GitHub e aplica só no sistema do disco (a ISO leva a pasta `atualização/` vazia) |
+| Atualização | Pacote `0_13_2026_<letra>.auto` a cada compilação; `atualizar` baixa dos Releases do GitHub e aplica só no sistema do disco (a ISO leva a pasta `atualização/` vazia) |
 | Entrada | Teclado e mouse PS/2, serial e framebuffer VBE |
 | Gráficos | Framebuffer VBE no kernel + `libgfx` (`.gfx`, desenha em buffer de memória) e `libfer` (`.fer`, gerencia resolução, pixels, buffers e atualização da tela via syscalls) |
+| Bibliotecas de usuário | `libtexto` (`.str`, texto/números/memória), `libconsole` (`.con`, escrita, teclado e leitura de linha), `libmemoria` (`.mem`, alocação via syscalls) e `libeventos` (`.evt`, eventos de teclado e mouse) |
 | USB | Detecção e inicialização de UHCI, OHCI, EHCI e xHCI |
 | Energia | ACPI com fallback para os métodos do QEMU |
 
@@ -486,6 +487,97 @@ if (fer_iniciar(&modo)) {
 Na ISO vão `usr/fer.fer` (a API) e `usr/libfer.fer` (a implementação
 compilada, um arquivo `ar`).
 
+### Bibliotecas de texto, console e memória
+
+Mais três bibliotecas de espaço de usuário, com os fontes em `bibliotecas/`:
+
+- `texto.str` / `libtexto.str` (`.str`) — texto e memória puros: comprimento,
+  comparação, prefixo, cópia/concatenação limitada, conversão texto ↔ número
+  (decimal e outras bases) e `mem_definir`/`mem_copiar`/`mem_comparar`;
+- `console.con` / `libconsole.con` (`.con`) — console via syscalls:
+  `con_escrever`, `con_numero`/`con_inteiro`/`con_hex`, `con_tecla` e
+  `con_ler_linha` (com eco e backspace);
+- `memoria.mem` / `libmemoria.mem` (`.mem`) — alocação no heap do kernel por
+  `SYS_ALOCAR`/`SYS_LIBERAR`: `mem_alocar`, `mem_liberar` e
+  `mem_alocar_zerada`;
+- `eventos.evt` / `libeventos.evt` (`.evt`) — consome os eventos de entrada do
+  núcleo via `SYS_LER_EVENTO`: `evento_ler`, `evento_ler_varios`,
+  `evento_aguardar` (cede a CPU enquanto a fila está vazia) e os testes
+  `evento_e_tecla` / `evento_e_mouse`.
+
+Na ISO vão os cabeçalhos e as implementações compiladas: `usr/texto.str`,
+`usr/libtexto.str`, `usr/console.con`, `usr/libconsole.con`, `usr/memoria.mem`,
+`usr/libmemoria.mem`, `usr/eventos.evt` e `usr/libeventos.evt`.
+
+---
+
+## Eventos de entrada (teclado + mouse)
+
+As interrupções do teclado e do mouse não entregam só bytes ao shell: elas
+também transformam a entrada em **eventos** numa fila circular do núcleo
+(`src/kernel/eventos.c`, 128 eventos). Cada evento tem o mesmo layout no
+núcleo e no espaço de usuário (`evento_entrada_t` = `evento_t`):
+
+| Campo | Conteúdo |
+|---|---|
+| `tipo` | `EVENTO_TECLA_BAIXO` (1), `EVENTO_TECLA_CIMA` (2), `EVENTO_MOUSE_MOVER` (3) ou `EVENTO_MOUSE_BOTAO` (4) |
+| `codigo` | scancode da tecla (estendidas com prefixo `0x100`) ou botões do mouse que mudaram |
+| `caractere` | ASCII traduzido (teclado); 0 quando não há |
+| `x`, `y` | posição absoluta do mouse na tela |
+| `dx`, `dy` | deslocamento do mouse desde o evento anterior (já em coordenadas da tela) |
+| `modificadores` | `EVENTO_MOD_SHIFT`, `EVENTO_MOD_CTRL`, `EVENTO_MOD_ALT`, `EVENTO_MOD_CAPS` |
+| `botoes` | `EVENTO_BOTAO_ESQ`, `EVENTO_BOTAO_DIR`, `EVENTO_BOTAO_MEIO` |
+| `ticks` | instante do evento (timer do núcleo) |
+
+O processo consome pela chamada de sistema **`SYS_LER_EVENTO` (39)**:
+`ebx` = buffer, `ecx` = máximo; retorna quantos eventos foram copiados
+(0 = fila vazia, -1 = buffer inválido). A leitura não bloqueia: use
+`SYS_DORMIR`/`SYS_CEDER` e tente de novo, ou a função `evento_aguardar` da
+biblioteca.
+
+```c
+#include "eventos.evt"
+
+evento_t e;
+if (evento_ler(&e) == 1 && evento_e_tecla(&e) && e.tipo == EVENTO_TECLA_BAIXO) {
+    if (e.codigo == EVENTO_CODIGO_ACIMA) { /* seta para cima */ }
+    if (e.caractere) con_caractere((char)e.caractere);
+}
+```
+
+A fila de caracteres antiga (`SYS_LER_TECLA`, usada pelo shell) continua
+funcionando em paralelo, sem mudança para os programas existentes.
+
+---
+
+## Servidor gráfico e processos de usuário
+
+A imagem `usr/shell.usr` leva **dois programas** ligados juntos: o shell e o
+servidor gráfico. A seção `.inicio` (primeiros 8 bytes do binário) guarda os
+dois pontos de entrada; o núcleo (`src/kernel/usuario.c`) mapeia a imagem uma
+vez, dá uma **pilha própria a cada processo** e entra em ring 3 no primeiro.
+A troca de contexto acontece dentro do `int 0x80` quando o processo chama
+`SYS_CEDER` (escalonamento **cooperativo** round-robin): o núcleo salva os
+registradores e o quadro de iret do processo atual e restaura o do próximo.
+Os dois processos compartilham a imagem (sem isolamento de memória), mas cada
+um tem seu fluxo de execução e sua pilha.
+
+O **servidor gráfico** (`src/userspace/servidor_grafico.c`) é o dono da
+camada visual:
+
+- abre (ou cria) a fila IPC **`grafico`** e recebe mensagens dos clientes:
+  `GRAF_CURSOR_MOSTRAR` (1), `GRAF_CURSOR_ESCONDER` (2), `GRAF_SUPERFICIE`
+  (3, retângulo `{x, y, largura, altura, cor}`) e `GRAF_LIMPAR` (4);
+- mantém **superfícies**: antes de desenhar, salva o fundo da tela
+  (`SYS_VIDEO_CAPTURAR`, 40) e o restaura ao mover/remover, então o texto do
+  console por baixo não é apagado;
+- consome os eventos do teclado/mouse (`SYS_LER_EVENTO`) e compõe a tela com
+  `fer_atualizar_area`.
+
+No shell, o comando **`mouse`** manda `GRAF_CURSOR_MOSTRAR`/`ESCONDER` para a
+fila `grafico`: aparece uma **bolinha branca** no cursor do mouse, que se move
+junto com o mouse (digite `mouse` de novo para esconder).
+
 ---
 
 ## Daemons e biblioteca C
@@ -515,6 +607,7 @@ comandos:
 | `formatar disco <nome>` | formata o disco em Ultra, vazio |
 | `instalar` | instala o sistema no disco Ultra montado, após confirmação (`s` + Enter) |
 | `rede` | mostra MAC, IP, máscara, gateway, DNS e contadores da rede e1000 |
+| `mouse` | mostra/esconde a bolinha branca do cursor do mouse (desenhada pelo servidor gráfico em ring 3) |
 | `atualizar` | busca os pacotes `.auto` nos Releases do GitHub (`MailonSuszek/Mailos`), baixa o escolhido para `/atualização` e instala (Enter cancela; depois pergunta se reinicia) — só existe quando o sistema foi iniciado pelo disco |
 | `sobre` | mostra informações do sistema e a última atualização aplicada (ou "nunca recebeu atualização") |
 | `ajuda` | mostra estes comandos |
@@ -546,7 +639,7 @@ Mailos:/> sobre
 Mailos Beta - sistema operacional x86 (32 bits)
 Sistema de arquivos: Ultra
 Versão: 0.1
-Construção: 0.12.2026
+Construção: 0.13.2026
 Última atualização: nunca recebeu atualização
 ```
 
@@ -600,7 +693,7 @@ A pasta **`atualização/`** aparece no projeto, na ISO e no disco:
 
 - **No projeto** (`Mailos/Desenvolvimento/atualização/`): `gerenciador.c`
   (código-fonte do gerenciador), `contador.txt` (conta as compilações) e os
-  pacotes gerados (`0_12_2026_a.auto`, `0_12_2026_b.auto`, ...);
+  pacotes gerados (`0_13_2026_a.auto`, `0_13_2026_b.auto`, ...);
 - **Na ISO** (`atualização/`): o pacote da compilação atual, apenas como
   distribuição (o boot pela ISO não aplica atualização);
 - **No disco Ultra**, na pasta `/atualização/`: o `gere.atua` e o pacote
@@ -616,7 +709,7 @@ apenas como estrutura para passar ao disco; os pacotes são baixados do
 GitHub para a pasta do sistema instalado, e a atualização em si é aplicada
 pelo sistema iniciado do disco.
 
-Cada compilação gera um pacote novo `0_12_2026_<letra>.auto` — a letra vem
+Cada compilação gera um pacote novo `0_13_2026_<letra>.auto` — a letra vem
 do contador (`a`, `b`, `c`, ..., `z`, `aa`, ...) e avança sempre dentro da
 mesma construção, então nunca sobrescreve o pacote da compilação anterior
 no projeto. **Quando a construção muda** (a base do nome em `compilar.sh`),
@@ -640,12 +733,20 @@ o sistema:
 ```text
 manifesto.txt                     nome/versão/data e lista do conteúdo
 nucleo/mailos.krn                 núcleo novo
-usr/shell.usr                     shell novo
+usr/shell.usr                     shell + servidor gráfico novos
 usr/mailos-12x24.fnt              fonte do vídeo
 usr/gfx.gfx                       cabeçalho da biblioteca gráfica
 usr/libgfx.gfx                    biblioteca gráfica compilada
 usr/fer.fer                       cabeçalho da biblioteca de framebuffer
 usr/libfer.fer                    biblioteca de framebuffer compilada
+usr/texto.str                     cabeçalho da biblioteca de texto
+usr/libtexto.str                  biblioteca de texto compilada
+usr/console.con                   cabeçalho da biblioteca de console
+usr/libconsole.con                biblioteca de console compilada
+usr/memoria.mem                   cabeçalho da biblioteca de memória
+usr/libmemoria.mem                biblioteca de memória compilada
+usr/eventos.evt                   cabeçalho da biblioteca de eventos
+usr/libeventos.evt                biblioteca de eventos compilada
 docs/LEIAME.TXT                   documentação do sistema
 atualização/gere.atua              o próprio gerenciador
 inicio/disco/inimin.disk          boot de disco
@@ -668,10 +769,10 @@ GitHub (`github.c`) e de aplicação (`vfs_aplicar_pacote`). O fluxo é:
 Mailos:/> atualizar
 Buscando atualizacoes no GitHub (MailonSuszek/Mailos)...
 Pacotes de atualizacao disponiveis (GitHub Releases):
-1 - 0_12_2026_c.auto (143360 bytes)
+1 - 0_13_2026_c.auto (143360 bytes)
 Qual pacote deseja instalar? (numero + Enter, ou Enter para cancelar): 1
-Baixando 0_12_2026_c.auto ...
-Instalando 0_12_2026_c.auto ...
+Baixando 0_13_2026_c.auto ...
+Instalando 0_13_2026_c.auto ...
 Pacote instalado com sucesso.
 Reiniciar agora? Digite s e aperte Enter para reiniciar, ou Enter para sair sem reiniciar:
 ```
@@ -780,10 +881,11 @@ comando de shell para USB).
 ```text
 Mailos/Desenvolvimento/
 ├── compilar.sh              # build, ISO, disco e QEMU
-├── atualização/             # gerenciador.c, contador.txt, construcao.txt e pacotes 0_12_2026_<letra>.auto
+├── atualização/             # gerenciador.c, contador.txt, construcao.txt e pacotes 0_13_2026_<letra>.auto
 ├── .vscode/tasks.json       # tarefas do VS Code (Ctrl+Shift+B)
 ├── disco.img                # disco de 16 MB (criado vazio se não existir; o build nunca o apaga)
 ├── grafico/                 # libgfx (gfx.gfx/libgfx.gfx, .gfx) e libfer (fer.fer/libfer.fer, .fer)
+├── bibliotecas/             # libtexto (.str), libconsole (.con), libmemoria (.mem) e libeventos (.evt)
 ├── src/
 │   ├── boot/
 │   │   ├── estagio1.asm     # setor de boot do CD (inimin.iso, 512 bytes)
@@ -823,12 +925,13 @@ Mailos/Desenvolvimento/
 │   │   ├── energia.c        # ACPI e desligamento
 │   │   ├── registro.c       # log interno do kernel
 │   │   ├── daemons.c        # daemons do sistema
-│   │   ├── usuario.c/.asm   # entrada em ring 3 (shell de usuário)
+│   │   ├── usuario.c/.asm   # entrada em ring 3 e troca de contexto dos processos
 │   │   ├── string.c, printf.c, libc.c # strings, printf e biblioteca C do kernel
 │   │   └── linker.ld        # mapa do núcleo (ligado em 0x10000)
 │   └── userspace/
 │       ├── shell.c          # shell de usuário ring 3 (/usr/shell.usr na ISO)
-│       └── shell.ld         # linker do shell (base 0x40000000)
+│       ├── servidor_grafico.c # servidor gráfico ring 3 (mesma imagem do shell)
+│       └── shell.ld         # linker da imagem de usuário (base 0x40000000)
 └── build/                   # artefatos gerados (ISO, .krn, .usr, *.disk, *.gfx, objetos)
 ```
 
@@ -836,9 +939,10 @@ Mailos/Desenvolvimento/
 
 ## Limitações conhecidas
 
-- Apenas 32 bits e um núcleo de CPU. Há um único programa de usuário (o shell
-  em ring 3, via `int 0x80`); não há `fork`, `exec` nem vários processos de
-  usuário.
+- Apenas 32 bits e um núcleo de CPU. Dois processos de usuário (shell e
+  servidor gráfico em ring 3, via `int 0x80`) alternam de forma cooperativa
+  sobre a mesma pilha de núcleo; não há `fork`, `exec`, preempção entre
+  processos de usuário nem isolamento de memória entre eles.
 - Sem paginação sob demanda, swap ou isolamento de memória entre tarefas.
 - UltraFS usa alocação contígua, não tem journaling, permissões, links ou
   carimbos de data completos.
@@ -869,6 +973,6 @@ Mailos/Desenvolvimento/
 
 ---
 
-**Mailos Beta v0.1 — Construção 0.12.2026**
+**Mailos Beta v0.1 — Construção 0.13.2026**
 
 Sistema operacional independente para x86 de 32 bits.

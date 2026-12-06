@@ -1,4 +1,4 @@
-MAILOS BETA v0.1 - CONSTRUCAO 0.12.2026
+MAILOS BETA v0.1 - CONSTRUCAO 0.13.2026
 Sistema operacional independente para arquitetura x86 (32 bits).
 ISO inicializavel (El Torito sem emulacao) lendo arquivos do CD-ROM.
 Layout (cada arquivo separado, sem imagens .img):
@@ -7,12 +7,20 @@ Layout (cada arquivo separado, sem imagens .img):
   inicio/disco/inimin.disk estagio 1 de boot por disco (setor 0 do disco.img)
   inicio/disco/inicio.disk estagio 2 de boot por disco (bloco 275 do disco.img)
   nucleo/mailos.krn        nucleo do sistema (lido do CD-ROM pelo estagio 2)
-  usr/shell.usr            shell de usuario ring 3 (lido pelo estagio 2; separado do nucleo)
+  usr/shell.usr            shell + servidor grafico ring 3 (dois processos; lido pelo estagio 2)
   usr/mailos-12x24.fnt     fonte bitmap 12x24 usada no modo de video
   usr/gfx.gfx              cabecalho da biblioteca grafica (espaco de usuario)
   usr/libgfx.gfx           biblioteca grafica compilada (desenha em buffer de memoria)
   usr/fer.fer              cabecalho da biblioteca de framebuffer (espaco de usuario)
   usr/libfer.fer           biblioteca de framebuffer compilada (resolucao/pixels/buffers/tela)
+  usr/texto.str            cabecalho da biblioteca de texto (espaco de usuario)
+  usr/libtexto.str         biblioteca de texto compilada (texto, numeros, memoria)
+  usr/console.con          cabecalho da biblioteca de console (espaco de usuario)
+  usr/libconsole.con       biblioteca de console compilada (escrever, teclas, ler linha)
+  usr/memoria.mem          cabecalho da biblioteca de memoria (espaco de usuario)
+  usr/libmemoria.mem       biblioteca de memoria compilada (alocar/liberar)
+  usr/eventos.evt          cabecalho da biblioteca de eventos (espaco de usuario)
+  usr/libeventos.evt       biblioteca de eventos compilada (teclado e mouse)
   atualização/             pasta vazia: destino dos pacotes baixados do GitHub
   docs/LEIAME.TXT          este arquivo
 Atualizacoes: a pasta atualização/ vai vazia para o disco; no sistema

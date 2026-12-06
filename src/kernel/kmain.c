@@ -12,6 +12,7 @@
 #include "gdt.h"
 #include "idt.h"
 #include "entrada.h"
+#include "eventos.h"
 #include "timer.h"
 #include "scheduler.h"
 #include "pci.h"
@@ -48,6 +49,7 @@ void kmain(void)
 
     gdt_iniciar();
     entrada_iniciar();
+    eventos_iniciar();
     idt_iniciar();
     interrupcoes_iniciar();
 
@@ -86,8 +88,9 @@ void kmain(void)
     daemons_iniciar();
     /* shell passa para o espaco de usuario (ring 3); nao roda mais em nucleo */
 
-    /* entra em ring 3 com um shell separado; nunca retorna */
-    usuario_shell_iniciar();
+    /* entra em ring 3 com o shell e o servidor grafico como processos
+     * separados; nunca retorna */
+    usuario_iniciar();
 
     for (;;) {
         __asm__ volatile("cli; hlt");

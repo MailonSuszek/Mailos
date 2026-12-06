@@ -32,6 +32,13 @@ void ipc_iniciar(void)
 
 int ipc_criar_fila(const char *nome)
 {
+    /* criar ou abrir: um nome ja existente devolve a mesma fila, para
+     * dois processos (ex.: shell e servidor grafico) conversarem */
+    if (nome) {
+        for (int i = 0; i < IPC_MAX_FILAS; i++) {
+            if (filas[i].usado && strcmp(filas[i].nome, nome) == 0) return i;
+        }
+    }
     for (int i = 0; i < IPC_MAX_FILAS; i++) {
         if (filas[i].usado) continue;
         memset(&filas[i], 0, sizeof(filas[i]));

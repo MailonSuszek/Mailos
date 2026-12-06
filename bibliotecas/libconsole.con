@@ -1,0 +1,120 @@
+/* Mailos Beta v0.1 - libconsole: implementacao do console de usuario
+ *
+ * Fala com o nucleo somente por int 0x80. A API fica em console.con; o
+ * compilar.sh gera usr/libconsole.con na ISO.
+ */
+#include "console.con"
+
+typedef unsigned int u32;
+
+/* numeros de chamada de sistema (espelham src/include/syscall.h) */
+#define SYS_ESCREVER   1
+#define SYS_LER_TECLA  13
+#define SYS_LIMPAR     26
+
+static int con_syscall(u32 num, u32 a1, u32 a2, u32 a3)
+{
+    int ret;
+    __asm__ volatile("int $0x80"
+                     : "=a"(ret)
+                     : "a"(num), "b"(a1), "c"(a2), "d"(a3)
+                     : "memory");
+    return ret;
+}
+
+void con_escrever(const char *texto)
+{
+    if (texto) con_syscall(SYS_ESCREVER, (u32)texto, 0, 0);
+}
+
+void con_caractere(char c)
+{
+    char texto[2];
+    texto[0] = c;
+    texto[1] = 0;
+    con_escrever(texto);
+}
+
+void con_nova_linha(void)
+{
+    con_caractere('\n');
+}
+
+void con_numero(unsigned int valor)
+{
+    char texto[16];
+    int pos = 0;
+    if (!valor) {
+        con_caractere('0');
+        return;
+    }
+    while (valor && pos < (int)sizeof(texto) - 1) {
+        texto[pos++] = (char)('0' + (valor % 10));
+        valor /= 10;
+    }
+    while (pos > 0) con_caractere(texto[--pos]);
+}
+
+void con_inteiro(int valor)
+{
+    if (valor < 0) {
+        con_caractere('-');
+        /* -(valor + 1) + 1 evita estouro em INT_MIN */
+        con_numero((unsigned int)(-(valor + 1)) + 1u);
+    } else {
+        con_numero((unsigned int)valor);
+    }
+}
+
+void con_hex(unsigned int valor)
+{
+    static const char digitos[] = "0123456789abcdef";
+    char texto[8];
+    int pos = 0;
+    if (!valor) {
+        con_caractere('0');
+        return;
+    }
+    while (valor && pos < (int)sizeof(texto)) {
+        texto[pos++] = digitos[valor & 0xF];
+        valor >>= 4;
+    }
+    while (pos > 0) con_caractere(texto[--pos]);
+}
+
+void con_limpar(void)
+{
+    con_syscall(SYS_LIMPAR, 0, 0, 0);
+}
+
+int con_tecla(void)
+{
+    return con_syscall(SYS_LER_TECLA, 0, 0, 0);
+}
+
+int con_ler_linha(char *buffer, int maximo)
+{
+    int n = 0;
+    if (!buffer || maximo <= 0) return 0;
+    for (;;) {
+        int c = con_tecla();
+        if (c < 0) continue;                 /* nada na fila: tenta de novo */
+        if (c == '\n' || c == '\r') {
+            buffer[n] = 0;
+            con_nova_linha();
+            return n;
+        }
+        if (c == '\b' || c == 127) {         /* backspace */
+            if (n > 0) {
+                n--;
+                con_escrever("\b \b");
+            }
+            continue;
+        }
+        if (c < 32 || c > 126) continue;     /* ignora teclas especiais */
+        if (n < maximo - 1) {
+            buffer[n++] = (char)c;
+            con_caractere((char)c);
+        }
+    }
+}

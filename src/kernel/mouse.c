@@ -5,10 +5,13 @@
 #include "mouse.h"
 #include "io.h"
 #include "pic.h"
+#include "video.h"
+#include "eventos.h"
 
 static int presente;
 static int px, py;
-static int botoes;
+static int botoes, botoes_anteriores;
+static int tela_largura, tela_altura;
 
 static void mouse_aguardar_leitura(void)
 {
@@ -40,10 +43,19 @@ static u8 mouse_ler(void)
 
 void mouse_iniciar(void)
 {
+    info_video_modo_t modo;
+
     presente = 0;
-    px = 512;
-    py = 384;
+    tela_largura = 1024;
+    tela_altura = 768;
+    if (video_obter_modo(&modo) && modo.ativo && modo.largura && modo.altura) {
+        tela_largura = (int)modo.largura;
+        tela_altura = (int)modo.altura;
+    }
+    px = tela_largura / 2;
+    py = tela_altura / 2;
     botoes = 0;
+    botoes_anteriores = 0;
 
     /* habilita a porta auxiliar */
     mouse_aguardar_escrita();
@@ -86,11 +98,19 @@ void mouse_interrupcao(void)
     if (pacote[0] & 0x40) dx |= ~0xFF;
     if (pacote[0] & 0x80) dy |= ~0xFF;
     px += dx;
-    py -= dy;
+    py -= dy;   /* o pacote usa y para cima; a tela cresce para baixo */
     if (px < 0) px = 0;
     if (py < 0) py = 0;
-    if (px > 1023) px = 1023;
-    if (py > 767) py = 767;
+    if (px > tela_largura - 1) px = tela_largura - 1;
+    if (py > tela_altura - 1) py = tela_altura - 1;
     botoes = pacote[0] & 0x07;
+
+    /* eventos consumiveis por processos: movimento e mudanca de botoes */
+    if (dx || dy) eventos_mouse_mover(px, py, dx, -dy, (u32)botoes);
+    {
+        u32 mudados = (u32)(botoes ^ botoes_anteriores);
+        if (mudados) eventos_mouse_botao(mudados, px, py, (u32)botoes);
+        botoes_anteriores = botoes;
+    }
 }
 

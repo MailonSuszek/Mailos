@@ -1,10 +1,11 @@
-/* Shell de usuario (ring 3): binario plano separado, endereco base proprio. */
+/* Imagem de usuario (ring 3): binario plano separado com o shell e o
+ * servidor grafico; a tabela .inicio aponta a entrada de cada programa. */
 OUTPUT_FORMAT(elf32-i386)
 ENTRY(_start)
 SECTIONS
 {
     . = 0x40000000;
-    .text : { *(.text._start) *(.text*) }
+    .text : { *(.inicio) *(.text._start) *(.text*) }
     .rodata : { *(.rodata*) }
     .data : { *(.data*) }
     .bss : { *(.bss*) *(COMMON) }

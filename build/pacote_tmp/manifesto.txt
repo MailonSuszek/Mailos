@@ -1,6 +1,6 @@
 MAILOS BETA v0.1 - PACOTE DE ATUALIZACAO
-pacote: 0_12_2026_b.auto
-versao: 0.12.2026
+pacote: 0_13_2026_l.auto
+versao: 0.13.2026
 data da compilacao: 2026-12-06
 conteudo:
   manifesto.txt
@@ -11,6 +11,14 @@ conteudo:
   usr/libgfx.gfx
   usr/fer.fer
   usr/libfer.fer
+  usr/texto.str
+  usr/libtexto.str
+  usr/console.con
+  usr/libconsole.con
+  usr/memoria.mem
+  usr/libmemoria.mem
+  usr/eventos.evt
+  usr/libeventos.evt
   docs/LEIAME.TXT
   atualização/gere.atua
   inicio/disco/inimin.disk

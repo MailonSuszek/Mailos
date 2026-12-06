@@ -1,0 +1,150 @@
+/* Mailos Beta v0.1 - libtexto: implementacao dos utilitarios de texto
+ *
+ * Independente do kernel: nao usa chamadas de sistema. A API fica em
+ * texto.str; o compilar.sh gera usr/libtexto.str na ISO.
+ */
+#include "texto.str"
+
+int texto_comprimento(const char *texto)
+{
+    int n = 0;
+    if (!texto) return 0;
+    while (texto[n]) n++;
+    return n;
+}
+
+int texto_igual(const char *a, const char *b)
+{
+    if (!a || !b) return a == b;
+    while (*a && *b) {
+        if (*a != *b) return 0;
+        a++;
+        b++;
+    }
+    return *a == *b;
+}
+
+int texto_comeca_com(const char *texto, const char *prefixo)
+{
+    if (!texto || !prefixo) return 0;
+    while (*prefixo) {
+        if (*texto != *prefixo) return 0;
+        texto++;
+        prefixo++;
+    }
+    return 1;
+}
+
+int texto_copiar(char *destino, const char *origem, int maximo)
+{
+    int n = 0;
+    if (!destino || maximo <= 0) return 0;
+    if (origem) {
+        while (origem[n] && n < maximo - 1) {
+            destino[n] = origem[n];
+            n++;
+        }
+    }
+    destino[n] = 0;
+    return n;
+}
+
+int texto_concatenar(char *destino, const char *origem, int maximo)
+{
+    int n = 0;
+    if (!destino || maximo <= 0) return 0;
+    while (destino[n] && n < maximo - 1) n++;
+    if (origem) {
+        int i = 0;
+        while (origem[i] && n < maximo - 1) destino[n++] = origem[i++];
+    }
+    destino[n] = 0;
+    return n;
+}
+
+int texto_para_numero(const char *texto)
+{
+    int valor = 0;
+    int negativo = 0;
+    if (!texto || !*texto) return -1;
+    if (*texto == '-') {
+        negativo = 1;
+        texto++;
+    }
+    if (!*texto) return -1;
+    for (; *texto; texto++) {
+        if (*texto < '0' || *texto > '9') return -1;
+        if (valor > 214748364) return -1;   /* estouraria int */
+        valor = valor * 10 + (*texto - '0');
+        if (valor < 0) return -1;
+    }
+    return negativo ? -valor : valor;
+}
+
+int numero_para_texto_base(unsigned int valor, int base, char *saida, int maximo)
+{
+    static const char digitos[] = "0123456789abcdef";
+    char invertido[32];
+    int n = 0;
+    int i;
+    if (!saida || maximo <= 0 || base < 2 || base > 16) return -1;
+    do {
+        invertido[n++] = digitos[valor % (unsigned int)base];
+        valor /= (unsigned int)base;
+    } while (valor && n < (int)sizeof(invertido));
+    if (n > maximo - 1) {
+        saida[0] = 0;
+        return -1;
+    }
+    for (i = 0; i < n; i++) saida[i] = invertido[n - 1 - i];
+    saida[n] = 0;
+    return n;
+}
+
+int numero_para_texto(int valor, char *saida, int maximo)
+{
+    if (valor < 0) {
+        int n;
+        if (!saida || maximo < 2) return -1;
+        saida[0] = '-';
+        /* -(valor + 1) + 1 evita estouro em INT_MIN */
+        n = numero_para_texto_base((unsigned int)(-(valor + 1)) + 1u, 10,
+                                   saida + 1, maximo - 1);
+        return n < 0 ? -1 : n + 1;
+    }
+    return numero_para_texto_base((unsigned int)valor, 10, saida, maximo);
+}
+
+void mem_definir(void *destino, int valor, texto_tamanho_t tamanho)
+{
+    unsigned char *d = (unsigned char *)destino;
+    if (!d) return;
+    while (tamanho--) *d++ = (unsigned char)valor;
+}
+
+void mem_copiar(void *destino, const void *origem, texto_tamanho_t tamanho)
+{
+    unsigned char *d = (unsigned char *)destino;
+    const unsigned char *o = (const unsigned char *)origem;
+    if (!d || !o) return;
+    if (d < o) {
+        while (tamanho--) *d++ = *o++;
+    } else if (d > o) {
+        d += tamanho;
+        o += tamanho;
+        while (tamanho--) *--d = *--o;
+    }
+}
+
+int mem_comparar(const void *a, const void *b, texto_tamanho_t tamanho)
+{
+    const unsigned char *x = (const unsigned char *)a;
+    const unsigned char *y = (const unsigned char *)b;
+    if (!x || !y) return x == y ? 0 : (x ? 1 : -1);
+    while (tamanho--) {
+        if (*x != *y) return (int)*x - (int)*y;
+        x++;
+        y++;
+    }
+    return 0;
+}

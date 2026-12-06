@@ -1,0 +1,41 @@
+/* Mailos Beta v0.1 - libconsole: console de texto do usuario
+ *
+ * Escreve e le no console do Mailos falando com o nucleo somente por
+ * int 0x80 (SYS_ESCREVER, SYS_LER_TECLA e SYS_LIMPAR).
+ *
+ * Os arquivos da biblioteca usam a extensao .con:
+ *   console.con      esta API (declaracoes)
+ *   libconsole.con   a implementacao (compilada em usr/libconsole.con na ISO)
+ */
+#ifndef MAILOS_CONSOLE_H
+#define MAILOS_CONSOLE_H
+
+/* Escreve um texto terminado em 0. */
+void con_escrever(const char *texto);
+
+/* Escreve um caractere. */
+void con_caractere(char c);
+
+/* Escreve um numero decimal sem sinal. */
+void con_numero(unsigned int valor);
+
+/* Escreve um numero decimal com sinal. */
+void con_inteiro(int valor);
+
+/* Escreve um numero em hexadecimal (minusculas). */
+void con_hex(unsigned int valor);
+
+/* Escreve uma quebra de linha. */
+void con_nova_linha(void);
+
+/* Limpa a tela do console. */
+void con_limpar(void);
+
+/* Le uma tecla: valor ASCII ou -1 se nao ha tecla na fila. */
+int con_tecla(void);
+
+/* Le uma linha com eco (Enter termina, backspace apaga), ate maximo - 1
+ * caracteres. Retorno: tamanho lido (sem o terminador). */
+int con_ler_linha(char *buffer, int maximo);
+
+#endif

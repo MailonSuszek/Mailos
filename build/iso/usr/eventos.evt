@@ -1,0 +1,73 @@
+/* Mailos Beta v0.1 - libeventos: eventos de entrada do usuario
+ *
+ * Consome os eventos de teclado e mouse do nucleo por int 0x80
+ * (SYS_LER_EVENTO). O layout de evento_t e o mesmo de evento_entrada_t
+ * (src/include/eventos.h): nao mude a ordem dos campos.
+ *
+ * Os arquivos da biblioteca usam a extensao .evt:
+ *   eventos.evt      esta API (declaracoes)
+ *   libeventos.evt   a implementacao (compilada em usr/libeventos.evt na ISO)
+ */
+#ifndef MAILOS_EVENTOS_USUARIO_H
+#define MAILOS_EVENTOS_USUARIO_H
+
+/* tipos de evento (espelham src/include/eventos.h) */
+#define EVENTO_TECLA_BAIXO  1
+#define EVENTO_TECLA_CIMA   2
+#define EVENTO_MOUSE_MOVER  3
+#define EVENTO_MOUSE_BOTAO  4
+
+/* modificadores do teclado */
+#define EVENTO_MOD_SHIFT  (1u << 0)
+#define EVENTO_MOD_CTRL   (1u << 1)
+#define EVENTO_MOD_ALT    (1u << 2)
+#define EVENTO_MOD_CAPS   (1u << 3)
+
+/* botoes do mouse */
+#define EVENTO_BOTAO_ESQ  (1u << 0)
+#define EVENTO_BOTAO_DIR  (1u << 1)
+#define EVENTO_BOTAO_MEIO (1u << 2)
+
+/* codigos das teclas especiais */
+#define EVENTO_CODIGO_ACIMA  0x148
+#define EVENTO_CODIGO_ABAIXO 0x150
+#define EVENTO_CODIGO_ESQ    0x14B
+#define EVENTO_CODIGO_DIR    0x14D
+#define EVENTO_CODIGO_HOME   0x147
+#define EVENTO_CODIGO_FIM    0x14F
+#define EVENTO_CODIGO_DEL    0x153
+
+/* Um evento de entrada (layout identico ao do nucleo). */
+typedef struct {
+    unsigned int tipo;          /* EVENTO_... */
+    unsigned int codigo;        /* scancode da tecla ou botoes que mudaram */
+    int caractere;              /* ASCII traduzido (teclado); 0 se nao houver */
+    int x;                      /* mouse: posicao absoluta na tela */
+    int y;
+    int dx;                     /* mouse: deslocamento desde o evento anterior */
+    int dy;
+    unsigned int modificadores; /* EVENTO_MOD_... */
+    unsigned int botoes;        /* EVENTO_BOTAO_... pressionados */
+    unsigned int ticks;         /* instante do evento (timer do nucleo) */
+} evento_t;
+
+/* o layout precisa bater com evento_entrada_t do nucleo (40 bytes) */
+_Static_assert(sizeof(evento_t) == 40, "layout de evento_t mudou");
+
+/* Le um evento. Retorno: 1 = evento lido, 0 = fila vazia, -1 = erro. */
+int evento_ler(evento_t *saida);
+
+/* Le ate maximo eventos. Retorno: quantidade lida ou -1 = erro. */
+int evento_ler_varios(evento_t *saida, int maximo);
+
+/* Espera um evento, cedendo a CPU enquanto a fila estiver vazia.
+ * Retorno: 1 = evento lido, -1 = erro. */
+int evento_aguardar(evento_t *saida);
+
+/* 1 se o evento veio do teclado. */
+int evento_e_tecla(const evento_t *evento);
+
+/* 1 se o evento veio do mouse. */
+int evento_e_mouse(const evento_t *evento);
+
+#endif

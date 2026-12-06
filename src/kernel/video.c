@@ -145,3 +145,23 @@ int video_atualizar(const video_quadro_t *quadro)
     return 0;
 }
 
+int video_capturar(const video_captura_t *captura)
+{
+    if (!ativo || !captura || !captura->destino) return -1;
+    if (!captura->largura || !captura->altura) return -1;
+    if (captura->x >= largura || captura->y >= altura) return -1;
+
+    u32 w = captura->largura;
+    u32 h = captura->altura;
+    if (w > largura - captura->x) w = largura - captura->x;
+    if (h > altura - captura->y) h = altura - captura->y;
+    u32 passo = captura->passo ? captura->passo : captura->largura;
+
+    for (u32 l = 0; l < h; l++) {
+        const u32 *origem = (const u32 *)(framebuffer + (captura->y + l) * pitch + captura->x * 4);
+        u32 *destino = captura->destino + l * passo;
+        for (u32 c = 0; c < w; c++) destino[c] = origem[c] & 0x00FFFFFF;
+    }
+    return 0;
+}
+

@@ -8,6 +8,8 @@
  *   instalar                instala o sistema no disco Ultra montado,
  *                           pedindo confirmacao ("s" + Enter)
  *   rede                    mostra MAC, IP, gateway e contadores da rede
+ *   mouse                   mostra/esconde a bolinha branca do mouse
+ *                           (desenhada pelo servidor grafico em ring 3)
  *   atualizar               lista os pacotes disponiveis e instala o escolhido
  *                           (so existe quando o sistema foi iniciado pelo disco)
  *   sobre                   mostra informacoes do sistema e a ultima atualizacao
@@ -17,9 +19,23 @@
 typedef unsigned int u32;
 typedef unsigned char u8;
 
+/* Tabela de entrada dos programas da imagem (secao .inicio, no comeco do
+ * binario): o nucleo cria um processo em ring 3 para cada entrada. */
+extern void servidor_iniciar(void);
+__attribute__((noreturn)) void _start(void);
+
+__attribute__((section(".inicio"), used))
+const unsigned int entradas_programas[2] = {
+    (unsigned int)_start,
+    (unsigned int)servidor_iniciar,
+};
+
 /* numeros de chamada de sistema (espelham src/include/syscall.h) */
 #define SYS_ESCREVER                  1
+#define SYS_CEDER                     3
 #define SYS_LER_TECLA                 13
+#define SYS_IPC_CRIAR                 22
+#define SYS_IPC_ENVIAR_MENSAGEM        41
 #define SYS_LISTAR_DISCOS             27
 #define SYS_FORMATAR_DISCO            28
 #define SYS_INSTALAR_SISTEMA          29
@@ -81,6 +97,18 @@ typedef struct {
     char ultima_atualizacao[64];
     u32 origem; /* 1=iniciado pela ISO, 2=iniciado pelo disco */
 } info_sistema_t;
+
+/* espelho de mensagem_ipc_t (src/include/ipc.h): layout identico */
+typedef struct {
+    u32 remetente;
+    u32 tipo;
+    u32 tamanho;
+    u8 dados[64];
+} mensagem_ipc_t;
+
+/* protocolo com o servidor grafico (espelhado em servidor_grafico.c) */
+#define GRAF_CURSOR_MOSTRAR  1
+#define GRAF_CURSOR_ESCONDER 2
 
 static int syscall(u32 num, u32 a1, u32 a2, u32 a3)
 {
@@ -152,7 +180,10 @@ static int ler_linha(char *buf, int max, const char *prompt)
     if (prompt) print(prompt);
     for (;;) {
         int c = syscall(SYS_LER_TECLA, 0, 0, 0);
-        if (c < 0) continue;                 /* nada na fila: tenta de novo */
+        if (c < 0) {                        /* nada na fila: cede a CPU */
+            syscall(SYS_CEDER, 0, 0, 0);
+            continue;
+        }
         if (c == '\n' || c == '\r') { buf[n] = 0; print("\n"); return n; }
         if (c == '\b' || c == 127) {         /* backspace */
             if (n > 0) { n--; print("\b \b"); }
@@ -259,6 +290,28 @@ static void comando_instalar(void)
         print(nome);
         print(".\n");
     }
+}
+
+/* Mostra/esconde a bolinha branca do mouse no servidor grafico (processo
+ * separado em ring 3), avisando por IPC na fila "grafico". */
+static void comando_mouse(void)
+{
+    static int visivel;
+    mensagem_ipc_t mensagem;
+    int fila = syscall(SYS_IPC_CRIAR, (u32)"grafico", 0, 0);
+    if (fila < 0) {
+        print("Servidor grafico indisponivel.\n");
+        return;
+    }
+    for (u32 i = 0; i < sizeof(mensagem); i++) ((u8 *)&mensagem)[i] = 0;
+    mensagem.tipo = visivel ? GRAF_CURSOR_ESCONDER : GRAF_CURSOR_MOSTRAR;
+    if (syscall(SYS_IPC_ENVIAR_MENSAGEM, (u32)fila, (u32)&mensagem, 0) != 0) {
+        print("Falha ao falar com o servidor grafico.\n");
+        return;
+    }
+    visivel = !visivel;
+    print(visivel ? "Bolinha do mouse ativada: mova o mouse.\n"
+                  : "Bolinha do mouse escondida.\n");
 }
 
 static void imprimir_ip(u32 ip)
@@ -461,6 +514,7 @@ static void comando_ajuda(int mostrar_atualizar)
         print("  instalar                instala o sistema no disco Ultra (pede confirmacao)\n");
     }
     print("  rede                    mostra MAC, IP, gateway e contadores da rede\n");
+    print("  mouse                   mostra/esconde a bolinha branca do mouse\n");
     if (mostrar_atualizar)
         print("  atualizar               lista os pacotes no GitHub Releases e instala o escolhido\n");
     print("  sobre                   mostra informacoes do sistema e a ultima atualizacao\n");
@@ -497,6 +551,8 @@ void _start(void)
             }
         } else if (origem_iso && texto_igual(palavra1, "instalar")) {
             comando_instalar();
+        } else if (texto_igual(palavra1, "mouse")) {
+            comando_mouse();
         } else if (texto_igual(palavra1, "rede")) {
             comando_rede();
         } else if (!origem_iso && texto_igual(palavra1, "atualizar")) {

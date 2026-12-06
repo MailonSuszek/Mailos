@@ -1,0 +1,55 @@
+/* Mailos Beta v0.1 - libeventos: implementacao dos eventos de usuario
+ *
+ * Fala com o nucleo somente por int 0x80. A API fica em eventos.evt; o
+ * compilar.sh gera usr/libeventos.evt na ISO.
+ */
+#include "eventos.evt"
+
+typedef unsigned int u32;
+
+/* numeros de chamada de sistema (espelham src/include/syscall.h) */
+#define SYS_CEDER       3
+#define SYS_LER_EVENTO  39
+
+static int evt_syscall(u32 num, u32 a1, u32 a2, u32 a3)
+{
+    int ret;
+    __asm__ volatile("int $0x80"
+                     : "=a"(ret)
+                     : "a"(num), "b"(a1), "c"(a2), "d"(a3)
+                     : "memory");
+    return ret;
+}
+
+int evento_ler_varios(evento_t *saida, int maximo)
+{
+    if (!saida || maximo <= 0) return 0;
+    return evt_syscall(SYS_LER_EVENTO, (u32)saida, (u32)maximo, 0);
+}
+
+int evento_ler(evento_t *saida)
+{
+    return evento_ler_varios(saida, 1);
+}
+
+int evento_aguardar(evento_t *saida)
+{
+    for (;;) {
+        int lidos = evento_ler(saida);
+        if (lidos == 1) return 1;
+        if (lidos < 0) return -1;
+        evt_syscall(SYS_CEDER, 0, 0, 0);
+    }
+}
+
+int evento_e_tecla(const evento_t *evento)
+{
+    return evento && (evento->tipo == EVENTO_TECLA_BAIXO ||
+                      evento->tipo == EVENTO_TECLA_CIMA);
+}
+
+int evento_e_mouse(const evento_t *evento)
+{
+    return evento && (evento->tipo == EVENTO_MOUSE_MOVER ||
+                      evento->tipo == EVENTO_MOUSE_BOTAO);
+}

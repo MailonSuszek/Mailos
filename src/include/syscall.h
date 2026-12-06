@@ -45,13 +45,16 @@ enum {
     SYS_GITHUB_LISTAR_ATUALIZACOES = 36,
     SYS_VIDEO_INFO = 37,
     SYS_VIDEO_ATUALIZAR = 38,
+    SYS_LER_EVENTO = 39,
+    SYS_VIDEO_CAPTURAR = 40,
+    SYS_IPC_ENVIAR_MENSAGEM = 41,
     SYS_YIELD = SYS_CEDER
 };
 
 /* Dados do sistema para o comando "sobre" do shell (SYS_SOBRE). */
 typedef struct {
     char versao[16];             /* versao do Mailos, ex.: "0.1" */
-    char construcao[16];         /* construcao atual, ex.: "0.12.2026" */
+    char construcao[16];         /* construcao atual, ex.: "0.13.2026" */
     char ultima_atualizacao[64]; /* pacote aplicado; vazio = nunca atualizado */
     u32 origem;                  /* 1=iniciado pela ISO, 2=iniciado pelo disco */
 } info_sistema_t;

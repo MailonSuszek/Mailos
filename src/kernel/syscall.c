@@ -19,6 +19,8 @@
 #include "bootinfo.h"
 #include "github.h"
 #include "video.h"
+#include "eventos.h"
+#include "usuario.h"
 
 static int ponteiro_valido(u32 ponteiro)
 {
@@ -45,9 +47,24 @@ void syscall_despachar(registros_t *r)
         case SYS_LER_TECLA:
             r->eax = (u32)entrada_ler();
             break;
+        case SYS_LER_EVENTO: {
+            u32 maximo = r->ecx > 64 ? 64 : r->ecx;
+            if (!maximo ||
+                !ponteiro_escrevivel(r->ebx, maximo * sizeof(evento_entrada_t)))
+                r->eax = (u32)-1;
+            else
+                r->eax = (u32)eventos_ler((evento_entrada_t *)r->ebx, (int)maximo);
+            break;
+        }
         case SYS_CEDER:
-            scheduler_ceder();
-            r->eax = 0;
+            if ((r->cs & 3u) == 3u) {
+                /* processo de usuario: troca cooperativa de contexto */
+                r->eax = 0;
+                usuario_trocar_processo(r);
+            } else {
+                scheduler_ceder();
+                r->eax = 0;
+            }
             break;
         case SYS_OBTER_PID:
         case SYS_TAREFA_ATUAL:
@@ -142,6 +159,21 @@ void syscall_despachar(registros_t *r)
             } else {
                 r->eax = (u32)-1;
             }
+            break;
+        }
+        case SYS_IPC_ENVIAR_MENSAGEM: {
+            /* ebx = fila, ecx = mensagem_ipc_t (tipo/tamanho/dados) */
+            mensagem_ipc_t mensagem;
+            if (!ponteiro_valido(r->ecx) ||
+                !ponteiro_valido(r->ecx + sizeof(mensagem_ipc_t) - 1)) {
+                r->eax = (u32)-1;
+                break;
+            }
+            memcpy(&mensagem, (const void *)r->ecx, sizeof(mensagem));
+            if (mensagem.tamanho > IPC_TAMANHO_DADOS)
+                mensagem.tamanho = IPC_TAMANHO_DADOS;
+            r->eax = (u32)ipc_enviar((int)r->ebx, mensagem.tipo,
+                                     mensagem.dados, mensagem.tamanho, 0);
             break;
         }
         case SYS_HORA_TEXTO:
@@ -290,6 +322,31 @@ void syscall_despachar(registros_t *r)
             }
             if (ok && ponteiro_escrevivel((u32)quadro->pixels, bytes))
                 r->eax = (u32)video_atualizar(quadro);
+            else
+                r->eax = (u32)-1;
+            break;
+        }
+        case SYS_VIDEO_CAPTURAR: {
+            /* ebx = video_captura_t: copia pixels da tela para o usuario */
+            if (!ponteiro_valido(r->ebx) ||
+                !ponteiro_valido(r->ebx + sizeof(video_captura_t) - 1)) {
+                r->eax = (u32)-1;
+                break;
+            }
+            video_captura_t *captura = (video_captura_t *)r->ebx;
+            u32 passo = captura->passo ? captura->passo : captura->largura;
+            u32 bytes = 0;
+            int ok = captura->destino && passo && captura->altura;
+            if (ok) {
+                if (passo > 0xFFFFFFFFu / captura->altura) ok = 0;
+                else {
+                    bytes = passo * captura->altura;
+                    if (bytes > 0xFFFFFFFFu / 4) ok = 0;
+                    else bytes *= 4;
+                }
+            }
+            if (ok && ponteiro_escrevivel((u32)captura->destino, bytes))
+                r->eax = (u32)video_capturar(captura);
             else
                 r->eax = (u32)-1;
             break;

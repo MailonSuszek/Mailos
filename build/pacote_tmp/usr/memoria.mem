@@ -1,0 +1,21 @@
+/* Mailos Beta v0.1 - libmemoria: alocacao de memoria do usuario
+ *
+ * Aloca e libera memoria do nucleo por int 0x80 (SYS_ALOCAR e SYS_LIBERAR).
+ *
+ * Os arquivos da biblioteca usam a extensao .mem:
+ *   memoria.mem      esta API (declaracoes)
+ *   libmemoria.mem   a implementacao (compilada em usr/libmemoria.mem na ISO)
+ */
+#ifndef MAILOS_MEMORIA_H
+#define MAILOS_MEMORIA_H
+
+/* Aloca bytes no nucleo. Retorno: ponteiro ou 0 sem memoria. */
+void *mem_alocar(unsigned int bytes);
+
+/* Libera uma area obtida com mem_alocar (0 e ignorado). */
+void mem_liberar(void *ponteiro);
+
+/* Aloca e zera bytes. Retorno: ponteiro ou 0 sem memoria. */
+void *mem_alocar_zerada(unsigned int bytes);
+
+#endif
