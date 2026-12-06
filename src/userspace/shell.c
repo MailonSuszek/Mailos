@@ -8,8 +8,9 @@
  *   instalar                instala o sistema no disco Ultra montado,
  *                           pedindo confirmacao ("s" + Enter)
  *   rede                    mostra MAC, IP, gateway e contadores da rede
- *   mouse                   mostra/esconde a bolinha branca do mouse
- *                           (desenhada pelo servidor grafico em ring 3)
+ *   janela                  abre uma janela (arraste pela barra de titulo,
+ *                           redimensione pelo canto e feche no X vermelho;
+ *                           o cursor do mouse aparece junto com a janela)
  *   atualizar               lista os pacotes disponiveis e instala o escolhido
  *                           (so existe quando o sistema foi iniciado pelo disco)
  *   sobre                   mostra informacoes do sistema e a ultima atualizacao
@@ -107,8 +108,17 @@ typedef struct {
 } mensagem_ipc_t;
 
 /* protocolo com o servidor grafico (espelhado em servidor_grafico.c) */
-#define GRAF_CURSOR_MOSTRAR  1
-#define GRAF_CURSOR_ESCONDER 2
+#define GRAF_PAUSAR          5
+#define GRAF_RETOMAR         6
+#define GRAF_JANELA_ABRIR    7
+
+/* Estado compartilhado com o servidor grafico: os dois processos rodam na
+ * mesma imagem mapeada. O shell pede (grafico_pedido) para esconder ou
+ * mostrar as janelas antes de escrever no console e espera o servidor
+ * atender (grafico_atendido), cedendo a CPU enquanto isso. */
+extern volatile unsigned int grafico_pedido;
+extern volatile unsigned int grafico_atendido;
+extern volatile int grafico_janelas_ativas;
 
 static int syscall(u32 num, u32 a1, u32 a2, u32 a3)
 {
@@ -120,7 +130,47 @@ static int syscall(u32 num, u32 a1, u32 a2, u32 a3)
     return ret;
 }
 
-static void print(const char *s) { syscall(SYS_ESCREVER, (u32)s, 0, 0); }
+static void console_escrever(const char *s) { syscall(SYS_ESCREVER, (u32)s, 0, 0); }
+
+static int grafico_fila(void)
+{
+    return syscall(SYS_IPC_CRIAR, (u32)"grafico", 0, 0);
+}
+
+/* Envia um pedido ao servidor grafico e espera ele atender (cedendo a CPU).
+ * Usado para esconder/mostrar as janelas em volta das escritas no console. */
+static void grafico_sincronizar(u32 tipo)
+{
+    mensagem_ipc_t mensagem;
+    int fila = grafico_fila();
+    unsigned int alvo;
+    if (fila < 0) return;
+    for (u32 i = 0; i < sizeof(mensagem); i++) ((u8 *)&mensagem)[i] = 0;
+    alvo = grafico_pedido + 1;
+    mensagem.tipo = tipo;
+    mensagem.tamanho = 4;
+    mensagem.dados[0] = (u8)(alvo & 0xFF);
+    mensagem.dados[1] = (u8)((alvo >> 8) & 0xFF);
+    mensagem.dados[2] = (u8)((alvo >> 16) & 0xFF);
+    mensagem.dados[3] = (u8)((alvo >> 24) & 0xFF);
+    if (syscall(SYS_IPC_ENVIAR_MENSAGEM, (u32)fila, (u32)&mensagem, 0) != 0)
+        return;
+    grafico_pedido = alvo;
+    while (grafico_atendido != alvo) syscall(SYS_CEDER, 0, 0, 0);
+}
+
+/* Escreve no console: com janelas na tela, esconde antes e mostra depois,
+ * para o texto nao ficar por baixo de pixels desatualizados. */
+static void print(const char *s)
+{
+    if (grafico_janelas_ativas > 0) {
+        grafico_sincronizar(GRAF_PAUSAR);
+        console_escrever(s);
+        grafico_sincronizar(GRAF_RETOMAR);
+    } else {
+        console_escrever(s);
+    }
+}
 
 static void print_numero(u32 valor)
 {
@@ -292,26 +342,25 @@ static void comando_instalar(void)
     }
 }
 
-/* Mostra/esconde a bolinha branca do mouse no servidor grafico (processo
- * separado em ring 3), avisando por IPC na fila "grafico". */
-static void comando_mouse(void)
+/* Abre uma janela no servidor grafico (processo separado em ring 3).
+ * Depois de aberta, tudo e feito com o mouse: arrastar a barra de titulo
+ * move, o canto inferior direito redimensiona e o X vermelho fecha. */
+static void comando_janela(void)
 {
-    static int visivel;
     mensagem_ipc_t mensagem;
-    int fila = syscall(SYS_IPC_CRIAR, (u32)"grafico", 0, 0);
+    int fila = grafico_fila();
     if (fila < 0) {
         print("Servidor grafico indisponivel.\n");
         return;
     }
-    for (u32 i = 0; i < sizeof(mensagem); i++) ((u8 *)&mensagem)[i] = 0;
-    mensagem.tipo = visivel ? GRAF_CURSOR_ESCONDER : GRAF_CURSOR_MOSTRAR;
-    if (syscall(SYS_IPC_ENVIAR_MENSAGEM, (u32)fila, (u32)&mensagem, 0) != 0) {
-        print("Falha ao falar com o servidor grafico.\n");
+    if (grafico_janelas_ativas >= 2) {
+        print("Limite de 2 janelas abertas. Feche uma no X vermelho.\n");
         return;
     }
-    visivel = !visivel;
-    print(visivel ? "Bolinha do mouse ativada: mova o mouse.\n"
-                  : "Bolinha do mouse escondida.\n");
+    for (u32 i = 0; i < sizeof(mensagem); i++) ((u8 *)&mensagem)[i] = 0;
+    mensagem.tipo = GRAF_JANELA_ABRIR;
+    if (syscall(SYS_IPC_ENVIAR_MENSAGEM, (u32)fila, (u32)&mensagem, 0) != 0)
+        print("Falha ao falar com o servidor grafico.\n");
 }
 
 static void imprimir_ip(u32 ip)
@@ -514,7 +563,7 @@ static void comando_ajuda(int mostrar_atualizar)
         print("  instalar                instala o sistema no disco Ultra (pede confirmacao)\n");
     }
     print("  rede                    mostra MAC, IP, gateway e contadores da rede\n");
-    print("  mouse                   mostra/esconde a bolinha branca do mouse\n");
+    print("  janela                  abre uma janela (mova, redimensione, X fecha)\n");
     if (mostrar_atualizar)
         print("  atualizar               lista os pacotes no GitHub Releases e instala o escolhido\n");
     print("  sobre                   mostra informacoes do sistema e a ultima atualizacao\n");
@@ -551,8 +600,8 @@ void _start(void)
             }
         } else if (origem_iso && texto_igual(palavra1, "instalar")) {
             comando_instalar();
-        } else if (texto_igual(palavra1, "mouse")) {
-            comando_mouse();
+        } else if (texto_igual(palavra1, "janela")) {
+            comando_janela();
         } else if (texto_igual(palavra1, "rede")) {
             comando_rede();
         } else if (!origem_iso && texto_igual(palavra1, "atualizar")) {

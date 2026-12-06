@@ -54,7 +54,7 @@ enum {
 /* Dados do sistema para o comando "sobre" do shell (SYS_SOBRE). */
 typedef struct {
     char versao[16];             /* versao do Mailos, ex.: "0.1" */
-    char construcao[16];         /* construcao atual, ex.: "0.13.2026" */
+    char construcao[16];         /* construcao atual, ex.: "0.14.2026" */
     char ultima_atualizacao[64]; /* pacote aplicado; vazio = nunca atualizado */
     u32 origem;                  /* 1=iniciado pela ISO, 2=iniciado pelo disco */
 } info_sistema_t;

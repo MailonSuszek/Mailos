@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================================
-# Mailos Beta v0.1 - Construcao 0.13.2026
+# Mailos Beta v0.1 - Construcao 0.14.2026
 # Compila o nucleo, cria a imagem de disquete, gera a ISO com genisoimage e
 # executa o QEMU com a ISO.
 #
@@ -37,14 +37,14 @@ for ferramenta in gcc ld nasm objcopy genisoimage qemu-system-i386 tar ar; do
 done
 
 echo "=============================================================="
-echo " Mailos Beta v0.1 - Construcao 0.13.2026"
+echo " Mailos Beta v0.1 - Construcao 0.14.2026"
 echo "=============================================================="
 
 rm -rf build/obj build/iso build/pacote_tmp
 mkdir -p build/obj build/iso/inicio/iso build/iso/inicio/disco build/iso/nucleo build/iso/usr build/iso/docs
 
 # --- pacote de atualizacao: a letra do sufixo avanca a cada compilacao ---
-# 0_13_2026_a.auto, 0_13_2026_a.auto, ..., 0_13_2026_a.auto, 0_13_2026_a.auto...
+# 0_14_2026_a.auto, 0_14_2026_a.auto, ..., 0_14_2026_a.auto, 0_14_2026_a.auto...
 # O contador fica em atualização/contador.txt (pasta do projeto); cada
 # compilacao gera um pacote novo la e, via o comando "instalar" dentro do
 # Mailos, tambem no disco Ultra. A iso carrega o pacote apenas como
@@ -53,7 +53,7 @@ mkdir -p build/obj build/iso/inicio/iso build/iso/inicio/disco build/iso/nucleo 
 # o ultimo valor usado fica em atualização/construcao.txt e, se for outro,
 # o contador e zerado automaticamente.
 mkdir -p "atualização"
-CONSTRUCAO_PACOTE="0_13_2026"
+CONSTRUCAO_PACOTE="0_14_2026"
 
 # Arquivos de usuario: vao para usr/ na ISO e no pacote de atualizacao.
 # Formato origem:destino. Uma biblioteca nova entra apenas aqui e ja passa a
@@ -101,7 +101,7 @@ printf %s "$PACOTE" > build/pacote_nome.txt
 {
     echo "MAILOS BETA v0.1 - PACOTE DE ATUALIZACAO"
     echo "pacote: $PACOTE"
-    echo "versao: 0.13.2026"
+    echo "versao: 0.14.2026"
     echo "data da compilacao: $(date +%Y-%m-%d)"
     echo "conteudo:"
     echo "  manifesto.txt"
@@ -257,7 +257,7 @@ done
 # o comando "atualizar" baixa do GitHub e instala os pacotes .auto
 mkdir -p build/iso/atualização
 cat > build/iso/docs/LEIAME.TXT <<'EOF'
-MAILOS BETA v0.1 - CONSTRUCAO 0.13.2026
+MAILOS BETA v0.1 - CONSTRUCAO 0.14.2026
 Sistema operacional independente para arquitetura x86 (32 bits).
 ISO inicializavel (El Torito sem emulacao) lendo arquivos do CD-ROM.
 Layout (cada arquivo separado, sem imagens .img):
@@ -289,7 +289,7 @@ O bootloader Mailos carrega os arquivos diretamente do CD-ROM (ISO9660).
 A interface inicia sempre em modo de video (framebuffer VBE), sem modo texto,
 e exibe os textos com a fonte bitmap .fnt.
 EOF
-genisoimage -quiet -R -J -V "MAILOS_BETA_0_13_2026" \
+genisoimage -quiet -R -J -V "MAILOS_BETA_0_14_2026" \
     -b inicio/iso/inimin.iso -no-emul-boot -boot-load-size 1 \
     -o build/mailos.iso build/iso
 echo "      ISO: build/mailos.iso ($(stat -c %s build/mailos.iso) bytes)"

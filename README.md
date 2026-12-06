@@ -1,4 +1,4 @@
-# Mailos Beta v0.1 — Construção 0.13.2026
+# Mailos Beta v0.1 — Construção 0.14.2026
 
 Sistema operacional experimental escrito do zero para **x86 de 32 bits**, com
 bootloader próprio, kernel monolítico, sistema de arquivos **UltraFS**, pilha
@@ -26,7 +26,7 @@ arquivos, as mensagens e a interface estão em português.
 | Arquivos | VFS + UltraFS com inodes, diretórios e dispositivos em `/dev` |
 | Discos | ATA PIO, SATA AHCI e NVMe por polling/DMA |
 | Rede | Intel e1000, ARP, IPv4, ICMP, UDP e TCP |
-| Atualização | Pacote `0_13_2026_<letra>.auto` a cada compilação; `atualizar` baixa dos Releases do GitHub e aplica só no sistema do disco (a ISO leva a pasta `atualização/` vazia) |
+| Atualização | Pacote `0_14_2026_<letra>.auto` a cada compilação; `atualizar` baixa dos Releases do GitHub e aplica só no sistema do disco (a ISO leva a pasta `atualização/` vazia) |
 | Entrada | Teclado e mouse PS/2, serial e framebuffer VBE |
 | Gráficos | Framebuffer VBE no kernel + `libgfx` (`.gfx`, desenha em buffer de memória) e `libfer` (`.fer`, gerencia resolução, pixels, buffers e atualização da tela via syscalls) |
 | Bibliotecas de usuário | `libtexto` (`.str`, texto/números/memória), `libconsole` (`.con`, escrita, teclado e leitura de linha), `libmemoria` (`.mem`, alocação via syscalls) e `libeventos` (`.evt`, eventos de teclado e mouse) |
@@ -419,8 +419,8 @@ controladoras e das portas fica no registro interno do kernel.
 - Teclado PS/2 (mapa US): letras/dígitos, Backspace, Enter, setas, Delete e
   F1–F12 são recebidos pela fila de entrada; o shell de usuário trata
   Backspace/Enter e ignora teclas especiais (sem histórico de comandos).
-- Mouse PS/2 inicializado pelo kernel (posição/botões internos); não há
-  comando de shell para mouse nesta construção.
+- Mouse PS/2 inicializado pelo kernel (posição/botões internos); o cursor é
+  desenhado pelo servidor gráfico e só aparece quando há janela aberta.
 - RTC CMOS para data e hora.
 - ACPI: localiza RSDP/RSDT/FADT e usa PM1a para desligar; se não encontrar,
   tenta os métodos de fallback do QEMU (portas `0x604`/`0xB004`).
@@ -566,17 +566,41 @@ O **servidor gráfico** (`src/userspace/servidor_grafico.c`) é o dono da
 camada visual:
 
 - abre (ou cria) a fila IPC **`grafico`** e recebe mensagens dos clientes:
-  `GRAF_CURSOR_MOSTRAR` (1), `GRAF_CURSOR_ESCONDER` (2), `GRAF_SUPERFICIE`
-  (3, retângulo `{x, y, largura, altura, cor}`) e `GRAF_LIMPAR` (4);
+  `GRAF_SUPERFICIE` (3, retângulo `{x, y, largura, altura, cor}`),
+  `GRAF_LIMPAR` (4), `GRAF_PAUSAR` (5), `GRAF_RETOMAR` (6) e
+  `GRAF_JANELA_ABRIR` (7);
 - mantém **superfícies**: antes de desenhar, salva o fundo da tela
   (`SYS_VIDEO_CAPTURAR`, 40) e o restaura ao mover/remover, então o texto do
   console por baixo não é apagado;
 - consome os eventos do teclado/mouse (`SYS_LER_EVENTO`) e compõe a tela com
   `fer_atualizar_area`.
 
-No shell, o comando **`mouse`** manda `GRAF_CURSOR_MOSTRAR`/`ESCONDER` para a
-fila `grafico`: aparece uma **bolinha branca** no cursor do mouse, que se move
-junto com o mouse (digite `mouse` de novo para esconder).
+### Janelas
+
+O comando **`janela`** abre uma **janela independente** (até 2 ao mesmo tempo;
+um duplo clique do mouse no fundo da tela também abre uma no ponto clicado).
+Cada janela tem barra de título, corpo e borda próprios:
+
+- **foco** — clicar em uma janela a traz para a frente (título azul; as demais
+  ficam com o título cinza);
+- **movimentação** — arraste a barra de título;
+- **redimensionamento** — arraste o canto inferior direito (pegada diagonal),
+  de 200×140 até o tamanho da tela (1024×768);
+- **fechar** — clique no **X vermelho** da barra de título.
+
+O servidor guarda o fundo coberto por cada janela e redesenha a pilha de baixo
+para cima. Ao mover/redimensionar, o redesenho é **incremental**: só as faixas
+expostas são restauradas e só as faixas novas são capturadas (o buffer de fundo
+é deslocado/reorganizado em memória), sem apagar a janela inteira a cada evento
+do mouse — por isso ela não pisca. Console e janelas se coordenam pela memória
+compartilhada (`grafico_pedido`/`grafico_atendido`): antes de escrever texto, o
+shell pede `GRAF_PAUSAR` (esconde janelas e cursor), escreve e pede
+`GRAF_RETOMAR` (mostra de novo) — assim o texto do console nunca fica por baixo
+de pixels desatualizados.
+
+O **cursor do mouse** (bolinha branca) só aparece quando há janela aberta:
+o primeiro `janela` mostra o cursor e fechar a última janela o esconde de
+novo. Ele se move junto com o mouse e é desenhado sempre por cima.
 
 ---
 
@@ -607,7 +631,7 @@ comandos:
 | `formatar disco <nome>` | formata o disco em Ultra, vazio |
 | `instalar` | instala o sistema no disco Ultra montado, após confirmação (`s` + Enter) |
 | `rede` | mostra MAC, IP, máscara, gateway, DNS e contadores da rede e1000 |
-| `mouse` | mostra/esconde a bolinha branca do cursor do mouse (desenhada pelo servidor gráfico em ring 3) |
+| `janela` | abre uma janela independente: arraste a barra de título para mover, o canto inferior direito para redimensionar e clique no X vermelho para fechar (duplo clique no fundo também abre; o cursor do mouse aparece junto) |
 | `atualizar` | busca os pacotes `.auto` nos Releases do GitHub (`MailonSuszek/Mailos`), baixa o escolhido para `/atualização` e instala (Enter cancela; depois pergunta se reinicia) — só existe quando o sistema foi iniciado pelo disco |
 | `sobre` | mostra informações do sistema e a última atualização aplicada (ou "nunca recebeu atualização") |
 | `ajuda` | mostra estes comandos |
@@ -639,7 +663,7 @@ Mailos:/> sobre
 Mailos Beta - sistema operacional x86 (32 bits)
 Sistema de arquivos: Ultra
 Versão: 0.1
-Construção: 0.13.2026
+Construção: 0.14.2026
 Última atualização: nunca recebeu atualização
 ```
 
@@ -693,7 +717,7 @@ A pasta **`atualização/`** aparece no projeto, na ISO e no disco:
 
 - **No projeto** (`Mailos/Desenvolvimento/atualização/`): `gerenciador.c`
   (código-fonte do gerenciador), `contador.txt` (conta as compilações) e os
-  pacotes gerados (`0_13_2026_a.auto`, `0_13_2026_b.auto`, ...);
+  pacotes gerados (`0_14_2026_a.auto`, `0_14_2026_b.auto`, ...);
 - **Na ISO** (`atualização/`): o pacote da compilação atual, apenas como
   distribuição (o boot pela ISO não aplica atualização);
 - **No disco Ultra**, na pasta `/atualização/`: o `gere.atua` e o pacote
@@ -709,7 +733,7 @@ apenas como estrutura para passar ao disco; os pacotes são baixados do
 GitHub para a pasta do sistema instalado, e a atualização em si é aplicada
 pelo sistema iniciado do disco.
 
-Cada compilação gera um pacote novo `0_13_2026_<letra>.auto` — a letra vem
+Cada compilação gera um pacote novo `0_14_2026_<letra>.auto` — a letra vem
 do contador (`a`, `b`, `c`, ..., `z`, `aa`, ...) e avança sempre dentro da
 mesma construção, então nunca sobrescreve o pacote da compilação anterior
 no projeto. **Quando a construção muda** (a base do nome em `compilar.sh`),
@@ -769,10 +793,10 @@ GitHub (`github.c`) e de aplicação (`vfs_aplicar_pacote`). O fluxo é:
 Mailos:/> atualizar
 Buscando atualizacoes no GitHub (MailonSuszek/Mailos)...
 Pacotes de atualizacao disponiveis (GitHub Releases):
-1 - 0_13_2026_c.auto (143360 bytes)
+1 - 0_14_2026_c.auto (143360 bytes)
 Qual pacote deseja instalar? (numero + Enter, ou Enter para cancelar): 1
-Baixando 0_13_2026_c.auto ...
-Instalando 0_13_2026_c.auto ...
+Baixando 0_14_2026_c.auto ...
+Instalando 0_14_2026_c.auto ...
 Pacote instalado com sucesso.
 Reiniciar agora? Digite s e aperte Enter para reiniciar, ou Enter para sair sem reiniciar:
 ```
@@ -881,7 +905,7 @@ comando de shell para USB).
 ```text
 Mailos/Desenvolvimento/
 ├── compilar.sh              # build, ISO, disco e QEMU
-├── atualização/             # gerenciador.c, contador.txt, construcao.txt e pacotes 0_13_2026_<letra>.auto
+├── atualização/             # gerenciador.c, contador.txt, construcao.txt e pacotes 0_14_2026_<letra>.auto
 ├── .vscode/tasks.json       # tarefas do VS Code (Ctrl+Shift+B)
 ├── disco.img                # disco de 16 MB (criado vazio se não existir; o build nunca o apaga)
 ├── grafico/                 # libgfx (gfx.gfx/libgfx.gfx, .gfx) e libfer (fer.fer/libfer.fer, .fer)
@@ -973,6 +997,6 @@ Mailos/Desenvolvimento/
 
 ---
 
-**Mailos Beta v0.1 — Construção 0.13.2026**
+**Mailos Beta v0.1 — Construção 0.14.2026**
 
 Sistema operacional independente para x86 de 32 bits.

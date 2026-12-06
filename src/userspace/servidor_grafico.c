@@ -1,12 +1,24 @@
 /* Mailos Beta v0.1 - servidor grafico (processo de usuario, ring 3)
  *
- * Recebe superficies por IPC (fila "grafico") e compoe a tela: cada
- * superficie salva o fundo antes de desenhar e o restaura ao mover/sair,
- * entao o texto do console por baixo continua intacto.
+ * Recebe pedidos por IPC (fila "grafico") e compoe a tela.
+ *
+ * Janelas: cada janela e um retangulo independente que guarda o fundo da
+ * tela que cobre (para restaurar ao mover/fechar) e e redesenhada em faixas
+ * pela libfer. A ordem da pilha define o foco: clicar traz a janela para a
+ * frente (barra de titulo azul). Arrastar a barra de titulo move, o canto
+ * inferior direito redimensiona e o X vermelho fecha. O comando "janela" do
+ * shell abre uma janela por IPC; um duplo clique no fundo abre outra no
+ * ponto clicado.
+ *
+ * Console x janelas: o shell e este servidor compartilham a mesma imagem
+ * mapeada, entao grafico_pedido/grafico_atendido sincronizam os dois: antes
+ * de escrever, o shell pede para esconder as janelas (e o cursor) e espera o
+ * servidor atender; depois pede para mostrar de novo. Assim o texto do
+ * console nunca fica por baixo de pixels desatualizados.
  *
  * O cursor do mouse e a superficie 0: uma bolinha branca que segue os
- * eventos de mouse (libeventos/SYS_LER_EVENTO). O comando "mouse" do shell
- * manda a mensagem que mostra/esconde a bolinha.
+ * eventos de mouse (libeventos/SYS_LER_EVENTO). Ele so aparece quando ha
+ * janela aberta (o comando "janela" mostra, fechar a ultima esconde).
  *
  * Roda como processo separado do shell (mesma imagem shell.usr, pilha
  * propria) e cede a CPU quando nao tem trabalho (escalonamento cooperativo).
@@ -25,10 +37,19 @@ typedef unsigned char u8;
 #define SYS_VIDEO_CAPTURAR     40
 
 /* protocolo com os clientes (espelhado em src/userspace/shell.c) */
-#define GRAF_CURSOR_MOSTRAR  1
-#define GRAF_CURSOR_ESCONDER 2
 #define GRAF_SUPERFICIE      3
 #define GRAF_LIMPAR          4
+#define GRAF_PAUSAR          5
+#define GRAF_RETOMAR         6
+#define GRAF_JANELA_ABRIR    7
+
+/* Estado compartilhado com o shell (ambos rodam na mesma imagem mapeada).
+ * O shell incrementa grafico_pedido e espera grafico_atendido; o servidor
+ * responde depois de esconder/mostrar as janelas. */
+volatile unsigned int grafico_pedido;
+volatile unsigned int grafico_atendido;
+volatile int grafico_janelas_ativas;
+volatile int grafico_cursor_visivel;   /* so aparece com janela aberta */
 
 /* espelho de mensagem_ipc_t (src/include/ipc.h): layout identico */
 typedef struct {
@@ -69,6 +90,53 @@ static fer_modo_t modo;
 static int tela_ok;
 static int mouse_x, mouse_y;
 
+/* ---------------------------------------------------------------------------
+ * Janelas
+ * ------------------------------------------------------------------------- */
+
+#define MAX_JANELAS        2
+#define JANELA_MAX_LARGURA 1024   /* tela inteira (VBE 1024x768) */
+#define JANELA_MAX_ALTURA  768
+#define JANELA_MIN_LARGURA 200
+#define JANELA_MIN_ALTURA  140
+#define JANELA_BORDA       2
+#define JANELA_BARRA       28
+#define JANELA_BOTAO       20
+#define JANELA_PEGADA      16
+#define JANELA_FAIXA       16
+#define JANELA_PADRAO_LARGURA 400
+#define JANELA_PADRAO_ALTURA  280
+
+/* cores (0x00RRGGBB) */
+#define COR_MOLDURA      FER_RGB(42, 42, 52)
+#define COR_TITULO       FER_RGB(52, 101, 164)
+#define COR_TITULO_FORA  FER_RGB(126, 126, 134)
+#define COR_SEPARADOR    FER_RGB(90, 90, 100)
+#define COR_CORPO        FER_RGB(236, 236, 240)
+#define COR_VERMELHO     FER_RGB(196, 44, 44)
+#define COR_VERMELHO_FRACO FER_RGB(158, 96, 96)
+#define COR_BRANCO       FER_RGB(255, 255, 255)
+#define COR_PEGADA       FER_RGB(120, 120, 132)
+
+typedef struct {
+    int ativa;
+    int x, y;
+    int largura, altura;
+    u32 fundo[JANELA_MAX_LARGURA * JANELA_MAX_ALTURA];
+} janela_t;
+
+static janela_t janelas[MAX_JANELAS];
+static int ordem[MAX_JANELAS];       /* indices; o ultimo e o do topo (foco) */
+static int total_janelas;
+static int pausado;
+
+static int arrastando = -1;          /* janela sendo movida/redimensionada */
+static int arrastar_mover;           /* 1 = mover, 0 = redimensionar */
+static int desloc_x, desloc_y;       /* cursor - canto da janela ao agarrar */
+static u32 ultimo_clique_ticks;
+static int ultimo_clique_x, ultimo_clique_y;
+static int clique_registrado;
+
 static int chamar(u32 numero, u32 a1, u32 a2, u32 a3)
 {
     int ret;
@@ -86,6 +154,31 @@ static int limitar(int valor, int minimo, int maximo)
     if (valor > maximo) return maximo;
     return valor;
 }
+
+static int absoluto(int valor)
+{
+    return valor < 0 ? -valor : valor;
+}
+
+/* Copia bytes como memmove (as areas podem se sobrepor): nao ha libc no
+ * espaco de usuario. */
+static void mover_bytes(void *destino, const void *origem, u32 tamanho)
+{
+    unsigned char *d = (unsigned char *)destino;
+    const unsigned char *o = (const unsigned char *)origem;
+    if (d == o || !tamanho) return;
+    if (d < o) {
+        while (tamanho--) *d++ = *o++;
+    } else {
+        d += tamanho;
+        o += tamanho;
+        while (tamanho--) *--d = *--o;
+    }
+}
+
+/* ---------------------------------------------------------------------------
+ * Cursor do mouse (superficie 0)
+ * ------------------------------------------------------------------------- */
 
 /* Restaura o fundo salvo e marca a superficie como fora da tela. */
 static void superficie_restaurar(superficie_t *s)
@@ -140,42 +233,8 @@ static void superficie_compor(superficie_t *s)
     s->ativa = 1;
 }
 
-static void cursor_posicionar(int x, int y)
-{
-    superficie_t *s = &superficies[0];
-    int novo_x, novo_y;
-
-    mouse_x = x;
-    mouse_y = y;
-    if (!s->ativa || !tela_ok) return;
-    novo_x = limitar(x - s->largura / 2, 0, (int)modo.largura - s->largura);
-    novo_y = limitar(y - s->altura / 2, 0, (int)modo.altura - s->altura);
-    if (novo_x == s->x && novo_y == s->y) return;
-    superficie_restaurar(s);
-    s->x = novo_x;
-    s->y = novo_y;
-    superficie_compor(s);
-}
-
-static void cursor_mostrar(void)
-{
-    superficie_t *s = &superficies[0];
-    if (!tela_ok) return;
-    if (s->ativa) superficie_restaurar(s);
-    s->redonda = 1;
-    s->largura = CURSOR_TAM;
-    s->altura = CURSOR_TAM;
-    s->cor = FER_RGB(255, 255, 255);
-    s->x = limitar(mouse_x - CURSOR_TAM / 2, 0, (int)modo.largura - CURSOR_TAM);
-    s->y = limitar(mouse_y - CURSOR_TAM / 2, 0, (int)modo.altura - CURSOR_TAM);
-    superficie_compor(s);
-}
-
-static void cursor_esconder(void)
-{
-    superficie_restaurar(&superficies[0]);
-}
-
+/* Adiciona uma superficie avulsa (mensagem GRAF_SUPERFICIE): retangulo
+ * simples que salva o fundo, como o cursor. */
 static void superficie_adicionar(const superficie_pedido_t *pedido)
 {
     if (!tela_ok) return;
@@ -196,20 +255,547 @@ static void superficie_adicionar(const superficie_pedido_t *pedido)
 
 static void superficies_limpar(void)
 {
-    for (int i = 1; i < MAX_SUPERFICIES; i++) superficie_restaurar(&superficies[i]);
+    for (int i = 1; i < MAX_SUPERFICIES; i++)
+        superficie_restaurar(&superficies[i]);
+}
+
+static void cursor_esconder(void)
+{
+    if (!tela_ok) return;
+    superficie_restaurar(&superficies[0]);
+}
+
+static void cursor_redesenhar(void)
+{
+    superficie_t *s = &superficies[0];
+    if (!tela_ok || !grafico_cursor_visivel || pausado) return;
+    if (s->ativa) superficie_restaurar(s);
+    s->redonda = 1;
+    s->largura = CURSOR_TAM;
+    s->altura = CURSOR_TAM;
+    s->cor = COR_BRANCO;
+    s->x = limitar(mouse_x - CURSOR_TAM / 2, 0, (int)modo.largura - CURSOR_TAM);
+    s->y = limitar(mouse_y - CURSOR_TAM / 2, 0, (int)modo.altura - CURSOR_TAM);
+    superficie_compor(s);
+}
+
+/* ---------------------------------------------------------------------------
+ * Fonte 5x7 minima para o titulo das janelas
+ * ------------------------------------------------------------------------- */
+
+typedef struct {
+    char letra;
+    unsigned char linhas[7];
+} glifo_t;
+
+static const glifo_t glifos[] = {
+    { 'A', { 0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11 } },
+    { 'E', { 0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F } },
+    { 'J', { 0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C } },
+    { 'L', { 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F } },
+    { 'N', { 0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11 } },
+};
+
+/* 1 se o pixel (x, y) pertence a um glifo do texto desenhado em (x0, y0). */
+static int texto_pixel(const char *texto, int escala, int x0, int y0, int x, int y)
+{
+    int cursor = x0;
+    int total = (int)(sizeof(glifos) / sizeof(glifos[0]));
+    if (y < y0 || y >= y0 + 7 * escala) return 0;
+    for (const char *p = texto; *p; p++) {
+        int gx = (x - cursor) / escala;
+        int gy = (y - y0) / escala;
+        if (gx >= 0 && gx < 5) {
+            for (int i = 0; i < total; i++) {
+                if (glifos[i].letra != *p) continue;
+                if (glifos[i].linhas[gy] & (0x10 >> gx)) return 1;
+            }
+        }
+        cursor += 6 * escala;
+    }
+    return 0;
+}
+
+/* ---------------------------------------------------------------------------
+ * Desenho das janelas
+ * ------------------------------------------------------------------------- */
+
+static int dentro_retangulo(int x, int y, int x0, int y0, int largura, int altura)
+{
+    return x >= x0 && y >= y0 && x < x0 + largura && y < y0 + altura;
+}
+
+static int botao_fechar_x(const janela_t *j)
+{
+    return j->largura - JANELA_BORDA - 6 - JANELA_BOTAO;
+}
+
+static int botao_fechar_y(void)
+{
+    return JANELA_BORDA + 4;
+}
+
+static u32 janela_cor(const janela_t *j, int x, int y, int foco)
+{
+    int w = j->largura;
+    int h = j->altura;
+    int bx = botao_fechar_x(j);
+    int by = botao_fechar_y();
+
+    /* moldura externa */
+    if (x < JANELA_BORDA || y < JANELA_BORDA ||
+        x >= w - JANELA_BORDA || y >= h - JANELA_BORDA)
+        return COR_MOLDURA;
+
+    /* botao vermelho de fechar (X) */
+    if (dentro_retangulo(x, y, bx, by, JANELA_BOTAO, JANELA_BOTAO)) {
+        int dx = x - bx;
+        int dy = y - by;
+        if (dx >= 4 && dx <= JANELA_BOTAO - 5 && dy >= 4 && dy <= JANELA_BOTAO - 5 &&
+            (dx == dy || dx + dy == JANELA_BOTAO - 1))
+            return COR_BRANCO;
+        return foco ? COR_VERMELHO : COR_VERMELHO_FRACO;
+    }
+
+    /* barra de titulo */
+    if (y < JANELA_BORDA + JANELA_BARRA) {
+        if (texto_pixel("JANELA", 2, 10, JANELA_BORDA + 7, x, y)) return COR_BRANCO;
+        return foco ? COR_TITULO : COR_TITULO_FORA;
+    }
+
+    /* separador entre a barra e o corpo */
+    if (y == JANELA_BORDA + JANELA_BARRA) return COR_SEPARADOR;
+
+    /* pegada de redimensionamento no canto inferior direito */
+    {
+        int px = w - JANELA_BORDA - JANELA_PEGADA;
+        int py = h - JANELA_BORDA - JANELA_PEGADA;
+        if (x >= px && y >= py && ((x - px) + (y - py)) % 6 == 2)
+            return COR_PEGADA;
+    }
+
+    /* corpo */
+    return COR_CORPO;
+}
+
+/* Desenha a janela na tela em faixas (usa um buffer pequeno). */
+static void janela_desenhar(janela_t *j, int foco)
+{
+    static u32 faixa[JANELA_MAX_LARGURA * JANELA_FAIXA];
+    fer_buffer_t buffer;
+
+    if (!tela_ok || j->largura <= 0 || j->altura <= 0) return;
+    for (int y0 = 0; y0 < j->altura; y0 += JANELA_FAIXA) {
+        int altura = j->altura - y0;
+        if (altura > JANELA_FAIXA) altura = JANELA_FAIXA;
+        for (int y = 0; y < altura; y++)
+            for (int x = 0; x < j->largura; x++)
+                faixa[y * j->largura + x] = janela_cor(j, x, y0 + y, foco);
+        fer_buffer_iniciar(&buffer, faixa, j->largura, altura);
+        fer_atualizar_area(&buffer, 0, 0, j->largura, altura, j->x, j->y + y0);
+    }
+}
+
+static void janela_capturar(janela_t *j)
+{
+    video_captura_t captura;
+    captura.x = (u32)j->x;
+    captura.y = (u32)j->y;
+    captura.largura = (u32)j->largura;
+    captura.altura = (u32)j->altura;
+    captura.passo = (u32)j->largura;
+    captura.destino = j->fundo;
+    chamar(SYS_VIDEO_CAPTURAR, (u32)&captura, 0, 0);
+}
+
+static void janela_restaurar(janela_t *j)
+{
+    fer_buffer_t buffer;
+    if (!j->ativa) return;
+    fer_buffer_iniciar(&buffer, j->fundo, j->largura, j->altura);
+    fer_atualizar_area(&buffer, 0, 0, j->largura, j->altura, j->x, j->y);
+}
+
+/* Restaura so uma area da janela (x, y relativos a janela). */
+static void janela_restaurar_area(janela_t *j, int x, int y, int largura, int altura)
+{
+    fer_buffer_t buffer;
+    if (largura <= 0 || altura <= 0) return;
+    fer_buffer_iniciar(&buffer, j->fundo + y * j->largura + x, largura, altura);
+    fer_buffer_passo(&buffer, j->largura);
+    fer_atualizar_area(&buffer, 0, 0, largura, altura, j->x + x, j->y + y);
+}
+
+/* Captura so uma area da tela para o fundo salvo da janela. */
+static void janela_capturar_area(janela_t *j, int x, int y, int largura, int altura)
+{
+    video_captura_t captura;
+    if (largura <= 0 || altura <= 0) return;
+    captura.x = (u32)(j->x + x);
+    captura.y = (u32)(j->y + y);
+    captura.largura = (u32)largura;
+    captura.altura = (u32)altura;
+    captura.passo = (u32)j->largura;
+    captura.destino = j->fundo + y * j->largura + x;
+    chamar(SYS_VIDEO_CAPTURAR, (u32)&captura, 0, 0);
+}
+
+/* Desloca o fundo salvo dentro do buffer (nova_ref[x] = antiga[x + d]) para a
+ * janela mudar de posicao sem apagar/recapturar a parte sobreposta. */
+static void janela_deslocar_fundo(janela_t *j, int dx, int dy)
+{
+    u32 *b = j->fundo;
+    int w = j->largura;
+    int h = j->altura;
+    if (!dx && !dy) return;
+    if (dx <= -w || dx >= w || dy <= -h || dy >= h) return;
+
+    if (dy > 0) {
+        for (int y = 0; y < h - dy; y++) {
+            u32 *destino = b + y * w;
+            const u32 *origem = b + (y + dy) * w;
+            if (dx > 0) mover_bytes(destino, origem + dx, (u32)(w - dx) * 4);
+            else if (dx < 0) mover_bytes(destino - dx, origem, (u32)(w + dx) * 4);
+            else mover_bytes(destino, origem, (u32)w * 4);
+        }
+    } else if (dy < 0) {
+        for (int y = h - 1; y >= -dy; y--) {
+            u32 *destino = b + y * w;
+            const u32 *origem = b + (y + dy) * w;
+            if (dx > 0) mover_bytes(destino, origem + dx, (u32)(w - dx) * 4);
+            else if (dx < 0) mover_bytes(destino - dx, origem, (u32)(w + dx) * 4);
+            else mover_bytes(destino, origem, (u32)w * 4);
+        }
+    } else {
+        for (int y = 0; y < h; y++) {
+            u32 *destino = b + y * w;
+            if (dx > 0) mover_bytes(destino, destino + dx, (u32)(w - dx) * 4);
+            else if (dx < 0) mover_bytes(destino - dx, destino, (u32)(w + dx) * 4);
+        }
+    }
+}
+
+/* Reorganiza o fundo salvo quando a largura/altura da janela muda (as linhas
+ * trocam de passo). Roda depois de restaurar o que ficou exposto e antes de
+ * capturar as faixas novas. */
+static void janela_reestruturar_fundo(janela_t *j, int largura_antiga,
+                                      int altura_antiga, int largura_nova,
+                                      int altura_nova)
+{
+    u32 *b = j->fundo;
+    int linhas = altura_antiga < altura_nova ? altura_antiga : altura_nova;
+    int colunas = largura_antiga < largura_nova ? largura_antiga : largura_nova;
+    if (largura_antiga == largura_nova || linhas <= 0) return;
+
+    if (largura_nova > largura_antiga) {
+        /* destino a direita da origem: de baixo para cima */
+        for (int y = linhas - 1; y >= 0; y--)
+            mover_bytes(b + y * largura_nova, b + y * largura_antiga,
+                        (u32)colunas * 4);
+    } else {
+        for (int y = 0; y < linhas; y++)
+            mover_bytes(b + y * largura_nova, b + y * largura_antiga,
+                        (u32)colunas * 4);
+    }
+}
+
+/* Esconde as janelas de cima para baixo (o fundo salvo de cada uma cobre as
+ * de baixo, entao a ordem do topo para a base e a correta). */
+static void janelas_ocultar(void)
+{
+    for (int k = total_janelas - 1; k >= 0; k--)
+        janela_restaurar(&janelas[ordem[k]]);
+}
+
+/* Redesenha da base para o topo: cada captura inclui as janelas de baixo. */
+static void janelas_mostrar(void)
+{
+    for (int k = 0; k < total_janelas; k++) {
+        janela_t *j = &janelas[ordem[k]];
+        janela_capturar(j);
+        janela_desenhar(j, k == total_janelas - 1);
+    }
+}
+
+static void janela_trazer_frente(int indice)
+{
+    int posicao = -1;
+    if (!total_janelas || ordem[total_janelas - 1] == indice) return;
+    for (int k = 0; k < total_janelas; k++)
+        if (ordem[k] == indice) posicao = k;
+    if (posicao < 0) return;
+    for (int k = posicao; k < total_janelas - 1; k++)
+        ordem[k] = ordem[k + 1];
+    ordem[total_janelas - 1] = indice;
+}
+
+static void janela_criar(int x, int y, int largura, int altura)
+{
+    int indice = -1;
+    janela_t *j;
+
+    if (!tela_ok || total_janelas >= MAX_JANELAS) return;
+    for (int i = 0; i < MAX_JANELAS; i++) {
+        if (!janelas[i].ativa) {
+            indice = i;
+            break;
+        }
+    }
+    if (indice < 0) return;
+
+    if (largura < JANELA_MIN_LARGURA) largura = JANELA_MIN_LARGURA;
+    if (altura < JANELA_MIN_ALTURA) altura = JANELA_MIN_ALTURA;
+    if (largura > JANELA_MAX_LARGURA) largura = JANELA_MAX_LARGURA;
+    if (altura > JANELA_MAX_ALTURA) altura = JANELA_MAX_ALTURA;
+    if (largura > (int)modo.largura) largura = (int)modo.largura;
+    if (altura > (int)modo.altura) altura = (int)modo.altura;
+
+    j = &janelas[indice];
+    j->ativa = 1;
+    j->largura = largura;
+    j->altura = altura;
+    j->x = limitar(x, 0, (int)modo.largura - largura);
+    j->y = limitar(y, 0, (int)modo.altura - altura);
+    ordem[total_janelas++] = indice;
+    grafico_janelas_ativas = total_janelas;
+    grafico_cursor_visivel = total_janelas > 0;
+}
+
+static void janela_fechar(int indice)
+{
+    int posicao = -1;
+    if (indice < 0 || indice >= MAX_JANELAS) return;
+    if (arrastando == indice) arrastando = -1;
+    janelas[indice].ativa = 0;
+    for (int k = 0; k < total_janelas; k++)
+        if (ordem[k] == indice) posicao = k;
+    if (posicao >= 0) {
+        for (int k = posicao; k < total_janelas - 1; k++)
+            ordem[k] = ordem[k + 1];
+        total_janelas--;
+    }
+    grafico_janelas_ativas = total_janelas;
+    grafico_cursor_visivel = total_janelas > 0;
+}
+
+/* Devolve o indice da janela (slot) no ponto, do topo para a base. */
+static int janela_no_ponto(int x, int y)
+{
+    for (int k = total_janelas - 1; k >= 0; k--) {
+        janela_t *j = &janelas[ordem[k]];
+        if (j->ativa && x >= j->x && y >= j->y &&
+            x < j->x + j->largura && y < j->y + j->altura)
+            return ordem[k];
+    }
+    return -1;
+}
+
+static void janela_mover(int indice, int x, int y)
+{
+    janela_t *j = &janelas[indice];
+    int novo_x = limitar(x - desloc_x, 0, (int)modo.largura - j->largura);
+    int novo_y = limitar(y - desloc_y, 0, (int)modo.altura - j->altura);
+    int dx = novo_x - j->x;
+    int dy = novo_y - j->y;
+    int w = j->largura;
+    int h = j->altura;
+
+    if (!dx && !dy) return;
+
+    /* salto maior que a janela (eventos do mouse perdidos): sem area
+     * sobreposta, restaura/captura o retangulo inteiro pelo caminho simples */
+    if (absoluto(dx) >= w || absoluto(dy) >= h) {
+        janela_restaurar(j);
+        j->x = novo_x;
+        j->y = novo_y;
+        janela_capturar(j);
+        janela_desenhar(j, 1);
+        return;
+    }
+
+    /* 1. restaura so as faixas do retangulo antigo que o novo nao cobre */
+    if (dx > 0) janela_restaurar_area(j, 0, 0, dx, h);
+    else if (dx < 0) janela_restaurar_area(j, w + dx, 0, -dx, h);
+    if (dy > 0) janela_restaurar_area(j, 0, 0, w, dy);
+    else if (dy < 0) janela_restaurar_area(j, 0, h + dy, w, -dy);
+
+    /* 2. desloca o fundo salvo para o novo referencial */
+    janela_deslocar_fundo(j, dx, dy);
+
+    /* 3. captura so as faixas novas (a parte sobreposta continua valida) */
+    j->x = novo_x;
+    j->y = novo_y;
+    if (dx > 0) janela_capturar_area(j, w - dx, 0, dx, h);
+    else if (dx < 0) janela_capturar_area(j, 0, 0, -dx, h);
+    if (dy > 0) janela_capturar_area(j, 0, h - dy, w, dy);
+    else if (dy < 0) janela_capturar_area(j, 0, 0, w, -dy);
+
+    /* 4. redesenha: a area sobreposta tem os mesmos pixels, sem piscar */
+    janela_desenhar(j, 1);
+}
+
+static void janela_redimensionar(int indice, int x, int y)
+{
+    janela_t *j = &janelas[indice];
+    int nova_largura = limitar(x - j->x + 1, JANELA_MIN_LARGURA,
+                               JANELA_MAX_LARGURA < (int)modo.largura - j->x
+                                   ? JANELA_MAX_LARGURA : (int)modo.largura - j->x);
+    int nova_altura = limitar(y - j->y + 1, JANELA_MIN_ALTURA,
+                              JANELA_MAX_ALTURA < (int)modo.altura - j->y
+                                  ? JANELA_MAX_ALTURA : (int)modo.altura - j->y);
+    int antiga_largura = j->largura;
+    int antiga_altura = j->altura;
+
+    if (nova_largura == antiga_largura && nova_altura == antiga_altura) return;
+
+    /* 1. restaura o que o novo retangulo nao cobre (o canto superior
+     * esquerdo nunca muda de lugar) */
+    if (nova_largura < antiga_largura)
+        janela_restaurar_area(j, nova_largura, 0,
+                              antiga_largura - nova_largura, antiga_altura);
+    if (nova_altura < antiga_altura)
+        janela_restaurar_area(j, 0, nova_altura,
+                              nova_largura < antiga_largura ? nova_largura : antiga_largura,
+                              antiga_altura - nova_altura);
+
+    /* 2. reorganiza o fundo salvo para as novas dimensoes */
+    janela_reestruturar_fundo(j, antiga_largura, antiga_altura,
+                              nova_largura, nova_altura);
+    j->largura = nova_largura;
+    j->altura = nova_altura;
+
+    /* 3. captura as faixas novas */
+    if (nova_largura > antiga_largura)
+        janela_capturar_area(j, antiga_largura, 0,
+                             nova_largura - antiga_largura, antiga_altura);
+    if (nova_altura > antiga_altura)
+        janela_capturar_area(j, 0, antiga_altura,
+                             nova_largura, nova_altura - antiga_altura);
+
+    /* 4. redesenha sem apagar a janela inteira antes */
+    janela_desenhar(j, 1);
+}
+
+/* ---------------------------------------------------------------------------
+ * Eventos de mouse
+ * ------------------------------------------------------------------------- */
+
+static void tratar_mouse(const evento_t *evento)
+{
+    if (evento->tipo == EVENTO_MOUSE_MOVER) {
+        if (arrastando >= 0 && (evento->botoes & EVENTO_BOTAO_ESQ)) {
+            if (arrastar_mover) janela_mover(arrastando, evento->x, evento->y);
+            else janela_redimensionar(arrastando, evento->x, evento->y);
+        }
+        return;
+    }
+
+    /* EVENTO_MOUSE_BOTAO */
+    if (!(evento->codigo & EVENTO_BOTAO_ESQ)) return;
+    if (!(evento->botoes & EVENTO_BOTAO_ESQ)) {
+        arrastando = -1;
+        return;
+    }
+
+    {
+        int indice = janela_no_ponto(evento->x, evento->y);
+        if (indice >= 0) {
+            janela_t *j = &janelas[indice];
+            int ja_no_topo = (ordem[total_janelas - 1] == indice);
+            if (!ja_no_topo) {
+                janelas_ocultar();
+                janela_trazer_frente(indice);
+                janelas_mostrar();
+            }
+            if (dentro_retangulo(evento->x, evento->y,
+                                 j->x + botao_fechar_x(j),
+                                 j->y + botao_fechar_y(),
+                                 JANELA_BOTAO, JANELA_BOTAO)) {
+                janelas_ocultar();
+                janela_fechar(indice);
+                janelas_mostrar();
+            } else if (evento->y < j->y + JANELA_BORDA + JANELA_BARRA) {
+                arrastando = indice;
+                arrastar_mover = 1;
+                desloc_x = evento->x - j->x;
+                desloc_y = evento->y - j->y;
+            } else if (evento->x >= j->x + j->largura - JANELA_BORDA - JANELA_PEGADA &&
+                       evento->y >= j->y + j->altura - JANELA_BORDA - JANELA_PEGADA) {
+                arrastando = indice;
+                arrastar_mover = 0;
+            }
+            return;
+        }
+
+        /* clique no fundo: duplo clique abre uma janela no ponto clicado */
+        {
+            int recente = clique_registrado &&
+                          (u32)(evento->ticks - ultimo_clique_ticks) <= 30;
+            int perto = absoluto(evento->x - ultimo_clique_x) <= 8 &&
+                        absoluto(evento->y - ultimo_clique_y) <= 8;
+            if (recente && perto) {
+                clique_registrado = 0;
+                janelas_ocultar();
+                janela_criar(evento->x - JANELA_PADRAO_LARGURA / 2,
+                             evento->y - JANELA_BARRA / 2,
+                             JANELA_PADRAO_LARGURA, JANELA_PADRAO_ALTURA);
+                janelas_mostrar();
+            } else {
+                clique_registrado = 1;
+                ultimo_clique_ticks = evento->ticks;
+                ultimo_clique_x = evento->x;
+                ultimo_clique_y = evento->y;
+            }
+        }
+    }
 }
 
 static void tratar_eventos(void)
 {
-    evento_t eventos[8];
-    int total = evento_ler_varios(eventos, 8);
+    evento_t eventos[32];
+    int total = evento_ler_varios(eventos, 32);
     for (int i = 0; i < total; i++) {
         evento_t *evento = &eventos[i];
-        if (evento->tipo == EVENTO_MOUSE_MOVER)
-            cursor_posicionar(evento->x, evento->y);
-        else if (evento->tipo == EVENTO_MOUSE_BOTAO)
-            cursor_posicionar(evento->x, evento->y);
+        if (evento->tipo != EVENTO_MOUSE_MOVER &&
+            evento->tipo != EVENTO_MOUSE_BOTAO)
+            continue;
+        mouse_x = evento->x;
+        mouse_y = evento->y;
+        if (pausado) continue;
+        cursor_esconder();
+        tratar_mouse(evento);
+        cursor_redesenhar();
     }
+}
+
+/* ---------------------------------------------------------------------------
+ * Console x janelas: esconde antes de escrever, mostra depois
+ * ------------------------------------------------------------------------- */
+
+static void janelas_pausar(void)
+{
+    if (pausado) return;
+    pausado = 1;
+    cursor_esconder();
+    janelas_ocultar();
+}
+
+static void janelas_retomar(void)
+{
+    if (!pausado) return;
+    pausado = 0;
+    janelas_mostrar();
+    cursor_redesenhar();
+}
+
+/* ---------------------------------------------------------------------------
+ * Loop principal
+ * ------------------------------------------------------------------------- */
+
+static u32 ler_u32(const u8 *dados)
+{
+    return (u32)dados[0] | ((u32)dados[1] << 8) |
+           ((u32)dados[2] << 16) | ((u32)dados[3] << 24);
 }
 
 /* Entrada do processo servidor (tabela .inicio da imagem). */
@@ -222,20 +808,33 @@ void servidor_iniciar(void)
     mouse_x = tela_ok ? (int)modo.largura / 2 : 512;
     mouse_y = tela_ok ? (int)modo.altura / 2 : 384;
     fila = chamar(SYS_IPC_CRIAR, (u32)"grafico", 0, 0);
+    cursor_redesenhar();
 
     for (;;) {
         int tipo;
         while (fila >= 0 &&
                (tipo = chamar(SYS_IPC_RECEBER, (u32)fila,
-                              (u32)&mensagem.dados, sizeof(mensagem.dados))) >= 0) {
-            if (tipo == GRAF_CURSOR_MOSTRAR) {
-                cursor_mostrar();
-            } else if (tipo == GRAF_CURSOR_ESCONDER) {
-                cursor_esconder();
-            } else if (tipo == GRAF_SUPERFICIE) {
-                superficie_adicionar((const superficie_pedido_t *)mensagem.dados);
+                              (u32)mensagem.dados, sizeof(mensagem.dados))) >= 0) {
+            if (tipo == GRAF_SUPERFICIE) {
+                superficie_pedido_t pedido;
+                for (u32 i = 0; i < sizeof(pedido); i++)
+                    ((u8 *)&pedido)[i] = mensagem.dados[i];
+                superficie_adicionar(&pedido);
             } else if (tipo == GRAF_LIMPAR) {
                 superficies_limpar();
+            } else if (tipo == GRAF_JANELA_ABRIR) {
+                cursor_esconder();
+                janelas_ocultar();
+                janela_criar(80 + total_janelas * 40, 60 + total_janelas * 40,
+                             JANELA_PADRAO_LARGURA, JANELA_PADRAO_ALTURA);
+                janelas_mostrar();
+                cursor_redesenhar();
+            } else if (tipo == GRAF_PAUSAR) {
+                janelas_pausar();
+                grafico_atendido = ler_u32(mensagem.dados);
+            } else if (tipo == GRAF_RETOMAR) {
+                janelas_retomar();
+                grafico_atendido = ler_u32(mensagem.dados);
             }
         }
         tratar_eventos();
