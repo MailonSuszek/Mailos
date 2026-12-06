@@ -39,6 +39,23 @@ static void evento_inserir(u32 tipo, u32 codigo, int caractere,
         evento->ticks = timer_ticks();
         fim = (u16)((fim + 1) % EVENTOS_TAMANHO);
         quantidade++;
+    } else if (tipo == EVENTO_MOUSE_MOVER && quantidade > 0) {
+        /* Fila cheia: se o ultimo evento tambem e movimento, substitui pela
+         * posicao mais recente. O mouse usa coordenadas absolutas, entao o
+         * cursor (e a janela arrastada) nunca fica preso numa posicao velha. */
+        u16 anterior = (u16)((fim + EVENTOS_TAMANHO - 1) % EVENTOS_TAMANHO);
+        evento_entrada_t *evento = (evento_entrada_t *)&fila[anterior];
+        if (evento->tipo == EVENTO_MOUSE_MOVER) {
+            evento->codigo = codigo;
+            evento->caractere = caractere;
+            evento->x = x;
+            evento->y = y;
+            evento->dx = dx;
+            evento->dy = dy;
+            evento->modificadores = modificadores;
+            evento->botoes = botoes;
+            evento->ticks = timer_ticks();
+        }
     }
     restaurar_flags(flags);
 }

@@ -1,0 +1,60 @@
+/* Mailos Beta v0.1 - libjanela: conteudo de aplicativos nas janelas
+ *
+ * A area interna (branca) de cada janela e a superficie de renderizacao do
+ * aplicativo: a barra de titulo, as bordas, o X e a pegada continuam sendo
+ * desenhados pelo servidor grafico, e o aplicativo pinta apenas dentro da
+ * area interna.
+ *
+ * O buffer de conteudo fica na imagem compartilhada pelos processos de
+ * usuario (mesmo espaco de enderecamento): o aplicativo desenha nele com a
+ * libfer/libgfx (fer_ponto, fer_retangulo, ...) e chama janela_atualizar()
+ * para o servidor grafico recompor a tela. O servidor recorta qualquer
+ * atualizacao nos limites internos da janela, entao o conteudo nunca cobre
+ * a estrutura visual.
+ *
+ * Os arquivos da biblioteca usam a extensao .jan:
+ *   janela.jan      esta API (declaracoes)
+ *   libjanela.jan   a implementacao (compilada em usr/libjanela.jan na ISO)
+ */
+#ifndef MAILOS_JANELA_H
+#define MAILOS_JANELA_H
+
+#include "fer.fer"
+
+/* Janelas simultaneas (espelha MAX_JANELAS do servidor grafico). */
+#define JANELA_MAXIMO 2
+
+/* Protocolo com o servidor grafico: {janela, x, y, largura, altura} em
+ * mensagem.dados. x/y sao relativos ao canto superior esquerdo da area
+ * interna. */
+#define GRAF_CONTEUDO_ATUALIZAR 8
+
+/* Estado da area interna de uma janela. O buffer tem passo proprio
+ * (pixels por linha); use janela_buffer() para obter um fer_buffer_t
+ * pronto para desenhar. */
+typedef struct {
+    int ativa;              /* 1 = janela aberta e superficie valida */
+    int largura, altura;    /* area interna visivel (limite do desenho) */
+    int passo;              /* pixels por linha no buffer de conteudo */
+    unsigned int *pixels;   /* buffer do conteudo (0x00RRGGBB) */
+} janela_superficie_t;
+
+/* Copia o estado da area interna da janela (0 .. JANELA_MAXIMO-1).
+ * Retorno: 0 = janela aberta; -1 = fechada/indice invalido (saida zerada). */
+int janela_superficie(int janela, janela_superficie_t *saida);
+
+/* Prepara um fer_buffer_t sobre o conteudo da janela (largura/altura
+ * internas, passo do buffer). Desenhe com a libfer e chame
+ * janela_atualizar() para mostrar. Retorno: 0 ok; -1 janela fechada. */
+int janela_buffer(int janela, fer_buffer_t *saida);
+
+/* Pede ao servidor grafico que recomponha um retangulo do conteudo na tela
+ * (coordenadas relativas a area interna; recortado nos limites).
+ * Retorno: 0 = pedido enviado; -1 = erro (janela fechada, fila cheia). */
+int janela_atualizar(int janela, int x, int y, int largura, int altura);
+
+/* Pinta a area interna visivel inteira com uma cor e atualiza a tela.
+ * Retorno: 0 ok; -1 janela fechada. */
+int janela_limpar(int janela, fer_cor_t cor);
+
+#endif

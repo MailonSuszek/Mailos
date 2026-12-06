@@ -1,4 +1,4 @@
-MAILOS BETA v0.1 - CONSTRUCAO 0.14.2026
+MAILOS BETA v0.1 - CONSTRUCAO 0.15.2026
 Sistema operacional independente para arquitetura x86 (32 bits).
 ISO inicializavel (El Torito sem emulacao) lendo arquivos do CD-ROM.
 Layout (cada arquivo separado, sem imagens .img):
@@ -13,6 +13,8 @@ Layout (cada arquivo separado, sem imagens .img):
   usr/libgfx.gfx           biblioteca grafica compilada (desenha em buffer de memoria)
   usr/fer.fer              cabecalho da biblioteca de framebuffer (espaco de usuario)
   usr/libfer.fer           biblioteca de framebuffer compilada (resolucao/pixels/buffers/tela)
+  usr/janela.jan           cabecalho da biblioteca de janelas (conteudo do aplicativo)
+  usr/libjanela.jan        biblioteca de janelas compilada (superficie interna, atualizar)
   usr/texto.str            cabecalho da biblioteca de texto (espaco de usuario)
   usr/libtexto.str         biblioteca de texto compilada (texto, numeros, memoria)
   usr/console.con          cabecalho da biblioteca de console (espaco de usuario)

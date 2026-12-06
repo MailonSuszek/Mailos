@@ -23,9 +23,10 @@
 #define USUARIO_SHELL_FISICO 0x00080000u
 /* Reserva virtual da imagem de usuario (codigo + dados + .bss). O arquivo
  * continua carregado em 0x80000 (64 KB fisicos no kmain); o .bss cresce
- * aqui: as janelas do servidor grafico guardam o fundo salvo (2 janelas de
- * ate 1024x768 pixels = 3 MB cada). */
-#define USUARIO_SHELL_RESERVA 0x00800000u      /* 8 MB reservados */
+ * aqui: as janelas do servidor grafico guardam o fundo salvo e o conteudo
+ * do aplicativo (2 janelas de ate 1024x768 pixels = ~3 MB por buffer, dois
+ * buffers por janela). */
+#define USUARIO_SHELL_RESERVA 0x01000000u      /* 16 MB reservados */
 #define USUARIO_SHELL_TAM    0x0004FF8u        /* tamanho gravado pelo bootloader */
 
 /* contexto ring 3 salvo: registradores gerais + quadro de iret */

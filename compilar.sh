@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================================
-# Mailos Beta v0.1 - Construcao 0.14.2026
+# Mailos Beta v0.1 - Construcao 0.15.2026
 # Compila o nucleo, cria a imagem de disquete, gera a ISO com genisoimage e
 # executa o QEMU com a ISO.
 #
@@ -37,14 +37,14 @@ for ferramenta in gcc ld nasm objcopy genisoimage qemu-system-i386 tar ar; do
 done
 
 echo "=============================================================="
-echo " Mailos Beta v0.1 - Construcao 0.14.2026"
+echo " Mailos Beta v0.1 - Construcao 0.15.2026"
 echo "=============================================================="
 
 rm -rf build/obj build/iso build/pacote_tmp
 mkdir -p build/obj build/iso/inicio/iso build/iso/inicio/disco build/iso/nucleo build/iso/usr build/iso/docs
 
 # --- pacote de atualizacao: a letra do sufixo avanca a cada compilacao ---
-# 0_14_2026_a.auto, 0_14_2026_a.auto, ..., 0_14_2026_a.auto, 0_14_2026_a.auto...
+# 0_15_2026_a.auto, 0_15_2026_a.auto, ..., 0_15_2026_a.auto, 0_15_2026_a.auto...
 # O contador fica em atualização/contador.txt (pasta do projeto); cada
 # compilacao gera um pacote novo la e, via o comando "instalar" dentro do
 # Mailos, tambem no disco Ultra. A iso carrega o pacote apenas como
@@ -53,7 +53,7 @@ mkdir -p build/obj build/iso/inicio/iso build/iso/inicio/disco build/iso/nucleo 
 # o ultimo valor usado fica em atualização/construcao.txt e, se for outro,
 # o contador e zerado automaticamente.
 mkdir -p "atualização"
-CONSTRUCAO_PACOTE="0_14_2026"
+CONSTRUCAO_PACOTE="0_15_2026"
 
 # Arquivos de usuario: vao para usr/ na ISO e no pacote de atualizacao.
 # Formato origem:destino. Uma biblioteca nova entra apenas aqui e ja passa a
@@ -65,6 +65,8 @@ ARQUIVOS_USR=(
     "build/libgfx.gfx:libgfx.gfx"
     "grafico/fer.fer:fer.fer"
     "build/libfer.fer:libfer.fer"
+    "grafico/janela.jan:janela.jan"
+    "build/libjanela.jan:libjanela.jan"
     "bibliotecas/texto.str:texto.str"
     "build/libtexto.str:libtexto.str"
     "bibliotecas/console.con:console.con"
@@ -101,7 +103,7 @@ printf %s "$PACOTE" > build/pacote_nome.txt
 {
     echo "MAILOS BETA v0.1 - PACOTE DE ATUALIZACAO"
     echo "pacote: $PACOTE"
-    echo "versao: 0.14.2026"
+    echo "versao: 0.15.2026"
     echo "data da compilacao: $(date +%Y-%m-%d)"
     echo "conteudo:"
     echo "  manifesto.txt"
@@ -193,6 +195,14 @@ gcc -m32 -std=gnu11 -O2 -ffreestanding -fno-pie -fno-pic -fno-stack-protector \
     -x c -c grafico/libfer.fer -o build/userspace/libfer.o
 ar rcs build/libfer.fer build/userspace/libfer.o
 
+# biblioteca de janelas de espaco de usuario (extensao .jan):
+# janela.jan e a API; libjanela.jan e a implementacao compilada em usr/libjanela.jan
+echo "      gcc grafico/libjanela.jan (biblioteca de janelas, espaco de usuario)"
+gcc -m32 -std=gnu11 -O2 -ffreestanding -fno-pie -fno-pic -fno-stack-protector \
+    -fno-builtin -mno-sse -mno-mmx -mno-80387 -msoft-float -nostdlib \
+    -x c -c grafico/libjanela.jan -o build/userspace/libjanela.o
+ar rcs build/libjanela.jan build/userspace/libjanela.o
+
 # bibliotecas de usuario de texto, console e memoria (independentes do nucleo):
 # fontes em bibliotecas/*.str, *.con e *.mem; o cabecalho e a biblioteca
 # compilada vao para usr/ na ISO com as mesmas extensoes
@@ -224,7 +234,7 @@ ar rcs build/libeventos.evt build/userspace/libeventos.o
 # A tabela .inicio (primeiros 8 bytes) aponta a entrada de cada programa.
 ld -m elf_i386 -T src/userspace/shell.ld -o build/userspace/shell.elf \
     build/userspace/shell.o build/userspace/servidor_grafico.o \
-    build/libeventos.evt build/libfer.fer
+    build/libeventos.evt build/libfer.fer build/libjanela.jan
 objcopy -O binary build/userspace/shell.elf build/shell.usr
 
 echo "[2/6] Montando assembly..."
@@ -257,7 +267,7 @@ done
 # o comando "atualizar" baixa do GitHub e instala os pacotes .auto
 mkdir -p build/iso/atualização
 cat > build/iso/docs/LEIAME.TXT <<'EOF'
-MAILOS BETA v0.1 - CONSTRUCAO 0.14.2026
+MAILOS BETA v0.1 - CONSTRUCAO 0.15.2026
 Sistema operacional independente para arquitetura x86 (32 bits).
 ISO inicializavel (El Torito sem emulacao) lendo arquivos do CD-ROM.
 Layout (cada arquivo separado, sem imagens .img):
@@ -272,6 +282,8 @@ Layout (cada arquivo separado, sem imagens .img):
   usr/libgfx.gfx           biblioteca grafica compilada (desenha em buffer de memoria)
   usr/fer.fer              cabecalho da biblioteca de framebuffer (espaco de usuario)
   usr/libfer.fer           biblioteca de framebuffer compilada (resolucao/pixels/buffers/tela)
+  usr/janela.jan           cabecalho da biblioteca de janelas (conteudo do aplicativo)
+  usr/libjanela.jan        biblioteca de janelas compilada (superficie interna, atualizar)
   usr/texto.str            cabecalho da biblioteca de texto (espaco de usuario)
   usr/libtexto.str         biblioteca de texto compilada (texto, numeros, memoria)
   usr/console.con          cabecalho da biblioteca de console (espaco de usuario)
@@ -289,7 +301,7 @@ O bootloader Mailos carrega os arquivos diretamente do CD-ROM (ISO9660).
 A interface inicia sempre em modo de video (framebuffer VBE), sem modo texto,
 e exibe os textos com a fonte bitmap .fnt.
 EOF
-genisoimage -quiet -R -J -V "MAILOS_BETA_0_14_2026" \
+genisoimage -quiet -R -J -V "MAILOS_BETA_0_15_2026" \
     -b inicio/iso/inimin.iso -no-emul-boot -boot-load-size 1 \
     -o build/mailos.iso build/iso
 echo "      ISO: build/mailos.iso ($(stat -c %s build/mailos.iso) bytes)"

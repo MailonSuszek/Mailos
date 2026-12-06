@@ -153,8 +153,13 @@ void syscall_despachar(registros_t *r)
             if (!ponteiro_escrevivel(r->ecx, r->edx)) { r->eax = (u32)-1; break; }
             mensagem_ipc_t mensagem;
             if (ipc_receber((int)r->ebx, &mensagem, 0) == 0) {
-                u32 copia = mensagem.tamanho < r->edx ? mensagem.tamanho : r->edx;
-                memcpy((void *)r->ecx, mensagem.dados, copia);
+                if (r->edx >= sizeof(mensagem_ipc_t)) {
+                    /* buffer do tamanho da mensagem: entrega tipo/tamanho/dados */
+                    memcpy((void *)r->ecx, &mensagem, sizeof(mensagem));
+                } else {
+                    u32 copia = mensagem.tamanho < r->edx ? mensagem.tamanho : r->edx;
+                    memcpy((void *)r->ecx, mensagem.dados, copia);
+                }
                 r->eax = mensagem.tipo;
             } else {
                 r->eax = (u32)-1;

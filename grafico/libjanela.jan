@@ -1,0 +1,116 @@
+/* Mailos Beta v0.1 - libjanela: implementacao do conteudo nas janelas
+ *
+ * Fala com o servidor grafico pela fila IPC "grafico" e pela tabela de
+ * superficies compartilhada (mesma imagem de usuario). A API fica em
+ * janela.jan; o compilar.sh gera usr/libjanela.jan na ISO.
+ */
+#include "janela.jan"
+
+typedef unsigned int u32;
+typedef unsigned char u8;
+
+/* numeros de chamada de sistema (espelham src/include/syscall.h) */
+#define SYS_IPC_CRIAR          22
+#define SYS_IPC_ENVIAR_MENSAGEM 41
+
+/* Tabela preenchida pelo servidor grafico (definida em servidor_grafico.c):
+ * descreve a area interna de cada janela. Somente leitura para o app. */
+extern volatile janela_superficie_t janelas_superficies[JANELA_MAXIMO];
+
+/* espelho de mensagem_ipc_t (src/include/ipc.h): layout identico */
+typedef struct {
+    u32 remetente;
+    u32 tipo;
+    u32 tamanho;
+    u8 dados[64];
+} mensagem_ipc_t;
+
+static int jan_syscall(u32 num, u32 a1, u32 a2, u32 a3)
+{
+    int ret;
+    __asm__ volatile("int $0x80"
+                     : "=a"(ret)
+                     : "a"(num), "b"(a1), "c"(a2), "d"(a3)
+                     : "memory");
+    return ret;
+}
+
+static int jan_fila(void)
+{
+    return jan_syscall(SYS_IPC_CRIAR, (u32)"grafico", 0, 0);
+}
+
+int janela_superficie(int janela, janela_superficie_t *saida)
+{
+    if (!saida) return -1;
+    if (janela < 0 || janela >= JANELA_MAXIMO) {
+        saida->ativa = 0;
+        saida->largura = 0;
+        saida->altura = 0;
+        saida->passo = 0;
+        saida->pixels = 0;
+        return -1;
+    }
+    /* copia campo a campo: a tabela e volatile (o servidor grafico a
+     * atualiza quando a janela abre, redimensiona ou fecha) */
+    saida->ativa = janelas_superficies[janela].ativa;
+    saida->largura = janelas_superficies[janela].largura;
+    saida->altura = janelas_superficies[janela].altura;
+    saida->passo = janelas_superficies[janela].passo;
+    saida->pixels = janelas_superficies[janela].pixels;
+    return saida->ativa ? 0 : -1;
+}
+
+int janela_buffer(int janela, fer_buffer_t *saida)
+{
+    janela_superficie_t superficie;
+    if (!saida) return -1;
+    if (janela_superficie(janela, &superficie) != 0) {
+        fer_buffer_iniciar(saida, 0, 0, 0);
+        return -1;
+    }
+    fer_buffer_iniciar(saida, superficie.pixels, superficie.largura,
+                       superficie.altura);
+    fer_buffer_passo(saida, superficie.passo);
+    return 0;
+}
+
+int janela_atualizar(int janela, int x, int y, int largura, int altura)
+{
+    mensagem_ipc_t mensagem;
+    int dados[5];
+    int fila;
+
+    if (janela < 0 || janela >= JANELA_MAXIMO) return -1;
+    if (!janelas_superficies[janela].ativa) return -1;
+    if (largura <= 0 || altura <= 0) return 0;
+
+    fila = jan_fila();
+    if (fila < 0) return -1;
+
+    dados[0] = janela;
+    dados[1] = x;
+    dados[2] = y;
+    dados[3] = largura;
+    dados[4] = altura;
+    for (u32 i = 0; i < sizeof(mensagem); i++) ((u8 *)&mensagem)[i] = 0;
+    mensagem.tipo = GRAF_CONTEUDO_ATUALIZAR;
+    mensagem.tamanho = sizeof(dados);
+    for (u32 i = 0; i < sizeof(dados); i++)
+        mensagem.dados[i] = ((u8 *)dados)[i];
+    return jan_syscall(SYS_IPC_ENVIAR_MENSAGEM, (u32)fila,
+                       (u32)&mensagem, 0) == 0 ? 0 : -1;
+}
+
+int janela_limpar(int janela, fer_cor_t cor)
+{
+    janela_superficie_t superficie;
+    fer_buffer_t buffer;
+    if (janela_superficie(janela, &superficie) != 0) return -1;
+    fer_buffer_iniciar(&buffer, superficie.pixels, superficie.largura,
+                       superficie.altura);
+    fer_buffer_passo(&buffer, superficie.passo);
+    fer_limpar(&buffer, cor);
+    return janela_atualizar(janela, 0, 0, superficie.largura,
+                            superficie.altura);
+}

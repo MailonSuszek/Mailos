@@ -1,4 +1,4 @@
-# Mailos Beta v0.1 — Construção 0.14.2026
+# Mailos Beta v0.1 — Construção 0.15.2026
 
 Sistema operacional experimental escrito do zero para **x86 de 32 bits**, com
 bootloader próprio, kernel monolítico, sistema de arquivos **UltraFS**, pilha
@@ -26,10 +26,10 @@ arquivos, as mensagens e a interface estão em português.
 | Arquivos | VFS + UltraFS com inodes, diretórios e dispositivos em `/dev` |
 | Discos | ATA PIO, SATA AHCI e NVMe por polling/DMA |
 | Rede | Intel e1000, ARP, IPv4, ICMP, UDP e TCP |
-| Atualização | Pacote `0_14_2026_<letra>.auto` a cada compilação; `atualizar` baixa dos Releases do GitHub e aplica só no sistema do disco (a ISO leva a pasta `atualização/` vazia) |
+| Atualização | Pacote `0_15_2026_<letra>.auto` a cada compilação; `atualizar` baixa dos Releases do GitHub e aplica só no sistema do disco (a ISO leva a pasta `atualização/` vazia) |
 | Entrada | Teclado e mouse PS/2, serial e framebuffer VBE |
 | Gráficos | Framebuffer VBE no kernel + `libgfx` (`.gfx`, desenha em buffer de memória) e `libfer` (`.fer`, gerencia resolução, pixels, buffers e atualização da tela via syscalls) |
-| Bibliotecas de usuário | `libtexto` (`.str`, texto/números/memória), `libconsole` (`.con`, escrita, teclado e leitura de linha), `libmemoria` (`.mem`, alocação via syscalls) e `libeventos` (`.evt`, eventos de teclado e mouse) |
+| Bibliotecas de usuário | `libtexto` (`.str`, texto/números/memória), `libconsole` (`.con`, escrita, teclado e leitura de linha), `libmemoria` (`.mem`, alocação via syscalls), `libeventos` (`.evt`, eventos de teclado e mouse) e `libjanela` (`.jan`, área interna das janelas como superfície de conteúdo dos aplicativos) |
 | USB | Detecção e inicialização de UHCI, OHCI, EHCI e xHCI |
 | Energia | ACPI com fallback para os métodos do QEMU |
 
@@ -487,6 +487,56 @@ if (fer_iniciar(&modo)) {
 Na ISO vão `usr/fer.fer` (a API) e `usr/libfer.fer` (a implementação
 compilada, um arquivo `ar`).
 
+### Biblioteca de janelas (libjanela)
+
+A área interna (branca) de cada janela é a **superfície de conteúdo** dos
+aplicativos: a barra de título, as bordas, o X vermelho e a pegada continuam
+sendo desenhados pelo servidor gráfico, e o aplicativo pinta somente dentro
+da área interna.
+
+- `grafico/janela.jan` — a API (tipos e funções);
+- `grafico/libjanela.jan` — a implementação.
+
+O buffer de conteúdo fica na imagem compartilhada pelos processos de
+usuário (mesmo espaço de endereçamento), então o aplicativo desenha nele
+com a libfer/libgfx e avisa o servidor gráfico para recompor a tela. O
+servidor recorta qualquer atualização nos limites internos da janela e
+mantém o conteúdo independente da moldura: mover, sobrepor ou fechar
+janelas não apaga o que o aplicativo desenhou.
+
+```c
+janela_superficie_t superficie;
+fer_buffer_t buffer;
+
+if (janela_superficie(0, &superficie) == 0) {   /* janela 0 aberta */
+    if (janela_buffer(0, &buffer) == 0) {       /* buffer da área interna */
+        fer_limpar(&buffer, FER_RGB(255, 255, 255));
+        fer_retangulo(&buffer, 10, 10, 80, 40, FER_RGB(200, 40, 40));
+        janela_atualizar(0, 0, 0, superficie.largura, superficie.altura);
+    }
+}
+```
+
+Funções da API:
+
+| Função | Efeito |
+|---|---|
+| `janela_superficie(janela, &s)` | estado da área interna (ativa, largura, altura, passo e pixels) |
+| `janela_buffer(janela, &b)` | monta um `fer_buffer_t` sobre o conteúdo interno, pronto para a libfer |
+| `janela_atualizar(janela, x, y, l, a)` | pede ao servidor para recompor um retângulo (coordenadas relativas à área interna, recortadas) |
+| `janela_limpar(janela, cor)` | pinta a área interna inteira e atualiza |
+
+O servidor só aplica a atualização direta quando a janela está no topo e
+visível; se estiver coberta, o conteúdo fica guardado e aparece no próximo
+redesenho (foco, retomada do console). Redimensionar mantém o conteúdo
+ancorado no canto superior esquerdo e expõe área nova no branco do corpo.
+A mensagem `GRAF_CONTEUDO_ATUALIZAR` (8) carrega `{janela, x, y, largura,
+altura}`; `GRAF_JANELA_ABRIR` (7) aceita opcionalmente `{x, y, largura,
+altura}` para abrir a janela já com geometria definida.
+
+Na ISO vão `usr/janela.jan` (a API) e `usr/libjanela.jan` (a implementação
+compilada, um arquivo `ar`).
+
 ### Bibliotecas de texto, console e memória
 
 Mais três bibliotecas de espaço de usuário, com os fontes em `bibliotecas/`:
@@ -567,8 +617,10 @@ camada visual:
 
 - abre (ou cria) a fila IPC **`grafico`** e recebe mensagens dos clientes:
   `GRAF_SUPERFICIE` (3, retângulo `{x, y, largura, altura, cor}`),
-  `GRAF_LIMPAR` (4), `GRAF_PAUSAR` (5), `GRAF_RETOMAR` (6) e
-  `GRAF_JANELA_ABRIR` (7);
+  `GRAF_LIMPAR` (4), `GRAF_PAUSAR` (5), `GRAF_RETOMAR` (6),
+  `GRAF_JANELA_ABRIR` (7, geometria `{x, y, largura, altura}` opcional) e
+  `GRAF_CONTEUDO_ATUALIZAR` (8, `{janela, x, y, largura, altura}` do
+  conteúdo do aplicativo);
 - mantém **superfícies**: antes de desenhar, salva o fundo da tela
   (`SYS_VIDEO_CAPTURAR`, 40) e o restaura ao mover/remover, então o texto do
   console por baixo não é apagado;
@@ -598,7 +650,17 @@ shell pede `GRAF_PAUSAR` (esconde janelas e cursor), escreve e pede
 `GRAF_RETOMAR` (mostra de novo) — assim o texto do console nunca fica por baixo
 de pixels desatualizados.
 
-O **cursor do mouse** (bolinha branca) só aparece quando há janela aberta:
+A **área interna** de cada janela é a superfície de conteúdo dos aplicativos
+(`libjanela`, `.jan`): o servidor mantém um buffer por janela com passo fixo,
+a moldura/barra/controles continuam desenhados por ele e o aplicativo pinta
+só dentro dos limites internos (o recorte é feito na composição e na
+atualização). O conteúdo é independente da estrutura visual e sobrevive a
+mover, sobrepor, redimensionar e reexibir a janela; fechar a janela desativa
+a superfície para o aplicativo. Detalhes e exemplo de uso na seção
+[Biblioteca de janelas (libjanela)](#biblioteca-de-janelas-libjanela).
+
+O **cursor do mouse** (seta branca com contorno preto) só aparece quando há
+janela aberta:
 o primeiro `janela` mostra o cursor e fechar a última janela o esconde de
 novo. Ele se move junto com o mouse e é desenhado sempre por cima.
 
@@ -663,7 +725,7 @@ Mailos:/> sobre
 Mailos Beta - sistema operacional x86 (32 bits)
 Sistema de arquivos: Ultra
 Versão: 0.1
-Construção: 0.14.2026
+Construção: 0.15.2026
 Última atualização: nunca recebeu atualização
 ```
 
@@ -717,7 +779,7 @@ A pasta **`atualização/`** aparece no projeto, na ISO e no disco:
 
 - **No projeto** (`Mailos/Desenvolvimento/atualização/`): `gerenciador.c`
   (código-fonte do gerenciador), `contador.txt` (conta as compilações) e os
-  pacotes gerados (`0_14_2026_a.auto`, `0_14_2026_b.auto`, ...);
+  pacotes gerados (`0_15_2026_a.auto`, `0_15_2026_b.auto`, ...);
 - **Na ISO** (`atualização/`): o pacote da compilação atual, apenas como
   distribuição (o boot pela ISO não aplica atualização);
 - **No disco Ultra**, na pasta `/atualização/`: o `gere.atua` e o pacote
@@ -733,7 +795,7 @@ apenas como estrutura para passar ao disco; os pacotes são baixados do
 GitHub para a pasta do sistema instalado, e a atualização em si é aplicada
 pelo sistema iniciado do disco.
 
-Cada compilação gera um pacote novo `0_14_2026_<letra>.auto` — a letra vem
+Cada compilação gera um pacote novo `0_15_2026_<letra>.auto` — a letra vem
 do contador (`a`, `b`, `c`, ..., `z`, `aa`, ...) e avança sempre dentro da
 mesma construção, então nunca sobrescreve o pacote da compilação anterior
 no projeto. **Quando a construção muda** (a base do nome em `compilar.sh`),
@@ -763,6 +825,8 @@ usr/gfx.gfx                       cabeçalho da biblioteca gráfica
 usr/libgfx.gfx                    biblioteca gráfica compilada
 usr/fer.fer                       cabeçalho da biblioteca de framebuffer
 usr/libfer.fer                    biblioteca de framebuffer compilada
+usr/janela.jan                    cabeçalho da biblioteca de janelas
+usr/libjanela.jan                 biblioteca de janelas compilada
 usr/texto.str                     cabeçalho da biblioteca de texto
 usr/libtexto.str                  biblioteca de texto compilada
 usr/console.con                   cabeçalho da biblioteca de console
@@ -793,10 +857,10 @@ GitHub (`github.c`) e de aplicação (`vfs_aplicar_pacote`). O fluxo é:
 Mailos:/> atualizar
 Buscando atualizacoes no GitHub (MailonSuszek/Mailos)...
 Pacotes de atualizacao disponiveis (GitHub Releases):
-1 - 0_14_2026_c.auto (143360 bytes)
+1 - 0_15_2026_c.auto (143360 bytes)
 Qual pacote deseja instalar? (numero + Enter, ou Enter para cancelar): 1
-Baixando 0_14_2026_c.auto ...
-Instalando 0_14_2026_c.auto ...
+Baixando 0_15_2026_c.auto ...
+Instalando 0_15_2026_c.auto ...
 Pacote instalado com sucesso.
 Reiniciar agora? Digite s e aperte Enter para reiniciar, ou Enter para sair sem reiniciar:
 ```
@@ -905,10 +969,10 @@ comando de shell para USB).
 ```text
 Mailos/Desenvolvimento/
 ├── compilar.sh              # build, ISO, disco e QEMU
-├── atualização/             # gerenciador.c, contador.txt, construcao.txt e pacotes 0_14_2026_<letra>.auto
+├── atualização/             # gerenciador.c, contador.txt, construcao.txt e pacotes 0_15_2026_<letra>.auto
 ├── .vscode/tasks.json       # tarefas do VS Code (Ctrl+Shift+B)
 ├── disco.img                # disco de 16 MB (criado vazio se não existir; o build nunca o apaga)
-├── grafico/                 # libgfx (gfx.gfx/libgfx.gfx, .gfx) e libfer (fer.fer/libfer.fer, .fer)
+├── grafico/                 # libgfx (gfx.gfx/libgfx.gfx, .gfx), libfer (fer.fer/libfer.fer, .fer) e libjanela (janela.jan/libjanela.jan, .jan)
 ├── bibliotecas/             # libtexto (.str), libconsole (.con), libmemoria (.mem) e libeventos (.evt)
 ├── src/
 │   ├── boot/
@@ -997,6 +1061,6 @@ Mailos/Desenvolvimento/
 
 ---
 
-**Mailos Beta v0.1 — Construção 0.14.2026**
+**Mailos Beta v0.1 — Construção 0.15.2026**
 
 Sistema operacional independente para x86 de 32 bits.
