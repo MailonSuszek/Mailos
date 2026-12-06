@@ -1,7 +1,7 @@
-MAILOS BETA v0.1 - CONSTRUCAO 0.15.2026
+MAILOS BETA v0.1 - CONSTRUCAO 0.16.2026
 Sistema operacional independente para arquitetura x86 (32 bits).
 ISO inicializavel (El Torito sem emulacao) lendo arquivos do CD-ROM.
-Layout (cada arquivo separado, sem imagens .img):
+Layout (cada arquivo separado, sem imagem de disquete dentro):
   inicio/iso/inimin.iso    estagio 1 (arquivo de boot El Torito no-emulation)
   inicio/iso/inicio.iso    estagio 2 (lido do CD-ROM pelo estagio 1)
   inicio/disco/inimin.disk estagio 1 de boot por disco (setor 0 do disco.img)
@@ -23,6 +23,9 @@ Layout (cada arquivo separado, sem imagens .img):
   usr/libmemoria.mem       biblioteca de memoria compilada (alocar/liberar)
   usr/eventos.evt          cabecalho da biblioteca de eventos (espaco de usuario)
   usr/libeventos.evt       biblioteca de eventos compilada (teclado e mouse)
+  usr/imagem.img           cabecalho do decodificador de imagens MIMG
+  usr/libimagem.img        decodificador de imagens MIMG compilado
+  imagem/logo.img          logo do boot (exibida 3 s antes do shell)
   atualização/             pasta vazia: destino dos pacotes baixados do GitHub
   docs/LEIAME.TXT          este arquivo
 Atualizacoes: a pasta atualização/ vai vazia para o disco; no sistema

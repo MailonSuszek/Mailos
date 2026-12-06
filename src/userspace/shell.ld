@@ -1,5 +1,6 @@
 /* Imagem de usuario (ring 3): binario plano separado com o shell e o
- * servidor grafico; a tabela .inicio aponta a entrada de cada programa. */
+ * servidor grafico; o cabecalho .inicio (mailos_abi.h) aponta a entrada
+ * de cada programa e leva magia/versao da ABI. */
 OUTPUT_FORMAT(elf32-i386)
 ENTRY(_start)
 SECTIONS

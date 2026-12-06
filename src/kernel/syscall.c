@@ -1,5 +1,11 @@
 /* Mailos Beta v0.1 - dispatcher de chamadas de sistema (int 0x80)
  * Convencao: eax = numero, ebx/ecx/edx = argumentos, retorno em eax.
+ *
+ * Toda a fronteira ring 3 -> ring 0 passa por aqui. Os ponteiros vindos do
+ * usuario sao validados contra as regioes realmente mapeadas (imagem,
+ * pilhas e heap) por usuario_memoria_valida(); textos sao copiados para
+ * buffers do nucleo com limite, nunca percorridos com strlen() sobre a
+ * memoria do usuario.
  */
 #include "syscall.h"
 #include "console.h"
@@ -7,7 +13,6 @@
 #include "string.h"
 #include "timer.h"
 #include "pmm.h"
-#include "heap.h"
 #include "scheduler.h"
 #include "vfs.h"
 #include "ipc.h"
@@ -22,24 +27,32 @@
 #include "eventos.h"
 #include "usuario.h"
 
-static int ponteiro_valido(u32 ponteiro)
-{
-    return ponteiro >= 0x1000 && ponteiro < HEAP_VIRTUAL_MAX;
-}
+/* capacidade dos buffers de texto do nucleo usados na fronteira */
+#define SYSCALL_TEXTO_MAX   256
+#define SYSCALL_NOME_MAX    64
+#define SYSCALL_REPO_MAX    128
 
-static int ponteiro_escrevivel(u32 ponteiro, u32 tamanho)
+/* Copia um texto do usuario com limite e terminador garantido.
+ * Retorno: -1 se o ponteiro nao pertence ao usuario; senao o tamanho. */
+static int syscall_texto(char *destino, u32 origem, u32 capacidade)
 {
-    if (!tamanho) return ponteiro_valido(ponteiro);
-    if (ponteiro > 0xFFFFFFFFu - (tamanho - 1)) return 0;
-    return ponteiro_valido(ponteiro) && ponteiro_valido(ponteiro + tamanho - 1);
+    return usuario_copiar_texto(destino, origem, capacidade);
 }
 
 void syscall_despachar(registros_t *r)
 {
     switch (r->eax) {
         case SYS_ESCREVER: {
-            const char *texto = (const char *)r->ebx;
-            if (ponteiro_valido(r->ebx)) console_escrever(texto);
+            /* Escreve em blocos limitados; uma string longa nunca vira uma
+             * leitura sem limite no espaco do usuario. */
+            char texto[SYSCALL_TEXTO_MAX];
+            u32 origem = r->ebx;
+            int n;
+            while ((n = syscall_texto(texto, origem, sizeof(texto))) >= 0) {
+                if (n > 0) console_escrever(texto);
+                if ((u32)n < sizeof(texto) - 1u) break;
+                origem += (u32)n;
+            }
             r->eax = 0;
             break;
         }
@@ -50,10 +63,12 @@ void syscall_despachar(registros_t *r)
         case SYS_LER_EVENTO: {
             u32 maximo = r->ecx > 64 ? 64 : r->ecx;
             if (!maximo ||
-                !ponteiro_escrevivel(r->ebx, maximo * sizeof(evento_entrada_t)))
+                !usuario_memoria_valida(r->ebx,
+                                        maximo * sizeof(evento_entrada_t)))
                 r->eax = (u32)-1;
             else
-                r->eax = (u32)eventos_ler((evento_entrada_t *)r->ebx, (int)maximo);
+                r->eax = (u32)eventos_ler((evento_entrada_t *)r->ebx,
+                                          (int)maximo);
             break;
         }
         case SYS_CEDER:
@@ -84,51 +99,71 @@ void syscall_despachar(registros_t *r)
             scheduler_encerrar_atual();
             r->eax = 0;
             break;
-        case SYS_ABRIR:
-            if (ponteiro_valido(r->ebx)) r->eax = (u32)vfs_abrir((const char *)r->ebx, r->ecx);
-            else r->eax = (u32)-1;
+        case SYS_ABRIR: {
+            char caminho[VFS_MAX_CAMINHO];
+            if (syscall_texto(caminho, r->ebx, sizeof(caminho)) >= 0)
+                r->eax = (u32)vfs_abrir(caminho, r->ecx);
+            else
+                r->eax = (u32)-1;
             break;
+        }
         case SYS_FECHAR:
             r->eax = (u32)vfs_fechar((int)r->ebx);
             break;
         case SYS_LER_ARQUIVO:
-            if (ponteiro_escrevivel(r->ecx, r->edx))
+            if (usuario_memoria_valida(r->ecx, r->edx))
                 r->eax = (u32)vfs_ler((int)r->ebx, (void *)r->ecx, r->edx);
             else
                 r->eax = 0;
             break;
         case SYS_ESCREVER_ARQUIVO:
-            if (ponteiro_valido(r->ecx))
-                r->eax = (u32)vfs_escrever((int)r->ebx, (const void *)r->ecx, r->edx);
+            if (usuario_memoria_valida(r->ecx, r->edx))
+                r->eax = (u32)vfs_escrever((int)r->ebx,
+                                           (const void *)r->ecx, r->edx);
             else
                 r->eax = 0;
             break;
-        case SYS_CRIAR_ARQUIVO:
-            if (ponteiro_valido(r->ebx)) {
+        case SYS_CRIAR_ARQUIVO: {
+            char caminho[VFS_MAX_CAMINHO];
+            if (syscall_texto(caminho, r->ebx, sizeof(caminho)) >= 0) {
                 u32 tipo = r->ecx ? VFS_TIPO_DIR : VFS_TIPO_ARQUIVO;
-                r->eax = vfs_criar((const char *)r->ebx, tipo) ? 0 : (u32)-1;
-            } else r->eax = (u32)-1;
+                r->eax = vfs_criar(caminho, tipo) ? 0 : (u32)-1;
+            } else {
+                r->eax = (u32)-1;
+            }
             break;
-        case SYS_REMOVER_ARQUIVO:
-            if (ponteiro_valido(r->ebx)) r->eax = (u32)vfs_remover((const char *)r->ebx);
-            else r->eax = (u32)-1;
+        }
+        case SYS_REMOVER_ARQUIVO: {
+            char caminho[VFS_MAX_CAMINHO];
+            if (syscall_texto(caminho, r->ebx, sizeof(caminho)) >= 0)
+                r->eax = (u32)vfs_remover(caminho);
+            else
+                r->eax = (u32)-1;
             break;
-        case SYS_ESTAT:
-            if (ponteiro_valido(r->ebx) && ponteiro_escrevivel(r->ecx, sizeof(vfs_info_t)))
-                r->eax = vfs_estat((const char *)r->ebx, (vfs_info_t *)r->ecx) ? 0 : (u32)-1;
-            else r->eax = (u32)-1;
+        }
+        case SYS_ESTAT: {
+            char caminho[VFS_MAX_CAMINHO];
+            if (syscall_texto(caminho, r->ebx, sizeof(caminho)) >= 0 &&
+                usuario_memoria_valida(r->ecx, sizeof(vfs_info_t)))
+                r->eax = vfs_estat(caminho, (vfs_info_t *)r->ecx)
+                             ? 0 : (u32)-1;
+            else
+                r->eax = (u32)-1;
             break;
-        case SYS_MUDAR_DIRETORIO:
-            if (ponteiro_valido(r->ebx))
-                r->eax = vfs_mudar_diretorio((const char *)r->ebx) ? 0 : (u32)-1;
-            else r->eax = (u32)-1;
+        }
+        case SYS_MUDAR_DIRETORIO: {
+            char caminho[VFS_MAX_CAMINHO];
+            if (syscall_texto(caminho, r->ebx, sizeof(caminho)) >= 0)
+                r->eax = vfs_mudar_diretorio(caminho) ? 0 : (u32)-1;
+            else
+                r->eax = (u32)-1;
             break;
+        }
         case SYS_ALOCAR:
-            r->eax = (u32)kmalloc(r->ebx);
+            r->eax = (u32)usuario_heap_alocar(r->ebx);
             break;
         case SYS_LIBERAR:
-            kfree((void *)r->ebx);
-            r->eax = 0;
+            r->eax = (u32)usuario_heap_liberar((void *)r->ebx);
             break;
         case SYS_DESLIGAR:
             energia_desligar();
@@ -138,26 +173,37 @@ void syscall_despachar(registros_t *r)
             energia_reiniciar();
             r->eax = 0;
             break;
-        case SYS_IPC_CRIAR:
-            if (ponteiro_valido(r->ebx)) r->eax = (u32)ipc_criar_fila((const char *)r->ebx);
-            else r->eax = (u32)-1;
+        case SYS_IPC_CRIAR: {
+            char nome[24];
+            if (syscall_texto(nome, r->ebx, sizeof(nome)) >= 0)
+                r->eax = (u32)ipc_criar_fila(nome);
+            else
+                r->eax = (u32)-1;
             break;
-        case SYS_IPC_ENVIAR:
-            if (ponteiro_valido(r->ecx)) {
-                const char *texto = (const char *)r->ecx;
+        }
+        case SYS_IPC_ENVIAR: {
+            char texto[SYSCALL_TEXTO_MAX];
+            int n = syscall_texto(texto, r->ecx, sizeof(texto));
+            if (n >= 0)
                 r->eax = (u32)ipc_enviar((int)r->ebx, 1, texto,
-                                         (u32)strlen(texto) + 1, 0);
-            } else r->eax = (u32)-1;
+                                         (u32)n + 1u, 0);
+            else
+                r->eax = (u32)-1;
             break;
+        }
         case SYS_IPC_RECEBER: {
-            if (!ponteiro_escrevivel(r->ecx, r->edx)) { r->eax = (u32)-1; break; }
+            if (!usuario_memoria_valida(r->ecx, r->edx)) {
+                r->eax = (u32)-1;
+                break;
+            }
             mensagem_ipc_t mensagem;
             if (ipc_receber((int)r->ebx, &mensagem, 0) == 0) {
                 if (r->edx >= sizeof(mensagem_ipc_t)) {
                     /* buffer do tamanho da mensagem: entrega tipo/tamanho/dados */
                     memcpy((void *)r->ecx, &mensagem, sizeof(mensagem));
                 } else {
-                    u32 copia = mensagem.tamanho < r->edx ? mensagem.tamanho : r->edx;
+                    u32 copia = mensagem.tamanho < r->edx
+                                    ? mensagem.tamanho : r->edx;
                     memcpy((void *)r->ecx, mensagem.dados, copia);
                 }
                 r->eax = mensagem.tipo;
@@ -169,8 +215,7 @@ void syscall_despachar(registros_t *r)
         case SYS_IPC_ENVIAR_MENSAGEM: {
             /* ebx = fila, ecx = mensagem_ipc_t (tipo/tamanho/dados) */
             mensagem_ipc_t mensagem;
-            if (!ponteiro_valido(r->ecx) ||
-                !ponteiro_valido(r->ecx + sizeof(mensagem_ipc_t) - 1)) {
+            if (!usuario_memoria_valida(r->ecx, sizeof(mensagem))) {
                 r->eax = (u32)-1;
                 break;
             }
@@ -182,7 +227,7 @@ void syscall_despachar(registros_t *r)
             break;
         }
         case SYS_HORA_TEXTO:
-            if (ponteiro_escrevivel(r->ebx, r->ecx))
+            if (r->ecx > 1 && usuario_memoria_valida(r->ebx, r->ecx))
                 relogio_formatar((char *)r->ebx, r->ecx);
             r->eax = 0;
             break;
@@ -191,8 +236,11 @@ void syscall_despachar(registros_t *r)
             r->eax = 0;
             break;
         case SYS_LISTAR_DISCOS: {
-            u32 maximo = r->ecx > MAX_DISPOSITIVOS_BLOCO ? MAX_DISPOSITIVOS_BLOCO : r->ecx;
-            if (!maximo || !ponteiro_escrevivel(r->ebx, maximo * sizeof(info_disco_t))) {
+            u32 maximo = r->ecx > MAX_DISPOSITIVOS_BLOCO
+                             ? MAX_DISPOSITIVOS_BLOCO : r->ecx;
+            if (!maximo ||
+                !usuario_memoria_valida(r->ebx,
+                                        maximo * sizeof(info_disco_t))) {
                 r->eax = (u32)-1;
                 break;
             }
@@ -203,88 +251,119 @@ void syscall_despachar(registros_t *r)
             r->eax = total;
             break;
         }
-        case SYS_FORMATAR_DISCO:
-            if (ponteiro_valido(r->ebx))
-                r->eax = (u32)vfs_formatar_disco((const char *)r->ebx);
+        case SYS_FORMATAR_DISCO: {
+            char nome[32];
+            if (syscall_texto(nome, r->ebx, sizeof(nome)) >= 0)
+                r->eax = (u32)vfs_formatar_disco(nome);
             else
                 r->eax = (u32)-1;
             break;
-        case SYS_INSTALAR_SISTEMA:
-            if (ponteiro_valido(r->ebx))
-                r->eax = (u32)vfs_instalar_sistema((const char *)r->ebx);
+        }
+        case SYS_INSTALAR_SISTEMA: {
+            char nome[32];
+            if (syscall_texto(nome, r->ebx, sizeof(nome)) >= 0)
+                r->eax = (u32)vfs_instalar_sistema(nome);
             else
                 r->eax = (u32)-1;
             break;
+        }
         case SYS_DISCO_ULTRA_MONTADO:
-            if (ponteiro_escrevivel(r->ebx, 16))
+            if (usuario_memoria_valida(r->ebx, 16))
                 r->eax = vfs_disco_montado((char *)r->ebx, 16) ? 1 : 0;
             else
                 r->eax = 0;
             break;
         case SYS_REDE_INFO:
-            if (ponteiro_escrevivel(r->ebx, sizeof(info_rede_t))) {
+            if (usuario_memoria_valida(r->ebx, sizeof(info_rede_t))) {
                 rede_obter_info((info_rede_t *)r->ebx);
                 r->eax = 0;
-            } else
+            } else {
                 r->eax = (u32)-1;
+            }
             break;
         case SYS_LISTAR_ATUALIZACOES: {
-            u32 maximo = r->ecx > ATUALIZACOES_MAXIMO ? ATUALIZACOES_MAXIMO : r->ecx;
+            u32 maximo = r->ecx > ATUALIZACOES_MAXIMO
+                             ? ATUALIZACOES_MAXIMO : r->ecx;
             if (!maximo ||
-                !ponteiro_escrevivel(r->ebx, maximo * sizeof(pacote_atualizacao_t)))
+                !usuario_memoria_valida(r->ebx,
+                                        maximo * sizeof(pacote_atualizacao_t)))
                 r->eax = (u32)-1;
             else
-                r->eax = (u32)vfs_listar_pacotes((pacote_atualizacao_t *)r->ebx, maximo);
+                r->eax = (u32)vfs_listar_pacotes(
+                             (pacote_atualizacao_t *)r->ebx, maximo);
             break;
         }
-        case SYS_APLICAR_ATUALIZACAO:
+        case SYS_APLICAR_ATUALIZACAO: {
             /* ebx = nome do pacote (ex.: "0_12_2026_a.auto") */
-            if (ponteiro_valido(r->ebx))
-                r->eax = (u32)vfs_aplicar_pacote((const char *)r->ebx);
+            char nome[SYSCALL_NOME_MAX];
+            if (syscall_texto(nome, r->ebx, sizeof(nome)) >= 0)
+                r->eax = (u32)vfs_aplicar_pacote(nome);
             else
                 r->eax = (u32)-1;
             break;
+        }
         case SYS_GITHUB_BAIXAR_ATUALIZACAO: {
-            /* ebx = repo "dono/repo" (0 = padrao), ecx = nome/"ultimo" (0 = ultimo),
-             * edx = buffer para nome salvo (64 bytes, opcional) */
-            const char *repo = 0;
-            const char *nome = 0;
+            /* ebx = repo "dono/repo" (0 = padrao), ecx = nome/"ultimo"
+             * (0 = ultimo), edx = buffer para nome salvo (64 bytes) */
+            char repo[SYSCALL_REPO_MAX];
+            char nome[SYSCALL_NOME_MAX];
             char *saida = 0;
+            const char *repo_ptr = 0;
+            const char *nome_ptr = 0;
             if (r->ebx) {
-                if (!ponteiro_valido(r->ebx)) { r->eax = (u32)-1; break; }
-                repo = (const char *)r->ebx;
+                if (syscall_texto(repo, r->ebx, sizeof(repo)) < 0) {
+                    r->eax = (u32)-1;
+                    break;
+                }
+                repo_ptr = repo;
             }
             if (r->ecx) {
-                if (!ponteiro_valido(r->ecx)) { r->eax = (u32)-1; break; }
-                nome = (const char *)r->ecx;
+                if (syscall_texto(nome, r->ecx, sizeof(nome)) < 0) {
+                    r->eax = (u32)-1;
+                    break;
+                }
+                nome_ptr = nome;
             }
             if (r->edx) {
-                if (!ponteiro_escrevivel(r->edx, 64)) { r->eax = (u32)-1; break; }
+                if (!usuario_memoria_valida(r->edx, SYSCALL_NOME_MAX)) {
+                    r->eax = (u32)-1;
+                    break;
+                }
                 saida = (char *)r->edx;
             }
-            r->eax = (u32)github_baixar_atualizacao(repo, nome, saida, 64);
+            r->eax = (u32)github_baixar_atualizacao(repo_ptr, nome_ptr,
+                                                    saida,
+                                                    SYSCALL_NOME_MAX);
             break;
         }
         case SYS_GITHUB_LISTAR_ATUALIZACOES: {
-            /* ebx = repo (0 = padrao), ecx = buffer pacote_atualizacao_t[], edx = maximo */
-            const char *repo = 0;
+            /* ebx = repo (0 = padrao), ecx = buffer pacote_atualizacao_t[],
+             * edx = maximo */
+            char repo[SYSCALL_REPO_MAX];
+            const char *repo_ptr = 0;
             if (r->ebx) {
-                if (!ponteiro_valido(r->ebx)) { r->eax = (u32)-1; break; }
-                repo = (const char *)r->ebx;
+                if (syscall_texto(repo, r->ebx, sizeof(repo)) < 0) {
+                    r->eax = (u32)-1;
+                    break;
+                }
+                repo_ptr = repo;
             }
-            u32 maximo = r->edx > ATUALIZACOES_MAXIMO ? ATUALIZACOES_MAXIMO : r->edx;
-            if (!maximo || !ponteiro_escrevivel(r->ecx, maximo * sizeof(pacote_atualizacao_t))) {
+            u32 maximo = r->edx > ATUALIZACOES_MAXIMO
+                             ? ATUALIZACOES_MAXIMO : r->edx;
+            if (!maximo ||
+                !usuario_memoria_valida(r->ecx,
+                                        maximo * sizeof(pacote_atualizacao_t))) {
                 r->eax = (u32)-1;
                 break;
             }
-            r->eax = (u32)github_listar_atualizacoes(repo,
+            r->eax = (u32)github_listar_atualizacoes(repo_ptr,
                         (pacote_atualizacao_t *)r->ecx, maximo);
             break;
         }
         case SYS_SOBRE:
             /* ebx = info_sistema_t: versao, construcao, ultima atualizacao
              * e origem do boot */
-            if (ponteiro_escrevivel(r->ebx, sizeof(info_sistema_t))) {
+            if (usuario_memoria_valida(r->ebx, sizeof(info_sistema_t))) {
                 info_sistema_t *info = (info_sistema_t *)r->ebx;
                 memset(info, 0, sizeof(*info));
                 strncpy(info->versao, MAILOS_BETA, sizeof(info->versao) - 1);
@@ -300,7 +379,7 @@ void syscall_despachar(registros_t *r)
             break;
         case SYS_VIDEO_INFO:
             /* ebx = info_video_modo_t (resolucao/pitch/bpp/ativo) */
-            if (ponteiro_escrevivel(r->ebx, sizeof(info_video_modo_t))) {
+            if (usuario_memoria_valida(r->ebx, sizeof(info_video_modo_t))) {
                 video_obter_modo((info_video_modo_t *)r->ebx);
                 r->eax = 0;
             } else {
@@ -309,49 +388,56 @@ void syscall_despachar(registros_t *r)
             break;
         case SYS_VIDEO_ATUALIZAR: {
             /* ebx = video_quadro_t: copia pixels do usuario para a tela */
-            if (!ponteiro_escrevivel(r->ebx, sizeof(video_quadro_t))) {
+            video_quadro_t quadro;
+            if (!usuario_memoria_valida(r->ebx, sizeof(quadro))) {
                 r->eax = (u32)-1;
                 break;
             }
-            video_quadro_t *quadro = (video_quadro_t *)r->ebx;
-            u32 passo = quadro->passo ? quadro->passo : quadro->largura;
+            memcpy(&quadro, (const void *)r->ebx, sizeof(quadro));
+
+            u32 passo = quadro.passo ? quadro.passo : quadro.largura;
             u32 bytes = 0;
-            int ok = quadro->pixels && passo && quadro->altura;
+            /* o nucleo le largura pixels por linha: o passo precisa cobrir
+             * a linha inteira para a validacao do buffer ser suficiente */
+            int ok = quadro.pixels && passo && quadro.altura &&
+                     passo >= quadro.largura;
             if (ok) {
-                if (passo > 0xFFFFFFFFu / quadro->altura) ok = 0;
+                if (passo > 0xFFFFFFFFu / quadro.altura) ok = 0;
                 else {
-                    bytes = passo * quadro->altura;
+                    bytes = passo * quadro.altura;
                     if (bytes > 0xFFFFFFFFu / 4) ok = 0;
                     else bytes *= 4;
                 }
             }
-            if (ok && ponteiro_escrevivel((u32)quadro->pixels, bytes))
-                r->eax = (u32)video_atualizar(quadro);
+            if (ok && usuario_memoria_valida((u32)quadro.pixels, bytes))
+                r->eax = (u32)video_atualizar(&quadro);
             else
                 r->eax = (u32)-1;
             break;
         }
         case SYS_VIDEO_CAPTURAR: {
             /* ebx = video_captura_t: copia pixels da tela para o usuario */
-            if (!ponteiro_valido(r->ebx) ||
-                !ponteiro_valido(r->ebx + sizeof(video_captura_t) - 1)) {
+            video_captura_t captura;
+            if (!usuario_memoria_valida(r->ebx, sizeof(captura))) {
                 r->eax = (u32)-1;
                 break;
             }
-            video_captura_t *captura = (video_captura_t *)r->ebx;
-            u32 passo = captura->passo ? captura->passo : captura->largura;
+            memcpy(&captura, (const void *)r->ebx, sizeof(captura));
+
+            u32 passo = captura.passo ? captura.passo : captura.largura;
             u32 bytes = 0;
-            int ok = captura->destino && passo && captura->altura;
+            int ok = captura.destino && passo && captura.altura &&
+                     passo >= captura.largura;
             if (ok) {
-                if (passo > 0xFFFFFFFFu / captura->altura) ok = 0;
+                if (passo > 0xFFFFFFFFu / captura.altura) ok = 0;
                 else {
-                    bytes = passo * captura->altura;
+                    bytes = passo * captura.altura;
                     if (bytes > 0xFFFFFFFFu / 4) ok = 0;
                     else bytes *= 4;
                 }
             }
-            if (ok && ponteiro_escrevivel((u32)captura->destino, bytes))
-                r->eax = (u32)video_capturar(captura);
+            if (ok && usuario_memoria_valida((u32)captura.destino, bytes))
+                r->eax = (u32)video_capturar(&captura);
             else
                 r->eax = (u32)-1;
             break;
@@ -361,5 +447,3 @@ void syscall_despachar(registros_t *r)
             break;
     }
 }
-
-

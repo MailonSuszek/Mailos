@@ -27,8 +27,18 @@
 #include "rede.h"
 #include "usb.h"
 #include "usuario.h"
+#include "imagem.h"
 #include "versao.h"
 #include "crypto.h"
+
+/* Identificacao do nucleo. Com logo, ela e mostrada depois da splash (a
+ * splash limpa a tela); sem logo, no inicio, como sempre. */
+static void mostrar_titulo(void)
+{
+    console_cor(COR_TITULO);
+    console_printf(MAILOS_NOME " Construção " MAILOS_CONSTRUCAO "\n");
+    console_cor(COR_PADRAO);
+}
 
 void kmain(void)
 {
@@ -37,13 +47,11 @@ void kmain(void)
     console_iniciar();
     registro_iniciar();
 
-    console_cor(COR_TITULO);
-    console_printf(MAILOS_NOME " Construção " MAILOS_CONSTRUCAO "\n");
-    console_cor(COR_PADRAO);
+    if (!bootinfo_imagem_tamanho()) mostrar_titulo();
 
     pmm_iniciar();
     /* reserva a regiao onde o bootloader carregou o shell separado */
-    pmm_reservar_faixa(0x00080000u, 0x00010000u);
+    pmm_reservar_faixa(bootinfo_shell_endereco(), BOOT_SHELL_MAX);
     vmm_iniciar();
     heap_iniciar();
 
@@ -86,6 +94,19 @@ void kmain(void)
     ipc_iniciar();
     scheduler_inicializar();
     daemons_iniciar();
+
+    /* logo de boot opcional (imagem/logo.img carregada pelo estagio 2):
+     * tela limpa, logo por 3 segundos, tela limpa e o titulo de novo antes
+     * do shell. As mensagens de boot continuam no serial e no registro. */
+    if (bootinfo_imagem_tamanho()) {
+        console_limpar();
+        if (imagem_exibir(bootinfo_imagem_endereco(),
+                          bootinfo_imagem_tamanho()) > 0)
+            timer_esperar_ticks(3 * TIMER_FREQUENCIA);
+        console_limpar();
+        mostrar_titulo();
+    }
+
     /* shell passa para o espaco de usuario (ring 3); nao roda mais em nucleo */
 
     /* entra em ring 3 com o shell e o servidor grafico como processos

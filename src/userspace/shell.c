@@ -17,100 +17,29 @@
  *   ajuda                   mostra estes comandos
  */
 
+#include "mailos_abi.h"
+#include "mailos_syscall.h"
+#include "grafico_protocolo.h"
+
 typedef unsigned int u32;
 typedef unsigned char u8;
 
 /* Tabela de entrada dos programas da imagem (secao .inicio, no comeco do
- * binario): o nucleo cria um processo em ring 3 para cada entrada. */
+ * binario): magia + versao da ABI + um ponto de entrada por processo. */
 extern void servidor_iniciar(void);
 __attribute__((noreturn)) void _start(void);
 
 __attribute__((section(".inicio"), used))
-const unsigned int entradas_programas[2] = {
+const cabecalho_imagem_usuario_t entradas_programas = {
+    MAILOS_IMAGEM_MAGIA,
+    MAILOS_ABI_VERSAO,
     (unsigned int)_start,
     (unsigned int)servidor_iniciar,
 };
 
-/* numeros de chamada de sistema (espelham src/include/syscall.h) */
-#define SYS_ESCREVER                  1
-#define SYS_CEDER                     3
-#define SYS_LER_TECLA                 13
-#define SYS_IPC_CRIAR                 22
-#define SYS_IPC_ENVIAR_MENSAGEM        41
-#define SYS_LISTAR_DISCOS             27
-#define SYS_FORMATAR_DISCO            28
-#define SYS_INSTALAR_SISTEMA          29
-#define SYS_DISCO_ULTRA_MONTADO       30
-#define SYS_REINICIAR                 19
-#define SYS_REDE_INFO                 31
-#define SYS_LISTAR_ATUALIZACOES       32
-#define SYS_APLICAR_ATUALIZACAO       33
-#define SYS_SOBRE                      34
-#define SYS_GITHUB_BAIXAR_ATUALIZACAO  35
-#define SYS_GITHUB_LISTAR_ATUALIZACOES 36
-
-/* espelho de info_disco_t (src/include/disco.h): layout identico */
-typedef struct {
-    char nome[16];
-    char modelo[48];
-    u32 setores;
-    u32 tamanho_setor;
-    int presente;
-    int somente_leitura;
-    int ultra;
-    int montado;
-    int instalado;
-} info_disco_t;
-
-#define DISCOS_MAXIMO 8
-
-/* espelho de info_rede_t (src/include/rede.h): layout identico */
-typedef struct {
-    int  presente;
-    u8   mac[6];
-    u32  ip;
-    u32  mascara;
-    u32  gateway;
-    u32  rx_pacotes;
-    u32  tx_pacotes;
-    u32  rx_bytes;
-    u32  tx_bytes;
-    u32  falhas_tx;
-    u32  arp;
-    u32  icmp;
-    u32  udp;
-    u32  tcp;
-    u32  dns;
-} info_rede_t;
-
-/* espelho de pacote_atualizacao_t (src/include/vfs.h): layout identico */
-typedef struct {
-    char nome[64];
-    u32  tamanho;
-} pacote_atualizacao_t;
-
-#define ATUALIZACOES_MAXIMO 16
-
-/* espelho de info_sistema_t (src/include/syscall.h): layout identico */
-typedef struct {
-    char versao[16];
-    char construcao[16];
-    char ultima_atualizacao[64];
-    u32 origem; /* 1=iniciado pela ISO, 2=iniciado pelo disco */
-} info_sistema_t;
-
-/* espelho de mensagem_ipc_t (src/include/ipc.h): layout identico */
-typedef struct {
-    u32 remetente;
-    u32 tipo;
-    u32 tamanho;
-    u8 dados[64];
-} mensagem_ipc_t;
-
-/* protocolo com o servidor grafico (espelhado em servidor_grafico.c) */
-#define GRAF_PAUSAR          5
-#define GRAF_RETOMAR         6
-#define GRAF_JANELA_ABRIR    7
+/* numeros SYS_*, info_*_t e mensagem_ipc_t vem de mailos_abi.h; o protocolo
+ * da fila "grafico" vem de grafico_protocolo.h. */
+#define DISCOS_MAXIMO MAILOS_MAX_DISCOS
 
 /* Estado compartilhado com o servidor grafico: os dois processos rodam na
  * mesma imagem mapeada. O shell pede (grafico_pedido) para esconder ou
@@ -120,15 +49,8 @@ extern volatile unsigned int grafico_pedido;
 extern volatile unsigned int grafico_atendido;
 extern volatile int grafico_janelas_ativas;
 
-static int syscall(u32 num, u32 a1, u32 a2, u32 a3)
-{
-    int ret;
-    __asm__ volatile("int $0x80"
-                     : "=a"(ret)
-                     : "a"(num), "b"(a1), "c"(a2), "d"(a3)
-                     : "memory");
-    return ret;
-}
+/* porta unica para o nucleo (src/include/mailos_syscall.h) */
+#define syscall(num, a1, a2, a3) mailos_syscall((num), (a1), (a2), (a3))
 
 static void console_escrever(const char *s) { syscall(SYS_ESCREVER, (u32)s, 0, 0); }
 

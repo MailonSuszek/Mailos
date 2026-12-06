@@ -20,24 +20,10 @@
 #define MAILOS_JANELA_H
 
 #include "fer.fer"
+#include "grafico_protocolo.h"
 
-/* Janelas simultaneas (espelha MAX_JANELAS do servidor grafico). */
-#define JANELA_MAXIMO 2
-
-/* Protocolo com o servidor grafico: {janela, x, y, largura, altura} em
- * mensagem.dados. x/y sao relativos ao canto superior esquerdo da area
- * interna. */
-#define GRAF_CONTEUDO_ATUALIZAR 8
-
-/* Estado da area interna de uma janela. O buffer tem passo proprio
- * (pixels por linha); use janela_buffer() para obter um fer_buffer_t
- * pronto para desenhar. */
-typedef struct {
-    int ativa;              /* 1 = janela aberta e superficie valida */
-    int largura, altura;    /* area interna visivel (limite do desenho) */
-    int passo;              /* pixels por linha no buffer de conteudo */
-    unsigned int *pixels;   /* buffer do conteudo (0x00RRGGBB) */
-} janela_superficie_t;
+/* JANELA_MAXIMO, GRAF_CONTEUDO_ATUALIZAR e janela_superficie_t sao o
+ * contrato compartilhado com o servidor grafico (grafico_protocolo.h). */
 
 /* Copia o estado da area interna da janela (0 .. JANELA_MAXIMO-1).
  * Retorno: 0 = janela aberta; -1 = fechada/indice invalido (saida zerada). */

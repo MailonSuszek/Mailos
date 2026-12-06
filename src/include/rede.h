@@ -3,6 +3,7 @@
 #define MAILOS_REDE_H
 
 #include "tipos.h"
+#include "mailos_abi.h"
 
 #define REDE_IP_PADRAO      0x0A00020Fu /* 10.0.2.15 */
 #define REDE_MASCARA_PADRAO 0xFFFFFF00u /* 255.255.255.0 */
@@ -18,25 +19,7 @@ void ip_para_texto(u32 ip, char *destino, u32 tamanho);
 /* Converte "a.b.c.d" em a<<24|b<<16|c<<8|d. Retorna 1 se valido. */
 int  rede_analisar_ip(const char *texto, u32 *ip);
 
-/* Informacoes da interface de rede (espelhada no shell de usuario) */
-typedef struct {
-    int  presente;
-    u8   mac[6];
-    u32  ip;
-    u32  mascara;
-    u32  gateway;
-    u32  rx_pacotes;
-    u32  tx_pacotes;
-    u32  rx_bytes;
-    u32  tx_bytes;
-    u32  falhas_tx;
-    u32  arp;
-    u32  icmp;
-    u32  udp;
-    u32  tcp;
-    u32  dns;      /* servidor DNS em uso (0 = nenhum) */
-} info_rede_t;
-
+/* info_rede_t e compartilhada com o espaco de usuario (mailos_abi.h). */
 void rede_obter_info(info_rede_t *info);
 
 /* Cliente DHCP (BOOTP/DHCP): DISCOVER -> OFFER -> REQUEST -> ACK com

@@ -4,22 +4,13 @@
  * compilar.sh gera usr/libeventos.evt na ISO.
  */
 #include "eventos.evt"
+#include "mailos_abi.h"
+#include "mailos_syscall.h"
 
 typedef unsigned int u32;
 
-/* numeros de chamada de sistema (espelham src/include/syscall.h) */
-#define SYS_CEDER       3
-#define SYS_LER_EVENTO  39
-
-static int evt_syscall(u32 num, u32 a1, u32 a2, u32 a3)
-{
-    int ret;
-    __asm__ volatile("int $0x80"
-                     : "=a"(ret)
-                     : "a"(num), "b"(a1), "c"(a2), "d"(a3)
-                     : "memory");
-    return ret;
-}
+/* porta unica para o nucleo (src/include/mailos_syscall.h) */
+#define evt_syscall(num, a1, a2, a3) mailos_syscall((num), (a1), (a2), (a3))
 
 int evento_ler_varios(evento_t *saida, int maximo)
 {

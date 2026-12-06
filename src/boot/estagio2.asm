@@ -8,14 +8,24 @@
 [ORG 0x8000]
 
 KERNEL_LOAD_SEG   equ 0x1000       ; 0x10000 fisico
-KERNEL_INFO       equ 0x4FF4       ; tamanho do nucleo carregado (para o comando instalar)
+KERNEL_INFO       equ 0x4FF4       ; legado: tamanho do nucleo carregado
 MEM_MAP           equ 0x5000       ; magia + quantidade + entradas E820
-SHELL_INFO        equ 0x4FF8       ; tamanho do shell de usuario carregado
+SHELL_INFO        equ 0x4FF8       ; legado: tamanho do shell carregado
 SHELL_LOAD_SEG    equ 0x8000       ; 0x00080000 fisico (fora do nucleo)
-SHELL_LOAD        equ 0x00080000
-ORIGEM_BOOT       equ 0x4FEC       ; 1=iniciado pela ISO, 2=iniciado pelo disco
+ORIGEM_BOOT       equ 0x4FEC       ; legado: 1=ISO, 2=disco
 VIDEO_INFO        equ 0x6000       ; informacoes VBE
+BOOT_INFO         equ 0x4F00       ; manifesto bootloader -> nucleo (bootinfo.h)
+INFO_BOOT_MAGIA   equ 0x544F4F42   ; "BOOT" (manifesto bootinfo.h)
+BOOT_VERSAO       equ 2           ; 2 = manifesto com campos da imagem
 BOOT_STACK        equ 0x7000
+
+NUCLEO_MAX_BYTES  equ 448 * 1024   ; 448 KiB, igual a reserva do boot de disco
+SHELL_MAX_BYTES   equ 64 * 1024    ; 64 KiB (0x80000..0x90000)
+; Logo opcional: carregado entre o shell e a EBDA (regiao reservada pelo PMM).
+LOGO_LOAD         equ 0x00090000
+LOGO_LOAD_SEG     equ 0x9000
+LOGO_MAX_BYTES    equ 56 * 1024    ; 0xE000 (0x90000..0x9E000, abaixo da EBDA)
+LOGO_INFO         equ 0x4FFC       ; legado/reservado: tamanho do logo
 
 CD_BUF            equ 0x9000       ; buffer de 2048 bytes para setores do CD
 CD_BUF_SEG        equ 0x0900
@@ -37,7 +47,9 @@ inicio:
     call obter_mapa_memoria
     call carregar_nucleo
     call carregar_shell
+    call carregar_logo
     call configurar_video
+    call publicar_info_boot
     call entrar_protegido
 
 .halt:
@@ -256,6 +268,10 @@ carregar_nucleo:
     call iso9660_buscar
     jc falha_boot
     ; eax=LBA do nucleo, ecx=tamanho em bytes -> setores de 2048
+    test ecx, ecx
+    jz falha_boot
+    cmp ecx, NUCLEO_MAX_BYTES
+    ja falha_boot                    ; nao deixa o nucleo invadir o shell
     mov [KERNEL_INFO], ecx           ; tamanho real do arquivo MAILOS.KRN
     add ecx, CD_SETOR - 1
     shr ecx, 11
@@ -299,6 +315,10 @@ carregar_shell:
     mov esi, nome_shell
     call iso9660_buscar              ; -> /USR/SHELL.USR
     jc .fim
+    test ecx, ecx
+    jz .fim
+    cmp ecx, SHELL_MAX_BYTES
+    ja .fim                          ; shell grande demais: deixa ausente
     mov [SHELL_INFO], ecx            ; tamanho em bytes
     mov dword [k_nucleo_lba], eax    ; reusa k_*
     add ecx, CD_SETOR - 1
@@ -325,10 +345,92 @@ carregar_shell:
     ret
 
 ; ---------------------------------------------------------------------------
+; Le a logo opcional /IMAGEM/LOGO.IMG do CD-ROM para 0x00090000.
+; Guarda o tamanho em LOGO_INFO. Nao falha o boot se ausente ou grande demais:
+; nesse caso o kernel apenas pula a tela da logo.
+; ---------------------------------------------------------------------------
+carregar_logo:
+    mov dword [LOGO_INFO], 0
+    mov eax, 16
+    mov si, CD_BUF_SEG
+    xor di, di
+    call cd_ler_setor
+    jc .fim
+    mov eax, [CD_BUF + 156 + 2]      ; LBA do diretorio raiz
+    mov ecx, [CD_BUF + 156 + 10]     ; tamanho do diretorio raiz
+    mov esi, nome_imagem
+    call iso9660_buscar              ; -> /IMAGEM
+    jc .fim
+    mov esi, nome_logo
+    call iso9660_buscar              ; -> /IMAGEM/LOGO.IMG
+    jc .fim
+    test ecx, ecx
+    jz .fim
+    cmp ecx, LOGO_MAX_BYTES
+    ja .fim                          ; nao cabe entre o shell e a EBDA
+    mov [LOGO_INFO], ecx
+    add ecx, CD_SETOR - 1
+    shr ecx, 11                      ; setores de 2048
+    mov dword [k_restantes], ecx
+    mov dword [k_nucleo_lba], eax
+    mov word [k_dest_seg], LOGO_LOAD_SEG
+.ler_setor:
+    cmp dword [k_restantes], 0
+    je .ok
+    mov eax, [k_nucleo_lba]
+    mov si, [k_dest_seg]
+    xor di, di
+    call cd_ler_setor
+    jnc .proximo
+    mov dword [LOGO_INFO], 0
+    jmp .fim
+.proximo:
+    add word [k_dest_seg], CD_SETOR / 16
+    inc dword [k_nucleo_lba]
+    dec dword [k_restantes]
+    jmp .ler_setor
+.ok:
+.fim:
+    ret
+
+; ---------------------------------------------------------------------------
 ; Nomes 8.3 procurados no ISO9660 primario
 ; ---------------------------------------------------------------------------
 nome_bin      db "USR", 0
 nome_shell    db "SHELL.USR", 0
+nome_imagem   db "IMAGEM", 0
+nome_logo     db "LOGO.IMG", 0
+
+; ---------------------------------------------------------------------------
+; Manifesto em 0x4F00 consumido por bootinfo.c (offsets fixos):
+;   +0 magia +4 versao +8 origem +12 nucleo_endereco +16 nucleo_tamanho
+;   +20 shell_endereco +24 shell_tamanho +28 mapa_memoria +32 video
+;   +36 imagem_endereco +40 imagem_tamanho (versao 2)
+; Os valores legados em 0x4FEC/0x4FF4/0x4FF8 continuam sendo gravados para
+; um nucleo antigo conseguir iniciar por este mesmo bootloader.
+; ---------------------------------------------------------------------------
+publicar_info_boot:
+    mov dword [BOOT_INFO + 0], INFO_BOOT_MAGIA
+    mov dword [BOOT_INFO + 4], BOOT_VERSAO
+    mov dword [BOOT_INFO + 8], 1              ; iniciado pela ISO
+    mov dword [BOOT_INFO + 12], 0x00010000
+    mov eax, [KERNEL_INFO]
+    mov [BOOT_INFO + 16], eax
+    mov dword [BOOT_INFO + 20], 0x00080000
+    mov eax, [SHELL_INFO]
+    mov [BOOT_INFO + 24], eax
+    mov dword [BOOT_INFO + 28], MEM_MAP
+    mov dword [BOOT_INFO + 32], VIDEO_INFO
+    mov eax, [LOGO_INFO]
+    test eax, eax
+    jz .sem_logo
+    mov dword [BOOT_INFO + 36], LOGO_LOAD
+    mov [BOOT_INFO + 40], eax
+    ret
+.sem_logo:
+    mov dword [BOOT_INFO + 36], 0
+    mov dword [BOOT_INFO + 40], 0
+    ret
 
 ; ---------------------------------------------------------------------------
 ; VBE 1024x768x32 (fallback 640x480x32; senao modo texto 80x25)

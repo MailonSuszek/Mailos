@@ -54,6 +54,22 @@ void vmm_mapear_faixa(u32 fisico, u32 virtual, u32 tamanho, u32 flags)
     }
 }
 
+/* Remove um mapeamento e devolve o endereco fisico que estava ali (0 se a
+ * pagina nao existia). O chamador decide se a pagina fisica deve voltar ao
+ * PMM; usado pelo heap de usuario ao liberar blocos. */
+u32 vmm_desmapear(u32 virtual)
+{
+    u32 *tabela = tabela_existente(virtual, 0);
+    if (!tabela) return 0;
+    u32 indice = (virtual >> 12) & 0x3FF;
+    u32 antiga = tabela[indice];
+    if (!(antiga & VMM_PRESENTE)) return 0;
+    tabela[indice] = 0;
+    if (paginas_mapeadas) paginas_mapeadas--;
+    if (paginacao_ativa) invalidar_pagina(virtual);
+    return antiga & 0xFFFFF000u;
+}
+
 
 
 /* Mapeia uma pagina como ACESSIVEL A USUARIO (ring 3): bit U/S no diretorio

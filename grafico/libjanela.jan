@@ -5,35 +5,18 @@
  * janela.jan; o compilar.sh gera usr/libjanela.jan na ISO.
  */
 #include "janela.jan"
+#include "mailos_abi.h"
+#include "mailos_syscall.h"
 
 typedef unsigned int u32;
 typedef unsigned char u8;
-
-/* numeros de chamada de sistema (espelham src/include/syscall.h) */
-#define SYS_IPC_CRIAR          22
-#define SYS_IPC_ENVIAR_MENSAGEM 41
 
 /* Tabela preenchida pelo servidor grafico (definida em servidor_grafico.c):
  * descreve a area interna de cada janela. Somente leitura para o app. */
 extern volatile janela_superficie_t janelas_superficies[JANELA_MAXIMO];
 
-/* espelho de mensagem_ipc_t (src/include/ipc.h): layout identico */
-typedef struct {
-    u32 remetente;
-    u32 tipo;
-    u32 tamanho;
-    u8 dados[64];
-} mensagem_ipc_t;
-
-static int jan_syscall(u32 num, u32 a1, u32 a2, u32 a3)
-{
-    int ret;
-    __asm__ volatile("int $0x80"
-                     : "=a"(ret)
-                     : "a"(num), "b"(a1), "c"(a2), "d"(a3)
-                     : "memory");
-    return ret;
-}
+/* porta unica para o nucleo (src/include/mailos_syscall.h) */
+#define jan_syscall(num, a1, a2, a3) mailos_syscall((num), (a1), (a2), (a3))
 
 static int jan_fila(void)
 {

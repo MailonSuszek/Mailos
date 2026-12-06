@@ -5,30 +5,13 @@
  * usr/libfer.fer na ISO.
  */
 #include "fer.fer"
+#include "mailos_abi.h"
+#include "mailos_syscall.h"
 
 typedef unsigned int u32;
 
-/* numeros de chamada de sistema (espelham src/include/syscall.h) */
-#define SYS_VIDEO_INFO       37
-#define SYS_VIDEO_ATUALIZAR  38
-
-/* espelho de video_quadro_t (src/include/video.h): layout identico */
-typedef struct {
-    const fer_cor_t *pixels;
-    u32 x, y;
-    u32 largura, altura;
-    u32 passo;
-} fer_quadro_t;
-
-static int fer_syscall(u32 num, u32 a1, u32 a2, u32 a3)
-{
-    int ret;
-    __asm__ volatile("int $0x80"
-                     : "=a"(ret)
-                     : "a"(num), "b"(a1), "c"(a2), "d"(a3)
-                     : "memory");
-    return ret;
-}
+/* video_quadro_t e os numeros SYS_* vem de mailos_abi.h. */
+#define fer_syscall(num, a1, a2, a3) mailos_syscall((num), (a1), (a2), (a3))
 
 int fer_iniciar(fer_modo_t *modo)
 {
@@ -92,7 +75,7 @@ static int fer_enviar(const fer_buffer_t *b, int x, int y, int largura,
     if (x < 0 || y < 0 || tela_x < 0 || tela_y < 0) return -1;
     if (x > b->largura - largura || y > b->altura - altura) return -1;
 
-    fer_quadro_t quadro;
+    video_quadro_t quadro;
     quadro.pixels = b->pixels + y * fer_passo(b) + x;
     quadro.x = (u32)tela_x;
     quadro.y = (u32)tela_y;

@@ -1,0 +1,31 @@
+/* Mailos Beta v0.1 - decodificador de imagens MIMG (.img) no espaco de usuario
+ *
+ * Le um arquivo .img que ja esteja na memoria do processo (ISO, disco ou
+ * buffer) e expoe dimensoes e pixels. O formato esta documentado em
+ * mailos_abi.h (cabecalho_mimg_t) e no README.
+ */
+#ifndef MAILOS_IMAGEM_USUARIO_H
+#define MAILOS_IMAGEM_USUARIO_H
+
+#include "mailos_abi.h"
+
+/* Visao de uma imagem MIMG validada. 'pixels' aponta para os dados dentro
+ * do proprio arquivo - nada e copiado. */
+typedef struct {
+    unsigned int largura;
+    unsigned int altura;
+    unsigned int passo;          /* bytes por linha */
+    unsigned int profundidade;   /* bits por pixel (32) */
+    const unsigned char *pixels; /* inicio dos dados de pixel */
+    unsigned int tamanho;        /* bytes de pixel (passo * altura) */
+} imagem_t;
+
+/* Valida o cabecalho e preenche 'saida'.
+ * Retorno: 1 = imagem valida, 0 = formato invalido. */
+int imagem_abrir(const void *arquivo, unsigned int tamanho, imagem_t *saida);
+
+/* Cor 0x00RRGGBB do pixel (x, y); 0 se estiver fora dos limites. */
+unsigned int imagem_pixel(const imagem_t *imagem, unsigned int x,
+                          unsigned int y);
+
+#endif

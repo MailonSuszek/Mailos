@@ -12,16 +12,12 @@
 #ifndef MAILOS_FER_H
 #define MAILOS_FER_H
 
+#include "mailos_abi.h"
+
 typedef unsigned int fer_cor_t;
 
-/* Modo de video atual (espelho de info_video_modo_t do nucleo). */
-typedef struct {
-    unsigned int largura;
-    unsigned int altura;
-    unsigned int pitch;   /* bytes por linha do framebuffer */
-    unsigned int bpp;     /* bits por pixel (32 = 0x00RRGGBB) */
-    int ativo;
-} fer_modo_t;
+/* Modo de video atual: mesmo layout de info_video_modo_t (mailos_abi.h). */
+typedef info_video_modo_t fer_modo_t;
 
 /* Buffer de desenho: pixels do chamador + dimensoes.
  * passo = pixels por linha (0 = largura, buffer compacto). */

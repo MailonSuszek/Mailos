@@ -125,6 +125,29 @@ int video_obter_modo(info_video_modo_t *modo)
     return 0;
 }
 
+int video_imagem(u32 x, u32 y, u32 img_largura, u32 img_altura,
+                 const u32 *pixels, u32 passo, u32 escala)
+{
+    if (!ativo || !pixels || !img_largura || !img_altura || !escala) return -1;
+    if (img_largura > 0xFFFFFFFFu / escala ||
+        img_altura > 0xFFFFFFFFu / escala)
+        return -1;
+    if (x >= largura || y >= altura) return -1;
+
+    u32 total_l = img_largura * escala;
+    u32 total_a = img_altura * escala;
+    u32 visivel_l = total_l < largura - x ? total_l : largura - x;
+    u32 visivel_a = total_a < altura - y ? total_a : altura - y;
+
+    for (u32 dy = 0; dy < visivel_a; dy++) {
+        const u32 *origem = pixels + (dy / escala) * passo;
+        u32 *destino = (u32 *)(framebuffer + (y + dy) * pitch + x * 4);
+        for (u32 dx = 0; dx < visivel_l; dx++)
+            destino[dx] = origem[dx / escala] & 0x00FFFFFFu;
+    }
+    return 0;
+}
+
 int video_atualizar(const video_quadro_t *quadro)
 {
     if (!ativo || !quadro || !quadro->pixels) return -1;

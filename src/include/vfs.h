@@ -3,6 +3,7 @@
 #define MAILOS_VFS_H
 
 #include "tipos.h"
+#include "mailos_abi.h"
 #include "ultra.h"
 
 #define VFS_MAX_CAMINHO 256
@@ -18,14 +19,6 @@
 #define VFS_TIPO_DIR     ULTRA_DIRETORIO
 #define VFS_TIPO_DISP    ULTRA_DISPOSITIVO
 
-typedef struct {
-    u32 inode;
-    u32 tipo;
-    u32 tamanho;
-    u32 pai;
-    char nome[64];
-} vfs_info_t;
-
 typedef void (*vfs_callback_lista)(const char *nome, u32 tipo, u32 tamanho, void *contexto);
 
 int  vfs_iniciar(void);
@@ -37,12 +30,6 @@ int  vfs_formatar_disco(const char *alvo);       /* 0 ok, -1 nao encontrado, -2 
 int  vfs_instalar_sistema(const char *nome);      /* 0 ok, -1 nao montado, -2 erro */
 
 /* Pacotes de atualizacao (.auto) de /atualização no disco montado. */
-#define ATUALIZACOES_MAXIMO 16
-typedef struct {
-    char nome[64];
-    u32  tamanho;
-} pacote_atualizacao_t;
-
 int  vfs_listar_pacotes(pacote_atualizacao_t *saida, u32 maximo); /* qtd, 0=nenhum, -1=sem disco, -2=iniciado pela ISO */
 int  vfs_aplicar_pacote(const char *nome); /* 0 ok, -1 sem disco/pacote, -2 pacote invalido, -3 erro ao gravar, -4 iniciado pela ISO */
 int  vfs_ultima_atualizacao(char *saida, u32 tamanho); /* 1=aplicada, 0=nunca atualizado */

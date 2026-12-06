@@ -1,6 +1,6 @@
 MAILOS BETA v0.1 - PACOTE DE ATUALIZACAO
-pacote: 0_15_2026_s.auto
-versao: 0.15.2026
+pacote: 0_16_2026_r.auto
+versao: 0.16.2026
 data da compilacao: 2026-12-06
 conteudo:
   manifesto.txt
@@ -13,6 +13,8 @@ conteudo:
   usr/libfer.fer
   usr/janela.jan
   usr/libjanela.jan
+  usr/imagem.img
+  usr/libimagem.img
   usr/texto.str
   usr/libtexto.str
   usr/console.con

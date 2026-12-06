@@ -3,17 +3,10 @@
 #define MAILOS_IPC_H
 
 #include "tipos.h"
+#include "mailos_abi.h"
 
 #define IPC_MAX_FILAS 16
 #define IPC_MAX_MENSAGENS 16
-#define IPC_TAMANHO_DADOS 64
-
-typedef struct {
-    u32 remetente;
-    u32 tipo;
-    u32 tamanho;
-    u8 dados[IPC_TAMANHO_DADOS];
-} mensagem_ipc_t;
 
 void ipc_iniciar(void);
 int  ipc_criar_fila(const char *nome);

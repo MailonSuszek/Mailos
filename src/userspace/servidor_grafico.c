@@ -23,26 +23,15 @@
  * Roda como processo separado do shell (mesma imagem shell.usr, pilha
  * propria) e cede a CPU quando nao tem trabalho (escalonamento cooperativo).
  */
+#include "mailos_abi.h"
+#include "mailos_syscall.h"
+#include "grafico_protocolo.h"
 #include "fer.fer"
 #include "eventos.evt"
 #include "janela.jan"
 
 typedef unsigned int u32;
 typedef unsigned char u8;
-
-/* numeros de chamada de sistema (espelham src/include/syscall.h) */
-#define SYS_CEDER              3
-#define SYS_IPC_CRIAR          22
-#define SYS_IPC_RECEBER        24
-#define SYS_IPC_ENVIAR_MENSAGEM 41
-#define SYS_VIDEO_CAPTURAR     40
-
-/* protocolo com os clientes (espelhado em src/userspace/shell.c) */
-#define GRAF_SUPERFICIE      3
-#define GRAF_LIMPAR          4
-#define GRAF_PAUSAR          5
-#define GRAF_RETOMAR         6
-#define GRAF_JANELA_ABRIR    7
 
 /* Estado compartilhado com o shell (ambos rodam na mesma imagem mapeada).
  * O shell incrementa grafico_pedido e espera grafico_atendido; o servidor
@@ -51,26 +40,6 @@ volatile unsigned int grafico_pedido;
 volatile unsigned int grafico_atendido;
 volatile int grafico_janelas_ativas;
 volatile int grafico_cursor_visivel;   /* so aparece com janela aberta */
-
-/* espelho de mensagem_ipc_t (src/include/ipc.h): layout identico */
-typedef struct {
-    u32 remetente;
-    u32 tipo;
-    u32 tamanho;
-    u8 dados[64];
-} mensagem_ipc_t;
-
-/* espelho de video_captura_t (src/include/video.h): layout identico */
-typedef struct {
-    u32 x, y, largura, altura, passo;
-    u32 *destino;
-} video_captura_t;
-
-/* dados da mensagem GRAF_SUPERFICIE */
-typedef struct {
-    int x, y, largura, altura;
-    u32 cor;
-} superficie_pedido_t;
 
 #define MAX_SUPERFICIES 4
 #define SUPERFICIE_MAX  20
@@ -170,15 +139,9 @@ static u32 ultimo_clique_ticks;
 static int ultimo_clique_x, ultimo_clique_y;
 static int clique_registrado;
 
-static int chamar(u32 numero, u32 a1, u32 a2, u32 a3)
-{
-    int ret;
-    __asm__ volatile("int $0x80"
-                     : "=a"(ret)
-                     : "a"(numero), "b"(a1), "c"(a2), "d"(a3)
-                     : "memory");
-    return ret;
-}
+/* porta unica para o nucleo (src/include/mailos_syscall.h) */
+#define chamar(numero, a1, a2, a3) \
+    mailos_syscall((numero), (a1), (a2), (a3))
 
 static int limitar(int valor, int minimo, int maximo)
 {

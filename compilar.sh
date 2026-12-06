@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================================
-# Mailos Beta v0.1 - Construcao 0.15.2026
+# Mailos Beta v0.1 - Construcao 0.16.2026
 # Compila o nucleo, cria a imagem de disquete, gera a ISO com genisoimage e
 # executa o QEMU com a ISO.
 #
@@ -37,14 +37,14 @@ for ferramenta in gcc ld nasm objcopy genisoimage qemu-system-i386 tar ar; do
 done
 
 echo "=============================================================="
-echo " Mailos Beta v0.1 - Construcao 0.15.2026"
+echo " Mailos Beta v0.1 - Construcao 0.16.2026"
 echo "=============================================================="
 
 rm -rf build/obj build/iso build/pacote_tmp
 mkdir -p build/obj build/iso/inicio/iso build/iso/inicio/disco build/iso/nucleo build/iso/usr build/iso/docs
 
 # --- pacote de atualizacao: a letra do sufixo avanca a cada compilacao ---
-# 0_15_2026_a.auto, 0_15_2026_a.auto, ..., 0_15_2026_a.auto, 0_15_2026_a.auto...
+# 0_16_2026_a.auto, 0_16_2026_b.auto, ..., 0_16_2026_z.auto, 0_16_2026_aa.auto...
 # O contador fica em atualização/contador.txt (pasta do projeto); cada
 # compilacao gera um pacote novo la e, via o comando "instalar" dentro do
 # Mailos, tambem no disco Ultra. A iso carrega o pacote apenas como
@@ -53,7 +53,7 @@ mkdir -p build/obj build/iso/inicio/iso build/iso/inicio/disco build/iso/nucleo 
 # o ultimo valor usado fica em atualização/construcao.txt e, se for outro,
 # o contador e zerado automaticamente.
 mkdir -p "atualização"
-CONSTRUCAO_PACOTE="0_15_2026"
+CONSTRUCAO_PACOTE="0_16_2026"
 
 # Arquivos de usuario: vao para usr/ na ISO e no pacote de atualizacao.
 # Formato origem:destino. Uma biblioteca nova entra apenas aqui e ja passa a
@@ -67,6 +67,8 @@ ARQUIVOS_USR=(
     "build/libfer.fer:libfer.fer"
     "grafico/janela.jan:janela.jan"
     "build/libjanela.jan:libjanela.jan"
+    "grafico/imagem.img:imagem.img"
+    "build/libimagem.img:libimagem.img"
     "bibliotecas/texto.str:texto.str"
     "build/libtexto.str:libtexto.str"
     "bibliotecas/console.con:console.con"
@@ -103,7 +105,7 @@ printf %s "$PACOTE" > build/pacote_nome.txt
 {
     echo "MAILOS BETA v0.1 - PACOTE DE ATUALIZACAO"
     echo "pacote: $PACOTE"
-    echo "versao: 0.15.2026"
+    echo "versao: 0.16.2026"
     echo "data da compilacao: $(date +%Y-%m-%d)"
     echo "conteudo:"
     echo "  manifesto.txt"
@@ -161,17 +163,19 @@ echo "      gcc src/userspace/shell.c (espaco de usuario ring 3)"
 mkdir -p build/userspace
 gcc -m32 -std=gnu11 -O2 -ffreestanding -fno-pie -fno-pic -fno-stack-protector \
     -fno-builtin -mno-sse -mno-mmx -mno-80387 -msoft-float -nostdlib \
+    -Isrc/include -I bibliotecas -I grafico \
     -c src/userspace/shell.c -o build/userspace/shell.o
 echo "      gcc src/userspace/servidor_grafico.c (servidor grafico ring 3)"
 gcc -m32 -std=gnu11 -O2 -ffreestanding -fno-pie -fno-pic -fno-stack-protector \
     -fno-builtin -mno-sse -mno-mmx -mno-80387 -msoft-float -nostdlib \
-    -I bibliotecas -I grafico \
+    -Isrc/include -I bibliotecas -I grafico \
     -c src/userspace/servidor_grafico.c -o build/userspace/servidor_grafico.o
 # shell de usuario como ARQUIVO SEPARADO na ISO (/usr), NAO embutido no nucleo
 
 echo "      gcc atualização/gerenciador.c (espaco de usuario ring 3)"
 gcc -m32 -std=gnu11 -O2 -ffreestanding -fno-pie -fno-pic -fno-stack-protector \
     -fno-builtin -mno-sse -mno-mmx -mno-80387 -msoft-float -nostdlib \
+    -Isrc/include -I bibliotecas -I grafico \
     -c "atualização/gerenciador.c" -o build/userspace/gerenciador.o
 ld -m elf_i386 -T src/userspace/shell.ld -o build/userspace/gerenciador.elf build/userspace/gerenciador.o
 objcopy -O binary build/userspace/gerenciador.elf build/gere.atua
@@ -184,6 +188,7 @@ objcopy -O binary build/userspace/gerenciador.elf build/gere.atua
 echo "      gcc grafico/libgfx.gfx (biblioteca grafica, espaco de usuario)"
 gcc -m32 -std=gnu11 -O2 -ffreestanding -fno-pie -fno-pic -fno-stack-protector \
     -fno-builtin -mno-sse -mno-mmx -mno-80387 -msoft-float -nostdlib \
+    -Isrc/include -I bibliotecas -I grafico \
     -x c -c grafico/libgfx.gfx -o build/userspace/libgfx.o
 ar rcs build/libgfx.gfx build/userspace/libgfx.o
 
@@ -192,6 +197,7 @@ ar rcs build/libgfx.gfx build/userspace/libgfx.o
 echo "      gcc grafico/libfer.fer (biblioteca de framebuffer, espaco de usuario)"
 gcc -m32 -std=gnu11 -O2 -ffreestanding -fno-pie -fno-pic -fno-stack-protector \
     -fno-builtin -mno-sse -mno-mmx -mno-80387 -msoft-float -nostdlib \
+    -Isrc/include -I bibliotecas -I grafico \
     -x c -c grafico/libfer.fer -o build/userspace/libfer.o
 ar rcs build/libfer.fer build/userspace/libfer.o
 
@@ -200,8 +206,17 @@ ar rcs build/libfer.fer build/userspace/libfer.o
 echo "      gcc grafico/libjanela.jan (biblioteca de janelas, espaco de usuario)"
 gcc -m32 -std=gnu11 -O2 -ffreestanding -fno-pie -fno-pic -fno-stack-protector \
     -fno-builtin -mno-sse -mno-mmx -mno-80387 -msoft-float -nostdlib \
+    -Isrc/include -I bibliotecas -I grafico \
     -x c -c grafico/libjanela.jan -o build/userspace/libjanela.o
 ar rcs build/libjanela.jan build/userspace/libjanela.o
+
+# decodificador de imagens MIMG (.img): le cabecalho/pixels de um buffer
+echo "      gcc grafico/libimagem.img (decodificador de imagens, espaco de usuario)"
+gcc -m32 -std=gnu11 -O2 -ffreestanding -fno-pie -fno-pic -fno-stack-protector \
+    -fno-builtin -mno-sse -mno-mmx -mno-80387 -msoft-float -nostdlib \
+    -Isrc/include -I bibliotecas -I grafico \
+    -x c -c grafico/libimagem.img -o build/userspace/libimagem.o
+ar rcs build/libimagem.img build/userspace/libimagem.o
 
 # bibliotecas de usuario de texto, console e memoria (independentes do nucleo):
 # fontes em bibliotecas/*.str, *.con e *.mem; o cabecalho e a biblioteca
@@ -209,29 +224,34 @@ ar rcs build/libjanela.jan build/userspace/libjanela.o
 echo "      gcc bibliotecas/libtexto.str (biblioteca de texto, espaco de usuario)"
 gcc -m32 -std=gnu11 -O2 -ffreestanding -fno-pie -fno-pic -fno-stack-protector \
     -fno-builtin -mno-sse -mno-mmx -mno-80387 -msoft-float -nostdlib \
+    -Isrc/include -I bibliotecas -I grafico \
     -x c -c bibliotecas/libtexto.str -o build/userspace/libtexto.o
 ar rcs build/libtexto.str build/userspace/libtexto.o
 
 echo "      gcc bibliotecas/libconsole.con (biblioteca de console, espaco de usuario)"
 gcc -m32 -std=gnu11 -O2 -ffreestanding -fno-pie -fno-pic -fno-stack-protector \
     -fno-builtin -mno-sse -mno-mmx -mno-80387 -msoft-float -nostdlib \
+    -Isrc/include -I bibliotecas -I grafico \
     -x c -c bibliotecas/libconsole.con -o build/userspace/libconsole.o
 ar rcs build/libconsole.con build/userspace/libconsole.o
 
 echo "      gcc bibliotecas/libmemoria.mem (biblioteca de memoria, espaco de usuario)"
 gcc -m32 -std=gnu11 -O2 -ffreestanding -fno-pie -fno-pic -fno-stack-protector \
     -fno-builtin -mno-sse -mno-mmx -mno-80387 -msoft-float -nostdlib \
+    -Isrc/include -I bibliotecas -I grafico \
     -x c -c bibliotecas/libmemoria.mem -o build/userspace/libmemoria.o
 ar rcs build/libmemoria.mem build/userspace/libmemoria.o
 
 echo "      gcc bibliotecas/libeventos.evt (biblioteca de eventos, espaco de usuario)"
 gcc -m32 -std=gnu11 -O2 -ffreestanding -fno-pie -fno-pic -fno-stack-protector \
     -fno-builtin -mno-sse -mno-mmx -mno-80387 -msoft-float -nostdlib \
+    -Isrc/include -I bibliotecas -I grafico \
     -x c -c bibliotecas/libeventos.evt -o build/userspace/libeventos.o
 ar rcs build/libeventos.evt build/userspace/libeventos.o
 
 # imagem de usuario: shell + servidor grafico + bibliotecas que eles usam.
-# A tabela .inicio (primeiros 8 bytes) aponta a entrada de cada programa.
+# O cabecalho .inicio (16 bytes: magia, versao e duas entradas) inicia o
+# binario; o nucleo valida a magia/versao antes de criar os processos.
 ld -m elf_i386 -T src/userspace/shell.ld -o build/userspace/shell.elf \
     build/userspace/shell.o build/userspace/servidor_grafico.o \
     build/libeventos.evt build/libfer.fer build/libjanela.jan
@@ -263,14 +283,18 @@ cp build/mailos.krn build/iso/nucleo/mailos.krn
 for par in "${ARQUIVOS_USR[@]}"; do
     cp "${par%%:*}" "build/iso/usr/${par##*:}"
 done
+# logo do boot: fica so na ISO (/IMAGEM/LOGO.IMG); o estagio 2 de CD a carrega
+# em 0x90000 e o nucleo a exibe por 3 segundos antes do shell
+mkdir -p build/iso/imagem
+cp imagem/logo.img build/iso/imagem/logo.img
 # na ISO: apenas a pasta atualização/ vazia, para passar ao disco - e ali que
 # o comando "atualizar" baixa do GitHub e instala os pacotes .auto
 mkdir -p build/iso/atualização
 cat > build/iso/docs/LEIAME.TXT <<'EOF'
-MAILOS BETA v0.1 - CONSTRUCAO 0.15.2026
+MAILOS BETA v0.1 - CONSTRUCAO 0.16.2026
 Sistema operacional independente para arquitetura x86 (32 bits).
 ISO inicializavel (El Torito sem emulacao) lendo arquivos do CD-ROM.
-Layout (cada arquivo separado, sem imagens .img):
+Layout (cada arquivo separado, sem imagem de disquete dentro):
   inicio/iso/inimin.iso    estagio 1 (arquivo de boot El Torito no-emulation)
   inicio/iso/inicio.iso    estagio 2 (lido do CD-ROM pelo estagio 1)
   inicio/disco/inimin.disk estagio 1 de boot por disco (setor 0 do disco.img)
@@ -292,6 +316,9 @@ Layout (cada arquivo separado, sem imagens .img):
   usr/libmemoria.mem       biblioteca de memoria compilada (alocar/liberar)
   usr/eventos.evt          cabecalho da biblioteca de eventos (espaco de usuario)
   usr/libeventos.evt       biblioteca de eventos compilada (teclado e mouse)
+  usr/imagem.img           cabecalho do decodificador de imagens MIMG
+  usr/libimagem.img        decodificador de imagens MIMG compilado
+  imagem/logo.img          logo do boot (exibida 3 s antes do shell)
   atualização/             pasta vazia: destino dos pacotes baixados do GitHub
   docs/LEIAME.TXT          este arquivo
 Atualizacoes: a pasta atualização/ vai vazia para o disco; no sistema
@@ -301,7 +328,7 @@ O bootloader Mailos carrega os arquivos diretamente do CD-ROM (ISO9660).
 A interface inicia sempre em modo de video (framebuffer VBE), sem modo texto,
 e exibe os textos com a fonte bitmap .fnt.
 EOF
-genisoimage -quiet -R -J -V "MAILOS_BETA_0_15_2026" \
+genisoimage -quiet -R -J -V "MAILOS_BETA_0_16_2026" \
     -b inicio/iso/inimin.iso -no-emul-boot -boot-load-size 1 \
     -o build/mailos.iso build/iso
 echo "      ISO: build/mailos.iso ($(stat -c %s build/mailos.iso) bytes)"

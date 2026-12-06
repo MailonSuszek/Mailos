@@ -1,4 +1,4 @@
-# Mailos Beta v0.1 — Construção 0.15.2026
+# Mailos Beta v0.1 — Construção 0.16.2026
 
 Sistema operacional experimental escrito do zero para **x86 de 32 bits**, com
 bootloader próprio, kernel monolítico, sistema de arquivos **UltraFS**, pilha
@@ -18,7 +18,7 @@ arquivos, as mensagens e a interface estão em português.
 | Boot | Bootloader próprio em dois estágios (CD e disco), sem GRUB |
 | Imagem | ISO El Torito sem emulação (arquivos separados, sem imagem de disquete dentro), gerada com `genisoimage` |
 | Kernel | Monolítico, ligado em `0x10000` |
-| Memória | Paginação, identity map de 1 GB, heap virtual em `0xC0000000` |
+| Memória | Paginação, identity map de 1 GB, heap do kernel em `0xC0000000` e heap de usuário em `0x60000000`–`0x70000000` |
 | Processos | Tarefas de kernel preemptivas (round-robin) + shell de usuário em ring 3 via `int 0x80` |
 | Sincronização | Filas de espera do escalonador (dormir/ceder/acordar) |
 | IPC | Filas de mensagens nomeadas |
@@ -26,9 +26,9 @@ arquivos, as mensagens e a interface estão em português.
 | Arquivos | VFS + UltraFS com inodes, diretórios e dispositivos em `/dev` |
 | Discos | ATA PIO, SATA AHCI e NVMe por polling/DMA |
 | Rede | Intel e1000, ARP, IPv4, ICMP, UDP e TCP |
-| Atualização | Pacote `0_15_2026_<letra>.auto` a cada compilação; `atualizar` baixa dos Releases do GitHub e aplica só no sistema do disco (a ISO leva a pasta `atualização/` vazia) |
+| Atualização | Pacote `0_16_2026_<letra>.auto` a cada compilação; `atualizar` baixa dos Releases do GitHub e aplica só no sistema do disco (a ISO leva a pasta `atualização/` vazia) |
 | Entrada | Teclado e mouse PS/2, serial e framebuffer VBE |
-| Gráficos | Framebuffer VBE no kernel + `libgfx` (`.gfx`, desenha em buffer de memória) e `libfer` (`.fer`, gerencia resolução, pixels, buffers e atualização da tela via syscalls) |
+| Gráficos | Framebuffer VBE no kernel + `libgfx` (`.gfx`, desenha em buffer de memória), `libfer` (`.fer`, gerencia resolução, pixels, buffers e atualização da tela via syscalls) e `libimagem` (`.img`, decodifica imagens MIMG) |
 | Bibliotecas de usuário | `libtexto` (`.str`, texto/números/memória), `libconsole` (`.con`, escrita, teclado e leitura de linha), `libmemoria` (`.mem`, alocação via syscalls), `libeventos` (`.evt`, eventos de teclado e mouse) e `libjanela` (`.jan`, área interna das janelas como superfície de conteúdo dos aplicativos) |
 | USB | Detecção e inicialização de UHCI, OHCI, EHCI e xHCI |
 | Energia | ACPI com fallback para os métodos do QEMU |
@@ -108,7 +108,10 @@ Formatar é uma ação explícita no shell de usuário: `formatar disco <nome>`.
 3. O estágio 2 (`estagio2.asm`):
    - obtém o mapa de memória E820 (ou E801/88h como fallback);
    - lê `/NUCLEO/MAILOS.KRN` do CD-ROM para `0x10000` e `/USR/SHELL.USR`
-     para `0x80000` (tamanhos gravados em `0x4FF4`/`0x4FF8`);
+     para `0x80000`, carrega a logo opcional `/IMAGEM/LOGO.IMG` em `0x90000`
+     e publica o manifesto de boot em `0x4F00` (magia `BOOT`, versão, origem,
+     endereços/tamanhos, logo e ponteiros para o mapa E820 e o vídeo); os
+     tamanhos legados em `0x4FF4`/`0x4FF8` continuam gravados;
    - tenta configurar o vídeo VBE em 1024×768×32;
    - entra no modo protegido e salta para o kernel em `0x10000`.
 Boot pelo disco (sem ISO): o BIOS carrega o setor 0 (`inimin.disk`) em
@@ -123,10 +126,15 @@ reservados e o restante do fluxo é idêntico.
    - PCI, USB, relógio, energia e rede;
    - camada de bloco, cache, ATA, AHCI, NVMe e UltraFS (montado somente se já
      existir; disco vazio/sem Ultra não é formatado no boot);
-   - IPC, escalonador, daemons e shell de usuário em ring 3.
+   - IPC, escalonador e daemons;
+   - a logo do boot (se carregada) é desenhada por 3 segundos, a tela é
+     limpa e o núcleo reimprime o título do sistema;
+   - shell de usuário em ring 3.
 
-O mapa E820 fica em `0x5000`, no formato `"PMEM"`, e as informações de vídeo e
-boot ficam em `0x6000`.
+O mapa E820 fica em `0x5000`, no formato `"PMEM"`, e as informações de vídeo
+ficam em `0x6000`; ambos são apontados pelo manifesto de boot em `0x4F00`.
+O kernel valida o manifesto antes de usar qualquer campo e, quando ele não
+existe (disco instalado por uma versão antiga), cai nos endereços legados.
 
 ---
 
@@ -142,6 +150,49 @@ boot ficam em `0x6000`.
   somente leitura.
 - **Heap**: região virtual `0xC0000000`–`0xC4000000`, com páginas físicas
   mapeadas sob demanda. Fornece `kmalloc`, `kzalloc`, `krealloc` e `kfree`.
+- **Heap de usuário**: faixa virtual `0x60000000`–`0x70000000`, mapeada em
+  páginas U/S sob demanda por `SYS_ALOCAR`; `SYS_LIBERAR` desmapeia e devolve
+  as páginas ao PMM. A validação de ponteiros usa exatamente os blocos
+  alocados por esse heap.
+
+### Camadas e responsabilidades
+
+Cada camada só fala com a seguinte por um contrato explícito:
+
+| Camada | Responsabilidade | Não faz |
+|---|---|---|
+| **Bootloader** (`src/boot`) | BIOS, disco/CD, mapa E820, VBE, modo protegido; carrega núcleo e shell e publica o manifesto `BOOT` em `0x4F00` | não monta sistemas de arquivos, não cria processos nem toca em hardware depois de entregar o controle |
+| **Kernel** (`src/kernel`) | memória (PMM/VMM/heaps), interrupções, drivers, VFS/UltraFS, rede, IPC, escalonador, validação da fronteira e despacho de `int 0x80` | não desenha a interface do shell nem executa lógica de aplicativo |
+| **Espaço de usuário** (`src/userspace`, `grafico`, `bibliotecas`) | shell, servidor gráfico e bibliotecas; toda a interação com hardware passa por `int 0x80` | não acessa portas, interrupções ou memória do kernel diretamente |
+
+O fluxo de comunicação é sempre em mão única entre camadas vizinhas:
+`bootloader → kernel` pelo manifesto de boot; `usuário → kernel` por
+`mailos_syscall()`; `kernel → usuário` apenas pelos valores de retorno e
+buffers validados das syscalls. Shell, servidor gráfico e aplicativos falam
+entre si por IPC e memória compartilhada da própria imagem, sem envolver o
+kernel no conteúdo.
+
+### ABI e camadas
+
+Os contratos que cruzam as camadas ficam em `src/include` e são compartilhados
+sem duplicação de estruturas ou constantes:
+
+- `bootinfo.h` — manifesto que o bootloader publica em `0x4F00` para o kernel
+  (magia, versão, origem, núcleo, shell, mapa de memória e vídeo), com
+  validação e fallback para os endereços legados;
+- `mailos_abi.h` — números `SYS_*`, limites e estruturas binárias passadas
+  entre kernel e ring 3; a versão da ABI acompanha a imagem de usuário;
+- `mailos_syscall.h` — única função `mailos_syscall()` que executa `int 0x80`;
+  bibliotecas e programas não repetem a convenção de registradores;
+- `grafico_protocolo.h` — contrato ring 3 ↔ ring 3 entre shell, servidor
+  gráfico e `libjanela` (mensagens IPC e tabela de superfícies).
+
+O início de `shell.usr` é um `cabecalho_imagem_usuario_t` de 16 bytes com
+magia `MUSR`, versão da ABI e os dois pontos de entrada. O kernel recusa uma
+imagem com versão incompatível, mas ainda aceita a tabela antiga de 8 bytes
+para não quebrar instalações anteriores. Os ponteiros recebidos em `int 0x80`
+são validados contra a imagem, as pilhas e os blocos do heap de usuário;
+textos são copiados com limite para buffers do kernel.
 
 ### Interrupções e proteção
 
@@ -191,8 +242,8 @@ Chamadas implementadas em `syscall.c`:
 | 11 | `SYS_MEMORIA` | memória física livre |
 | 12 | `SYS_TAREFA_ATUAL` | PID da tarefa atual |
 | 13 | `SYS_LER_TECLA` | alias de `SYS_LER` |
-| 14 | `SYS_ALOCAR` | aloca memória no heap |
-| 15 | `SYS_LIBERAR` | libera memória do heap |
+| 14 | `SYS_ALOCAR` | aloca páginas no heap do processo (mapeadas em `0x60000000`) |
+| 15 | `SYS_LIBERAR` | libera um bloco do heap do processo |
 | 16 | `SYS_CRIAR_ARQUIVO` | cria arquivo ou diretório |
 | 17 | `SYS_REMOVER_ARQUIVO` | remove arquivo |
 | 18 | `SYS_DESLIGAR` | desliga via ACPI/fallback |
@@ -216,6 +267,9 @@ Chamadas implementadas em `syscall.c`:
 | 36 | `SYS_GITHUB_LISTAR_ATUALIZACOES` | lista os pacotes `.auto` dos Releases do GitHub |
 | 37 | `SYS_VIDEO_INFO` | preenche `info_video_modo_t` (resolução, pitch, bpp e ativo) |
 | 38 | `SYS_VIDEO_ATUALIZAR` | copia um quadro de pixels do usuário para o framebuffer (`video_quadro_t`) |
+| 39 | `SYS_LER_EVENTO` | copia eventos de entrada (`evento_entrada_t[]`) |
+| 40 | `SYS_VIDEO_CAPTURAR` | copia uma área da tela para o usuário (`video_captura_t`) |
+| 41 | `SYS_IPC_ENVIAR_MENSAGEM` | envia uma `mensagem_ipc_t` (tipo/tamanho/dados) |
 
 O shell de usuário usa estas chamadas para escrever, ler teclas e executar
 `discos` (27), `formatar disco <nome>` (28), `instalar` (29/30), `rede` (31),
@@ -547,9 +601,9 @@ Mais três bibliotecas de espaço de usuário, com os fontes em `bibliotecas/`:
 - `console.con` / `libconsole.con` (`.con`) — console via syscalls:
   `con_escrever`, `con_numero`/`con_inteiro`/`con_hex`, `con_tecla` e
   `con_ler_linha` (com eco e backspace);
-- `memoria.mem` / `libmemoria.mem` (`.mem`) — alocação no heap do kernel por
-  `SYS_ALOCAR`/`SYS_LIBERAR`: `mem_alocar`, `mem_liberar` e
-  `mem_alocar_zerada`;
+- `memoria.mem` / `libmemoria.mem` (`.mem`) — alocação de páginas no heap do
+  próprio processo por `SYS_ALOCAR`/`SYS_LIBERAR`: `mem_alocar`, `mem_liberar`
+  e `mem_alocar_zerada`;
 - `eventos.evt` / `libeventos.evt` (`.evt`) — consome os eventos de entrada do
   núcleo via `SYS_LER_EVENTO`: `evento_ler`, `evento_ler_varios`,
   `evento_aguardar` (cede a CPU enquanto a fila está vazia) e os testes
@@ -558,6 +612,74 @@ Mais três bibliotecas de espaço de usuário, com os fontes em `bibliotecas/`:
 Na ISO vão os cabeçalhos e as implementações compiladas: `usr/texto.str`,
 `usr/libtexto.str`, `usr/console.con`, `usr/libconsole.con`, `usr/memoria.mem`,
 `usr/libmemoria.mem`, `usr/eventos.evt` e `usr/libeventos.evt`.
+
+### Decodificador de imagens (libimagem)
+
+- `grafico/imagem.img` — a API: `imagem_abrir` valida o cabeçalho e devolve
+  dimensões, passo e um ponteiro para os pixels; `imagem_pixel` lê a cor
+  `0x00RRGGBB` de uma coordenada;
+- `grafico/libimagem.img` — a implementação, sem syscalls nem dependência do
+  núcleo (só interpreta o buffer que o aplicativo já tem).
+
+Na ISO vão `usr/imagem.img` e `usr/libimagem.img`. O núcleo tem um leitor
+mínimo próprio (`src/kernel/imagem.c`), que valida o mesmo cabeçalho e
+desenha a logo do boot.
+
+---
+
+## Formato de imagem MIMG (.img)
+
+Formato de imagem de 32 bpp definido em `src/include/mailos_abi.h`
+(`cabecalho_mimg_t`) e usado pela logo do boot e pelo decodificador de
+`/usr`. Sem compressão e sem transparência.
+
+Cabeçalho de 24 bytes (little-endian):
+
+| Offset | Tipo | Campo | Valor |
+|---:|---|---|---|
+| 0 | u32 | `magia` | `0x474D494D` (`"MIMG"`) |
+| 4 | u16 | `versao` | 1 |
+| 6 | u16 | `largura` | pixels |
+| 8 | u16 | `altura` | pixels |
+| 10 | u8 | `profundidade` | bits por pixel (32) |
+| 11 | u8 | `formato` | 0 = XRGB8888 |
+| 12 | u32 | `passo` | bytes por linha (>= `largura * 4`) |
+| 16 | u32 | `tamanho` | bytes de pixels (`passo * altura`) |
+| 20 | u32 | `reservado` | 0 |
+
+Depois do cabeçalho vêm `tamanho` bytes de pixels:
+
+- linhas de cima para baixo e pixels da esquerda para a direita;
+- cada pixel é um `u32` little-endian `0x00RRGGBB` (na memória: B, G, R, 0);
+- `passo` pode ser maior que `largura * 4` (preenchimento no fim da linha);
+- o canal alfa do PNG de origem é composto sobre uma cor de fundo na
+  conversão, porque o formato não guarda transparência.
+
+### Conversor (ferramenta de desenvolvimento)
+
+`ferramentas/png_para_img.py` converte PNG em `.img` usando apenas a
+biblioteca padrão do Python. É uma ferramenta **externa**: não entra na ISO
+nem é instalada no sistema operacional.
+
+```bash
+python3 ferramentas/png_para_img.py imagem/logo.png imagem/logo.img \
+    --aparar --max-pixels 14336
+```
+
+`--aparar` recorta as margens transparentes, `--max-pixels` limita o total de
+pixels, `--largura-max`/`--altura-max` limitam cada dimensão e `--fundo RRGGBB`
+define a cor atrás do alfa (padrão: preto).
+
+### Logo do boot
+
+`imagem/logo.img` vai para a ISO em `/IMAGEM/LOGO.IMG`. O estágio 2 de CD
+carrega até 56 KiB em `0x00090000` (região reservada entre o shell, que ocupa
+`0x80000`–`0x90000`, e a EBDA) e publica endereço e tamanho nos campos 36/40
+do manifesto de boot (versão 2). O núcleo valida o cabeçalho, desenha a imagem
+centralizada com escala inteira de até 4×, espera 3 segundos, limpa a tela e
+reimprime o título do sistema antes de entrar em ring 3 (o título é sempre
+saída do núcleo, nunca do shell). O boot por disco não carrega a logo
+(tamanho 0).
 
 ---
 
@@ -603,8 +725,8 @@ funcionando em paralelo, sem mudança para os programas existentes.
 ## Servidor gráfico e processos de usuário
 
 A imagem `usr/shell.usr` leva **dois programas** ligados juntos: o shell e o
-servidor gráfico. A seção `.inicio` (primeiros 8 bytes do binário) guarda os
-dois pontos de entrada; o núcleo (`src/kernel/usuario.c`) mapeia a imagem uma
+servidor gráfico. O cabeçalho `.inicio` (16 bytes) guarda magia, versão da ABI
+e os dois pontos de entrada; o núcleo (`src/kernel/usuario.c`) mapeia a imagem uma
 vez, dá uma **pilha própria a cada processo** e entra em ring 3 no primeiro.
 A troca de contexto acontece dentro do `int 0x80` quando o processo chama
 `SYS_CEDER` (escalonamento **cooperativo** round-robin): o núcleo salva os
@@ -725,7 +847,7 @@ Mailos:/> sobre
 Mailos Beta - sistema operacional x86 (32 bits)
 Sistema de arquivos: Ultra
 Versão: 0.1
-Construção: 0.15.2026
+Construção: 0.16.2026
 Última atualização: nunca recebeu atualização
 ```
 
@@ -779,7 +901,7 @@ A pasta **`atualização/`** aparece no projeto, na ISO e no disco:
 
 - **No projeto** (`Mailos/Desenvolvimento/atualização/`): `gerenciador.c`
   (código-fonte do gerenciador), `contador.txt` (conta as compilações) e os
-  pacotes gerados (`0_15_2026_a.auto`, `0_15_2026_b.auto`, ...);
+  pacotes gerados (`0_16_2026_a.auto`, `0_16_2026_b.auto`, ...);
 - **Na ISO** (`atualização/`): o pacote da compilação atual, apenas como
   distribuição (o boot pela ISO não aplica atualização);
 - **No disco Ultra**, na pasta `/atualização/`: o `gere.atua` e o pacote
@@ -795,7 +917,7 @@ apenas como estrutura para passar ao disco; os pacotes são baixados do
 GitHub para a pasta do sistema instalado, e a atualização em si é aplicada
 pelo sistema iniciado do disco.
 
-Cada compilação gera um pacote novo `0_15_2026_<letra>.auto` — a letra vem
+Cada compilação gera um pacote novo `0_16_2026_<letra>.auto` — a letra vem
 do contador (`a`, `b`, `c`, ..., `z`, `aa`, ...) e avança sempre dentro da
 mesma construção, então nunca sobrescreve o pacote da compilação anterior
 no projeto. **Quando a construção muda** (a base do nome em `compilar.sh`),
@@ -835,6 +957,8 @@ usr/memoria.mem                   cabeçalho da biblioteca de memória
 usr/libmemoria.mem                biblioteca de memória compilada
 usr/eventos.evt                   cabeçalho da biblioteca de eventos
 usr/libeventos.evt                biblioteca de eventos compilada
+usr/imagem.img                    cabeçalho do decodificador de imagens MIMG
+usr/libimagem.img                 decodificador de imagens MIMG compilado
 docs/LEIAME.TXT                   documentação do sistema
 atualização/gere.atua              o próprio gerenciador
 inicio/disco/inimin.disk          boot de disco
@@ -857,10 +981,10 @@ GitHub (`github.c`) e de aplicação (`vfs_aplicar_pacote`). O fluxo é:
 Mailos:/> atualizar
 Buscando atualizacoes no GitHub (MailonSuszek/Mailos)...
 Pacotes de atualizacao disponiveis (GitHub Releases):
-1 - 0_15_2026_c.auto (143360 bytes)
+1 - 0_16_2026_c.auto (143360 bytes)
 Qual pacote deseja instalar? (numero + Enter, ou Enter para cancelar): 1
-Baixando 0_15_2026_c.auto ...
-Instalando 0_15_2026_c.auto ...
+Baixando 0_16_2026_c.auto ...
+Instalando 0_16_2026_c.auto ...
 Pacote instalado com sucesso.
 Reiniciar agora? Digite s e aperte Enter para reiniciar, ou Enter para sair sem reiniciar:
 ```
@@ -969,24 +1093,27 @@ comando de shell para USB).
 ```text
 Mailos/Desenvolvimento/
 ├── compilar.sh              # build, ISO, disco e QEMU
-├── atualização/             # gerenciador.c, contador.txt, construcao.txt e pacotes 0_15_2026_<letra>.auto
+├── atualização/             # gerenciador.c, contador.txt, construcao.txt e pacotes 0_16_2026_<letra>.auto
+├── ferramentas/             # ferramentas externas de desenvolvimento (png_para_img.py); não vão para a ISO
+├── imagem/                  # logo.png e a logo convertida logo.img (vai para a ISO em imagem/logo.img)
 ├── .vscode/tasks.json       # tarefas do VS Code (Ctrl+Shift+B)
 ├── disco.img                # disco de 16 MB (criado vazio se não existir; o build nunca o apaga)
-├── grafico/                 # libgfx (gfx.gfx/libgfx.gfx, .gfx), libfer (fer.fer/libfer.fer, .fer) e libjanela (janela.jan/libjanela.jan, .jan)
+├── grafico/                 # libgfx (.gfx), libfer (.fer), libjanela (.jan) e libimagem (.img)
 ├── bibliotecas/             # libtexto (.str), libconsole (.con), libmemoria (.mem) e libeventos (.evt)
 ├── src/
 │   ├── boot/
 │   │   ├── estagio1.asm     # setor de boot do CD (inimin.iso, 512 bytes)
-│   │   ├── estagio2.asm     # estágio 2 do CD: lê núcleo/shell da ISO, VBE/E820
+│   │   ├── estagio2.asm     # estágio 2 do CD: lê núcleo/shell/logo da ISO, VBE/E820
 │   │   ├── inimin.disk.asm  # setor 0 do disco (boot por disco rígido)
 │   │   ├── inicio.disk.asm  # estágio 2 de disco (blocos reservados do UltraFS)
 │   │   └── entrada.asm      # entrada em modo protegido
 │   └── fonts/
 │       └── mailos-12x24.fnt # fonte bitmap 12x24 embutida no kernel (fonte.asm)
-│   ├── include/             # cabeçalhos do kernel
+│   ├── include/             # cabeçalhos do kernel e ABI compartilhada (mailos_abi.h, bootinfo.h)
 │   ├── kernel/
 │   │   ├── kmain.c          # inicialização geral
-│   │   ├── bootinfo.c       # mapa E820 e informações VBE do bootloader
+│   │   ├── bootinfo.c       # manifesto de boot, mapa E820 e informações VBE
+│   │   ├── imagem.c         # leitor mínimo de imagens MIMG (logo do boot)
 │   │   ├── gdt.c/.asm       # GDT e TSS
 │   │   ├── idt.c, isr.asm   # IDT, exceções e interrupções
 │   │   ├── pmm.c, vmm.c     # memória física e paginação
@@ -1061,6 +1188,6 @@ Mailos/Desenvolvimento/
 
 ---
 
-**Mailos Beta v0.1 — Construção 0.15.2026**
+**Mailos Beta v0.1 — Construção 0.16.2026**
 
 Sistema operacional independente para x86 de 32 bits.

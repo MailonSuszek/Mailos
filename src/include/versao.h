@@ -4,6 +4,6 @@
 
 #define MAILOS_BETA       "0.1"
 #define MAILOS_NOME       "Mailos Beta v" MAILOS_BETA
-#define MAILOS_CONSTRUCAO "0.15.2026"
+#define MAILOS_CONSTRUCAO "0.16.2026"
 
 #endif

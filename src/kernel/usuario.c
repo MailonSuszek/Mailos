@@ -1,33 +1,26 @@
 /* Mailos Beta v0.1 - espaco de usuario (ring 3) com dois processos
  *
- * A imagem de shell.usr carrega dois programas: o shell e o servidor
- * grafico. A secao .inicio no comeco da imagem guarda os pontos de entrada;
- * o nucleo cria um processo (contexto ring 3 + pilha propria) para cada um e
- * alterna entre eles quando o processo chama SYS_CEDER (cooperativo).
- * Os dois compartilham a mesma imagem mapeada, mas tem pilhas separadas.
+ * Responsabilidades deste modulo:
+ *   - mapear a imagem shell.usr (shell + servidor grafico) e as pilhas;
+ *   - validar a fronteira de memoria usada pelas chamadas de sistema;
+ *   - manter o heap de usuario em uma faixa virtual propria;
+ *   - alternar os dois processos de usuario de forma cooperativa.
+ *
+ * A imagem leva um cabecalho .inicio com magia e versao da ABI; o nucleo
+ * recusa uma imagem incompativel em vez de executar codigo arbitrario.
  */
 #include "tipos.h"
 #include "gdt.h"
 #include "vmm.h"
 #include "pmm.h"
 #include "string.h"
+#include "console.h"
+#include "bootinfo.h"
+#include "mailos_abi.h"
 #include "usuario.h"
 
-#define USUARIO_CODIGO_BASE   0x40000000u
-#define USUARIO_PILHA_BASE    0x50000000u
-#define USUARIO_PILHA_PASSO   0x00100000u      /* uma pilha por processo */
-#define USUARIO_PILHA_PAG     8u              /* 32 KB por pilha */
 #define USUARIO_MAX_PROCESSOS 2
-
-/* bootloader (estagio 2) carregou o arquivo separado do shell aqui */
-#define USUARIO_SHELL_FISICO 0x00080000u
-/* Reserva virtual da imagem de usuario (codigo + dados + .bss). O arquivo
- * continua carregado em 0x80000 (64 KB fisicos no kmain); o .bss cresce
- * aqui: as janelas do servidor grafico guardam o fundo salvo e o conteudo
- * do aplicativo (2 janelas de ate 1024x768 pixels = ~3 MB por buffer, dois
- * buffers por janela). */
-#define USUARIO_SHELL_RESERVA 0x01000000u      /* 16 MB reservados */
-#define USUARIO_SHELL_TAM    0x0004FF8u        /* tamanho gravado pelo bootloader */
+#define USUARIO_HEAP_MAX_BLOCOS 64
 
 /* contexto ring 3 salvo: registradores gerais + quadro de iret */
 typedef struct {
@@ -35,11 +28,204 @@ typedef struct {
     u32 eip, cs, eflags, esp, ss;
 } contexto_usuario_t;
 
+typedef struct {
+    u32 base;
+    u32 paginas;
+    int usado;
+} bloco_heap_t;
+
 static contexto_usuario_t contextos[USUARIO_MAX_PROCESSOS];
 static int total_processos;
 static int processo_atual;
 
+static u32 codigo_mapeado;
+static int pilhas_mapeadas;
+
+static bloco_heap_t heap_blocos[USUARIO_HEAP_MAX_BLOCOS];
+static u32 heap_proximo;
+static int heap_iniciado;
+
 extern void entrar_usuario(u32 eip, u32 esp, u32 cs, u32 ss);
+
+static void falha_usuario(const char *mensagem)
+{
+    console_cor(COR_ERRO);
+    console_printf("ERRO no espaco de usuario: %s\n", mensagem);
+    console_cor(COR_PADRAO);
+    for (;;) {
+        __asm__ volatile("cli; hlt");
+    }
+}
+
+/* [endereco, endereco+bytes) esta inteiramente dentro de [base, base+tamanho) */
+static int faixa_contem(u32 base, u32 tamanho, u32 endereco, u32 bytes)
+{
+    if (!bytes) return 1;
+    if (endereco > 0xFFFFFFFFu - (bytes - 1u)) return 0;
+    if (endereco < base) return 0;
+    u32 deslocamento = endereco - base;
+    return deslocamento <= tamanho && bytes <= tamanho - deslocamento;
+}
+
+int usuario_memoria_valida(u32 endereco, u32 tamanho)
+{
+    if (!tamanho) return 1;
+    if (codigo_mapeado &&
+        faixa_contem(USUARIO_CODIGO_BASE, codigo_mapeado, endereco, tamanho))
+        return 1;
+
+    for (int p = 0; p < pilhas_mapeadas; p++) {
+        u32 base = USUARIO_PILHA_BASE + (u32)p * USUARIO_PILHA_PASSO;
+        u32 bytes = USUARIO_PILHA_PAGINAS * TAMANHO_PAGINA;
+        if (faixa_contem(base, bytes, endereco, tamanho)) return 1;
+    }
+
+    for (int i = 0; i < USUARIO_HEAP_MAX_BLOCOS; i++) {
+        bloco_heap_t *b = &heap_blocos[i];
+        if (b->paginas && b->usado &&
+            faixa_contem(b->base, b->paginas * TAMANHO_PAGINA, endereco, tamanho))
+            return 1;
+    }
+    return 0;
+}
+
+int usuario_copiar_texto(char *destino, u32 origem, u32 capacidade)
+{
+    if (!destino || !capacidade) return -1;
+    u32 i = 0;
+    while (i + 1u < capacidade) {
+        if (!usuario_memoria_valida(origem + i, 1)) return -1;
+        char c = *(const char *)(origem + i);
+        destino[i] = c;
+        if (!c) return (int)i;
+        i++;
+    }
+    destino[i] = 0;
+    return (int)i;
+}
+
+static void heap_iniciar(void)
+{
+    memset(heap_blocos, 0, sizeof(heap_blocos));
+    heap_proximo = USUARIO_HEAP_BASE;
+    heap_iniciado = 1;
+}
+
+static int heap_mapear_bloco(bloco_heap_t *b)
+{
+    for (u32 i = 0; i < b->paginas; i++) {
+        u32 fisico = pmm_alocar_pagina();
+        if (!fisico) return 0;
+        if (!vmm_mapear_usuario(fisico, b->base + i * TAMANHO_PAGINA,
+                                VMM_ESCRITA)) {
+            pmm_liberar_pagina(fisico);
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static void heap_desmapear_bloco(bloco_heap_t *b)
+{
+    for (u32 i = 0; i < b->paginas; i++) {
+        u32 fisico = vmm_desmapear(b->base + i * TAMANHO_PAGINA);
+        if (fisico) pmm_liberar_pagina(fisico);
+    }
+}
+
+static void heap_juntar_livres(void)
+{
+    int mudou = 1;
+    while (mudou) {
+        mudou = 0;
+        for (int i = 0; i < USUARIO_HEAP_MAX_BLOCOS; i++) {
+            bloco_heap_t *a = &heap_blocos[i];
+            if (!a->paginas || a->usado) continue;
+            for (int j = 0; j < USUARIO_HEAP_MAX_BLOCOS; j++) {
+                bloco_heap_t *b = &heap_blocos[j];
+                if (i == j || !b->paginas || b->usado) continue;
+                if (a->base < b->base &&
+                    a->base + a->paginas * TAMANHO_PAGINA == b->base) {
+                    a->paginas += b->paginas;
+                    memset(b, 0, sizeof(*b));
+                    mudou = 1;
+                    break;
+                }
+            }
+            if (mudou) break;
+        }
+    }
+}
+
+void *usuario_heap_alocar(u32 bytes)
+{
+    if (!bytes) return 0;
+    if (!heap_iniciado) heap_iniciar();
+    if (bytes > USUARIO_HEAP_LIMITE - USUARIO_HEAP_BASE) return 0;
+    u32 paginas = (bytes + TAMANHO_PAGINA - 1u) / TAMANHO_PAGINA;
+
+    /* primeiro encaixe em um bloco livre; senao, avanca o topo do heap */
+    bloco_heap_t *b = 0;
+    for (int i = 0; i < USUARIO_HEAP_MAX_BLOCOS; i++) {
+        if (heap_blocos[i].paginas && !heap_blocos[i].usado &&
+            heap_blocos[i].paginas >= paginas) {
+            b = &heap_blocos[i];
+            break;
+        }
+    }
+    if (!b) {
+        for (int i = 0; i < USUARIO_HEAP_MAX_BLOCOS; i++) {
+            if (!heap_blocos[i].paginas) {
+                u32 base = heap_proximo;
+                u32 tamanho = paginas * TAMANHO_PAGINA;
+                if (base > USUARIO_HEAP_LIMITE ||
+                    tamanho > USUARIO_HEAP_LIMITE - base)
+                    return 0;
+                b = &heap_blocos[i];
+                b->base = base;
+                b->paginas = paginas;
+                heap_proximo += tamanho;
+                break;
+            }
+        }
+    }
+    if (!b) return 0;
+
+    /* divide um bloco livre maior para nao desperdicar memoria virtual */
+    if (b->paginas > paginas) {
+        for (int i = 0; i < USUARIO_HEAP_MAX_BLOCOS; i++) {
+            if (!heap_blocos[i].paginas) {
+                heap_blocos[i].base = b->base + paginas * TAMANHO_PAGINA;
+                heap_blocos[i].paginas = b->paginas - paginas;
+                b->paginas = paginas;
+                break;
+            }
+        }
+    }
+
+    b->usado = 1;
+    if (!heap_mapear_bloco(b)) {
+        heap_desmapear_bloco(b);
+        b->usado = 0;
+        return 0;
+    }
+    return (void *)b->base;
+}
+
+int usuario_heap_liberar(void *ponteiro)
+{
+    if (!ponteiro || !heap_iniciado) return -1;
+    u32 endereco = (u32)ponteiro;
+    for (int i = 0; i < USUARIO_HEAP_MAX_BLOCOS; i++) {
+        bloco_heap_t *b = &heap_blocos[i];
+        if (!b->paginas || !b->usado || b->base != endereco) continue;
+        heap_desmapear_bloco(b);
+        b->usado = 0;
+        heap_juntar_livres();
+        return 0;
+    }
+    return -1;
+}
 
 static void contexto_iniciar(contexto_usuario_t *c, u32 eip, u32 pilha_topo)
 {
@@ -53,47 +239,69 @@ static void contexto_iniciar(contexto_usuario_t *c, u32 eip, u32 pilha_topo)
 
 void usuario_iniciar(void)
 {
-    const u8 *origem = (const u8 *)USUARIO_SHELL_FISICO;
-    u32 tamanho = *(const u32 *)USUARIO_SHELL_TAM;
-    if (tamanho == 0 || tamanho > USUARIO_SHELL_RESERVA) {
-        /* shell separado nao foi encontrado na ISO; nada a fazer no minimo */
-        for (;;) { }
-    }
+    u32 endereco_imagem = bootinfo_shell_endereco();
+    u32 tamanho = bootinfo_shell_tamanho();
+    if (!endereco_imagem) endereco_imagem = BOOT_SHELL_ENDERECO;
+    if (!tamanho || tamanho > BOOT_SHELL_MAX)
+        falha_usuario("imagem shell.usr ausente ou grande demais");
+
+    const u8 *origem = (const u8 *)endereco_imagem;
 
     /* 1. mapeia a imagem (shell + servidor grafico) em paginas U/S.
-     * O binario plano nao inclui o .bss: mapeia a reserva inteira (64 KB),
+     * O binario plano nao inclui o .bss: mapeia a reserva inteira,
      * copiando o arquivo e zerando o resto. */
     u32 paginas = (tamanho + TAMANHO_PAGINA - 1) / TAMANHO_PAGINA;
-    u32 total_paginas = (USUARIO_SHELL_RESERVA + TAMANHO_PAGINA - 1) / TAMANHO_PAGINA;
+    u32 total_paginas = USUARIO_CODIGO_RESERVA / TAMANHO_PAGINA;
     for (u32 i = 0; i < total_paginas; i++) {
         u32 fisico = pmm_alocar_pagina();
-        if (!fisico) return;
+        if (!fisico) falha_usuario("sem memoria para a imagem");
         memset((void *)fisico, 0, TAMANHO_PAGINA);
         if (i < paginas) {
             u32 restante = tamanho - i * TAMANHO_PAGINA;
             u32 pedaco = restante > TAMANHO_PAGINA ? TAMANHO_PAGINA : restante;
             memcpy((void *)fisico, origem + i * TAMANHO_PAGINA, pedaco);
         }
-        vmm_mapear_usuario(fisico, USUARIO_CODIGO_BASE + i * TAMANHO_PAGINA, VMM_ESCRITA);
+        if (!vmm_mapear_usuario(fisico, USUARIO_CODIGO_BASE + i * TAMANHO_PAGINA,
+                                VMM_ESCRITA))
+            falha_usuario("falha ao mapear a imagem");
     }
+    codigo_mapeado = USUARIO_CODIGO_RESERVA;
 
     /* 2. mapeia uma pilha de usuario por processo */
     for (int p = 0; p < USUARIO_MAX_PROCESSOS; p++) {
-        for (u32 i = 0; i < USUARIO_PILHA_PAG; i++) {
+        for (u32 i = 0; i < USUARIO_PILHA_PAGINAS; i++) {
             u32 fisico = pmm_alocar_pagina();
-            if (!fisico) return;
+            if (!fisico) falha_usuario("sem memoria para a pilha");
             memset((void *)fisico, 0, TAMANHO_PAGINA);
-            vmm_mapear_usuario(fisico,
-                               USUARIO_PILHA_BASE + (u32)p * USUARIO_PILHA_PASSO +
-                               i * TAMANHO_PAGINA, VMM_ESCRITA);
+            if (!vmm_mapear_usuario(fisico,
+                                    USUARIO_PILHA_BASE +
+                                    (u32)p * USUARIO_PILHA_PASSO +
+                                    i * TAMANHO_PAGINA, VMM_ESCRITA))
+                falha_usuario("falha ao mapear a pilha");
         }
     }
+    pilhas_mapeadas = USUARIO_MAX_PROCESSOS;
 
-    /* 3. pontos de entrada: tabela .inicio no comeco da imagem */
-    const u32 *entradas = (const u32 *)USUARIO_CODIGO_BASE;
-    u32 limite = USUARIO_CODIGO_BASE + USUARIO_SHELL_RESERVA;
-    u32 eip_shell = entradas[0];
-    u32 eip_servidor = entradas[1];
+    heap_iniciar();
+
+    /* 3. cabecalho .inicio: magia, versao da ABI e pontos de entrada.
+     * Imagens antigas (sem magia) continuam aceitas pela tabela de 2 u32. */
+    const cabecalho_imagem_usuario_t *cabecalho =
+        (const cabecalho_imagem_usuario_t *)USUARIO_CODIGO_BASE;
+    u32 eip_shell;
+    u32 eip_servidor;
+    if (cabecalho->magia == MAILOS_IMAGEM_MAGIA) {
+        if (cabecalho->versao != MAILOS_ABI_VERSAO)
+            falha_usuario("imagem de usuario com ABI incompativel");
+        eip_shell = cabecalho->entrada_shell;
+        eip_servidor = cabecalho->entrada_servidor;
+    } else {
+        const u32 *entradas = (const u32 *)USUARIO_CODIGO_BASE;
+        eip_shell = entradas[0];
+        eip_servidor = entradas[1];
+    }
+
+    u32 limite = USUARIO_CODIGO_BASE + USUARIO_CODIGO_RESERVA;
     if (eip_shell < USUARIO_CODIGO_BASE || eip_shell >= limite)
         eip_shell = USUARIO_CODIGO_BASE;
     if (eip_servidor < USUARIO_CODIGO_BASE || eip_servidor >= limite)
@@ -101,11 +309,11 @@ void usuario_iniciar(void)
 
     total_processos = eip_servidor != eip_shell ? 2 : 1;
     contexto_iniciar(&contextos[0], eip_shell,
-                     USUARIO_PILHA_BASE + USUARIO_PILHA_PAG * TAMANHO_PAGINA);
+                     USUARIO_PILHA_BASE + USUARIO_PILHA_PAGINAS * TAMANHO_PAGINA);
     if (total_processos > 1)
         contexto_iniciar(&contextos[1], eip_servidor,
                          USUARIO_PILHA_BASE + USUARIO_PILHA_PASSO +
-                         USUARIO_PILHA_PAG * TAMANHO_PAGINA);
+                         USUARIO_PILHA_PAGINAS * TAMANHO_PAGINA);
     processo_atual = 0;
 
     /* 4. pilha de nucleo para o retorno ring3->ring0 (TSS esp0) */

@@ -1,0 +1,47 @@
+/* Mailos Beta v0.1 - implementacao do decodificador MIMG (.img)
+ *
+ * Sem dependencia do nucleo nem de syscalls: so interpreta o cabecalho
+ * compartilhado (mailos_abi.h) sobre um buffer que o aplicativo ja possui.
+ */
+#include "imagem.img"
+#include "mailos_abi.h"
+
+int imagem_abrir(const void *arquivo, unsigned int tamanho, imagem_t *saida)
+{
+    if (!arquivo || !saida || tamanho < sizeof(cabecalho_mimg_t)) return 0;
+
+    const unsigned char *bytes = (const unsigned char *)arquivo;
+    cabecalho_mimg_t cabecalho;
+    unsigned char *destino = (unsigned char *)&cabecalho;
+    for (unsigned int i = 0; i < sizeof(cabecalho); i++) destino[i] = bytes[i];
+
+    if (cabecalho.magia != MAILOS_MIMG_MAGIA ||
+        cabecalho.versao != MAILOS_MIMG_VERSAO)
+        return 0;
+    if (cabecalho.profundidade != 32 ||
+        cabecalho.formato != MAILOS_MIMG_XRGB8888)
+        return 0;
+    if (!cabecalho.largura || !cabecalho.altura) return 0;
+    if (cabecalho.passo < (unsigned int)cabecalho.largura * 4u) return 0;
+    if (cabecalho.altura > 0xFFFFFFFFu / cabecalho.passo) return 0;
+    if (cabecalho.tamanho < cabecalho.passo * cabecalho.altura) return 0;
+    if (cabecalho.tamanho > tamanho - sizeof(cabecalho)) return 0;
+
+    saida->largura = cabecalho.largura;
+    saida->altura = cabecalho.altura;
+    saida->passo = cabecalho.passo;
+    saida->profundidade = cabecalho.profundidade;
+    saida->pixels = bytes + sizeof(cabecalho);
+    saida->tamanho = cabecalho.tamanho;
+    return 1;
+}
+
+unsigned int imagem_pixel(const imagem_t *imagem, unsigned int x,
+                          unsigned int y)
+{
+    if (!imagem || !imagem->pixels) return 0;
+    if (x >= imagem->largura || y >= imagem->altura) return 0;
+    const unsigned char *p = imagem->pixels + y * imagem->passo + x * 4u;
+    return (unsigned int)p[0] | ((unsigned int)p[1] << 8) |
+           ((unsigned int)p[2] << 16);
+}

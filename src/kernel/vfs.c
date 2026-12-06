@@ -497,12 +497,6 @@ void vfs_sincronizar(void)
 /* Discos para o espaco de usuario: listar, formatar e instalar       */
 /* ------------------------------------------------------------------ */
 
-/* Enderecos onde o bootloader (estagio 2) deixou o sistema em memoria. */
-#define SISTEMA_NUCLEO_ENDERECO 0x00010000u
-#define SISTEMA_NUCLEO_INFO     0x00004FF4u /* tamanho gravado pelo estagio 2 */
-#define SISTEMA_SHELL_ENDERECO  0x00080000u
-#define SISTEMA_SHELL_INFO      0x00004FF8u /* tamanho gravado pelo estagio 2 */
-
 u32 vfs_total_discos(void)
 {
     return disco_total();
@@ -747,14 +741,18 @@ int vfs_instalar_sistema(const char *nome)
     if (strcmp(nome, disco_montado_global->nome) != 0) return -1;
 
     extern u8 __bss_end[];
-    u32 tamanho_nucleo = *(volatile u32 *)SISTEMA_NUCLEO_INFO;
+    u32 nucleo_endereco = bootinfo_nucleo_endereco();
+    u32 shell_endereco = bootinfo_shell_endereco();
+    if (!nucleo_endereco) nucleo_endereco = BOOT_NUCLEO_ENDERECO;
+    if (!shell_endereco) shell_endereco = BOOT_SHELL_ENDERECO;
+    u32 tamanho_nucleo = bootinfo_nucleo_tamanho();
     if (!tamanho_nucleo) {
         /* boot sem o tamanho gravado: usa tudo ate o fim do nucleo */
-        tamanho_nucleo = (u32)__bss_end - SISTEMA_NUCLEO_ENDERECO;
+        tamanho_nucleo = (u32)__bss_end - nucleo_endereco;
     }
-    u32 tamanho_shell = *(volatile u32 *)SISTEMA_SHELL_INFO;
-    if (!tamanho_nucleo || tamanho_nucleo > 0x00070000u) return -2;
-    if (!tamanho_shell || tamanho_shell > 0x00010000u) return -2;
+    u32 tamanho_shell = bootinfo_shell_tamanho();
+    if (!tamanho_nucleo || tamanho_nucleo > BOOT_NUCLEO_MAX) return -2;
+    if (!tamanho_shell || tamanho_shell > BOOT_SHELL_MAX) return -2;
 
     /* area de boot do disco (setor 0 + cabecalho + estagio 2 + nucleo + shell
      * nos blocos reservados): e isso que faz o disco.img iniciar sozinho */
@@ -765,8 +763,8 @@ int vfs_instalar_sistema(const char *nome)
     u32 tam_inicio = (u32)(disco_inicio_fim - disco_inicio);
     if (!ultra_instalar_boot(disco_inimin, tam_inimin,
                              disco_inicio, tam_inicio,
-                             (const u8 *)SISTEMA_NUCLEO_ENDERECO, tamanho_nucleo,
-                             (const u8 *)SISTEMA_SHELL_ENDERECO, tamanho_shell)) {
+                             (const u8 *)nucleo_endereco, tamanho_nucleo,
+                             (const u8 *)shell_endereco, tamanho_shell)) {
         return -2;
     }
 
@@ -788,9 +786,9 @@ int vfs_instalar_sistema(const char *nome)
     if (vfs_existe("/atualização/ULTIMA.TXT")) vfs_remover("/atualização/ULTIMA.TXT");
 
     if (!instalar_arquivo("/nucleo/mailos.krn",
-                          (const u8 *)SISTEMA_NUCLEO_ENDERECO, tamanho_nucleo)) return -2;
+                          (const u8 *)nucleo_endereco, tamanho_nucleo)) return -2;
     if (!instalar_arquivo("/usr/shell.usr",
-                          (const u8 *)SISTEMA_SHELL_ENDERECO, tamanho_shell)) return -2;
+                          (const u8 *)shell_endereco, tamanho_shell)) return -2;
     if (!instalar_arquivo("/disco/inimin.disk",
                           disco_inimin, tam_inimin)) return -2;
     if (!instalar_arquivo("/disco/inicio.disk",
@@ -827,8 +825,8 @@ int vfs_instalar_sistema(const char *nome)
     strcpy(caminho_pacote, "/atualização/");
     strcat(caminho_pacote, nome_pacote);
     if (!instalar_pacote(caminho_pacote,
-                         (const u8 *)SISTEMA_NUCLEO_ENDERECO, tamanho_nucleo,
-                         (const u8 *)SISTEMA_SHELL_ENDERECO, tamanho_shell)) return -2;
+                         (const u8 *)nucleo_endereco, tamanho_nucleo,
+                         (const u8 *)shell_endereco, tamanho_shell)) return -2;
 
     vfs_sincronizar();
     return 0;

@@ -3,9 +3,10 @@
 #define MAILOS_DISCO_H
 
 #include "tipos.h"
+#include "mailos_abi.h"
 
 #define TAMANHO_SETOR 512
-#define MAX_DISPOSITIVOS_BLOCO 8
+#define MAX_DISPOSITIVOS_BLOCO MAILOS_MAX_DISCOS
 
 typedef struct dispositivo_bloco dispositivo_bloco_t;
 
@@ -21,20 +22,7 @@ struct dispositivo_bloco {
     void *privado;
 };
 
-/* Informacoes de um disco expostas ao espaco de usuario via syscall.
- * O layout deve ser identico ao espelho em src/userspace/shell.c. */
-typedef struct {
-    char nome[16];
-    char modelo[48];
-    u32 setores;
-    u32 tamanho_setor;
-    int presente;
-    int somente_leitura;
-    int ultra;   /* 1 se o disco ja tem um UltraFS valido */
-    int montado; /* 1 se e o disco Ultra montado neste momento */
-    int instalado; /* 1 se o disco inicia o sistema (boot de disco gravado) */
-} info_disco_t;
-
+/* info_disco_t e compartilhada com o espaco de usuario (mailos_abi.h). */
 void disco_iniciar(void);
 int  disco_registrar(dispositivo_bloco_t *dispositivo);
 u32  disco_total(void);

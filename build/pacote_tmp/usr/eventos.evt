@@ -11,48 +11,10 @@
 #ifndef MAILOS_EVENTOS_USUARIO_H
 #define MAILOS_EVENTOS_USUARIO_H
 
-/* tipos de evento (espelham src/include/eventos.h) */
-#define EVENTO_TECLA_BAIXO  1
-#define EVENTO_TECLA_CIMA   2
-#define EVENTO_MOUSE_MOVER  3
-#define EVENTO_MOUSE_BOTAO  4
+#include "mailos_abi.h"
 
-/* modificadores do teclado */
-#define EVENTO_MOD_SHIFT  (1u << 0)
-#define EVENTO_MOD_CTRL   (1u << 1)
-#define EVENTO_MOD_ALT    (1u << 2)
-#define EVENTO_MOD_CAPS   (1u << 3)
-
-/* botoes do mouse */
-#define EVENTO_BOTAO_ESQ  (1u << 0)
-#define EVENTO_BOTAO_DIR  (1u << 1)
-#define EVENTO_BOTAO_MEIO (1u << 2)
-
-/* codigos das teclas especiais */
-#define EVENTO_CODIGO_ACIMA  0x148
-#define EVENTO_CODIGO_ABAIXO 0x150
-#define EVENTO_CODIGO_ESQ    0x14B
-#define EVENTO_CODIGO_DIR    0x14D
-#define EVENTO_CODIGO_HOME   0x147
-#define EVENTO_CODIGO_FIM    0x14F
-#define EVENTO_CODIGO_DEL    0x153
-
-/* Um evento de entrada (layout identico ao do nucleo). */
-typedef struct {
-    unsigned int tipo;          /* EVENTO_... */
-    unsigned int codigo;        /* scancode da tecla ou botoes que mudaram */
-    int caractere;              /* ASCII traduzido (teclado); 0 se nao houver */
-    int x;                      /* mouse: posicao absoluta na tela */
-    int y;
-    int dx;                     /* mouse: deslocamento desde o evento anterior */
-    int dy;
-    unsigned int modificadores; /* EVENTO_MOD_... */
-    unsigned int botoes;        /* EVENTO_BOTAO_... pressionados */
-    unsigned int ticks;         /* instante do evento (timer do nucleo) */
-} evento_t;
-
-/* o layout precisa bater com evento_entrada_t do nucleo (40 bytes) */
-_Static_assert(sizeof(evento_t) == 40, "layout de evento_t mudou");
+/* evento_t e exatamente o evento_entrada_t do nucleo (mailos_abi.h). */
+typedef evento_entrada_t evento_t;
 
 /* Le um evento. Retorno: 1 = evento lido, 0 = fila vazia, -1 = erro. */
 int evento_ler(evento_t *saida);

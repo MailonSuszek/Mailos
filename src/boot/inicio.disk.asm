@@ -11,13 +11,15 @@
 [ORG 0x8000]
 
 KERNEL_LOAD_SEG   equ 0x1000       ; 0x10000 fisico
-KERNEL_INFO       equ 0x4FF4       ; tamanho do nucleo carregado (para o comando instalar)
+KERNEL_INFO       equ 0x4FF4       ; legado: tamanho do nucleo carregado
 MEM_MAP           equ 0x5000       ; magia + quantidade + entradas E820
-SHELL_INFO        equ 0x4FF8       ; tamanho do shell de usuario carregado
-ORIGEM_BOOT       equ 0x4FEC       ; 1=iniciado pela ISO, 2=iniciado pelo disco
+SHELL_INFO        equ 0x4FF8       ; legado: tamanho do shell carregado
+ORIGEM_BOOT       equ 0x4FEC       ; legado: 1=ISO, 2=disco
 SHELL_LOAD_SEG    equ 0x8000       ; 0x00080000 fisico (fora do nucleo)
-SHELL_LOAD        equ 0x00080000
 VIDEO_INFO        equ 0x6000       ; informacoes VBE
+BOOT_INFO         equ 0x4F00       ; manifesto bootloader -> nucleo (bootinfo.h)
+INFO_BOOT_MAGIA   equ 0x544F4F42   ; "BOOT" (manifesto bootinfo.h)
+BOOT_VERSAO       equ 2           ; 2 = manifesto com campos da imagem
 BOOT_STACK        equ 0x7000
 
 BUF               equ 0x9000       ; buffer de 1 setor (cabecalho de boot)
@@ -47,6 +49,7 @@ inicio:
     call carregar_nucleo
     call carregar_shell
     call configurar_video
+    call publicar_info_boot
     call entrar_protegido
 
 .halt:
@@ -226,6 +229,30 @@ carregar_shell:
     jmp .ler_setor
 .ok:
 .fim:
+    ret
+
+; ---------------------------------------------------------------------------
+; Manifesto em 0x4F00 consumido por bootinfo.c (offsets fixos):
+;   +0 magia +4 versao +8 origem +12 nucleo_endereco +16 nucleo_tamanho
+;   +20 shell_endereco +24 shell_tamanho +28 mapa_memoria +32 video
+;   +36 imagem_endereco +40 imagem_tamanho (versao 2; 0 = sem logo)
+; Os valores legados em 0x4FEC/0x4FF4/0x4FF8 continuam sendo gravados para
+; um nucleo antigo conseguir iniciar por este mesmo bootloader.
+; ---------------------------------------------------------------------------
+publicar_info_boot:
+    mov dword [BOOT_INFO + 0], INFO_BOOT_MAGIA
+    mov dword [BOOT_INFO + 4], BOOT_VERSAO
+    mov dword [BOOT_INFO + 8], 2              ; iniciado pelo disco
+    mov dword [BOOT_INFO + 12], 0x00010000
+    mov eax, [KERNEL_INFO]
+    mov [BOOT_INFO + 16], eax
+    mov dword [BOOT_INFO + 20], 0x00080000
+    mov eax, [SHELL_INFO]
+    mov [BOOT_INFO + 24], eax
+    mov dword [BOOT_INFO + 28], MEM_MAP
+    mov dword [BOOT_INFO + 32], VIDEO_INFO
+    mov dword [BOOT_INFO + 36], 0     ; boot por disco nao carrega a logo
+    mov dword [BOOT_INFO + 40], 0
     ret
 
 ; ---------------------------------------------------------------------------
