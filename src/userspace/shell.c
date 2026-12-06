@@ -428,7 +428,7 @@ static void comando_atualizar(void)
     print("Atualizacao instalada. Reinicie manualmente quando quiser para usar a nova versao.\n");
 }
 
-static void comando_sobre(void)
+static void comando_sobre(int origem_iso)
 {
     info_sistema_t info;
     info.versao[0] = 0;
@@ -436,15 +436,18 @@ static void comando_sobre(void)
     info.ultima_atualizacao[0] = 0;
     syscall(SYS_SOBRE, (u32)&info, 0, 0);
 
-    print("Mailos - sistema operacional independente para x86 (32 bits)\n");
-    print("Nucleo proprio, shell em espaco de usuario (ring 3) e UltraFS.\n\n");
-    print("Versao: ");
+    print("Mailos Beta - sistema operacional x86 (32 bits)\n");
+    print("Sistema de arquivos: Ultra\n");
+    print("Versão: ");
     print(info.versao[0] ? info.versao : "desconhecida");
-    print("\nConstrucao: ");
+    print("\nConstrução: ");
     print(info.construcao[0] ? info.construcao : "desconhecida");
-    print("\nUltima atualizacao: ");
-    if (info.ultima_atualizacao[0]) print(info.ultima_atualizacao);
-    else print("nunca recebeu atualização");
+    /* a ISO nunca recebe atualizacao: a linha so aparece no sistema do disco */
+    if (!origem_iso) {
+        print("\nÚltima atualização: ");
+        if (info.ultima_atualizacao[0]) print(info.ultima_atualizacao);
+        else print("nunca recebeu atualização");
+    }
     print("\n");
 }
 
@@ -499,7 +502,7 @@ void _start(void)
         } else if (!origem_iso && texto_igual(palavra1, "atualizar")) {
             comando_atualizar();
         } else if (texto_igual(palavra1, "sobre")) {
-            comando_sobre();
+            comando_sobre(origem_iso);
         } else if (texto_igual(palavra1, "ajuda")) {
             comando_ajuda(!origem_iso);
         } else {

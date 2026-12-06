@@ -1,7 +1,7 @@
 ; ============================================================================
 ; Mailos Beta v0.1 - Bootloader estagio 1 (512 bytes, El Torito SEM emulacao)
 ; Arquivo de boot no-emulation: o BIOS carrega apenas este setor em 0x7C00.
-; Le o estagio 2 (arquivo separado /ISO/INICIO.ISO) direto do CD-ROM
+; Le o estagio 2 (arquivo separado /INICIO/ISO/INICIO.ISO) direto do CD-ROM
 ; (ISO9660, int 0x13 AH=0x42, setores de 2048) para 0x00008000 e salta.
 ; ============================================================================
 [BITS 16]
@@ -29,11 +29,14 @@ inicio:
     jc .erro
     mov eax, [CD_BUF + 156 + 2]      ; LBA diretorio raiz
     mov ecx, [CD_BUF + 156 + 10]     ; tamanho diretorio raiz
+    mov esi, nome_inicio
+    call iso9660_buscar              ; -> /INICIO
+    jc .erro
     mov esi, nome_boot
-    call iso9660_buscar              ; -> /ISO
+    call iso9660_buscar              ; -> /INICIO/ISO
     jc .erro
     mov esi, nome_estagio2
-    call iso9660_buscar              ; -> /ISO/INICIO.ISO (eax=LBA ecx=len)
+    call iso9660_buscar              ; -> /INICIO/ISO/INICIO.ISO (eax=LBA ecx=len)
     jc .erro
 
     ; setores = (ecx+2047)/2048 ; dest 0x8000 (seg 0x0800)
@@ -177,6 +180,7 @@ dap_buf_seg dw 0
 dap_lba     dd 0
     dd 0
 
+nome_inicio   db "INICIO", 0
 nome_boot     db "ISO", 0
 nome_estagio2 db "INICIO.ISO", 0
 

@@ -705,11 +705,11 @@ static int instalar_pacote(const char *caminho, const u8 *nucleo, u32 tam_nucleo
         tar_adicionar(fd, "usr/shell.usr", shell, tam_shell) &&
         tar_adicionar(fd, "atualização/gere.atua", gere_atua,
                       (u32)(gere_atua_fim - gere_atua)) &&
-        tar_adicionar(fd, "fontes/mailos-12x24.fnt", fonte_mailos_12x24,
+        tar_adicionar(fd, "usr/mailos-12x24.fnt", fonte_mailos_12x24,
                       256u * 24u * 2u) &&
-        tar_adicionar(fd, "disco/inimin.disk", disco_inimin,
+        tar_adicionar(fd, "inicio/disco/inimin.disk", disco_inimin,
                       (u32)(disco_inimin_fim - disco_inimin)) &&
-        tar_adicionar(fd, "disco/inicio.disk", disco_inicio,
+        tar_adicionar(fd, "inicio/disco/inicio.disk", disco_inicio,
                       (u32)(disco_inicio_fim - disco_inicio));
     if (ok) {
         u8 zeros[1024];
@@ -965,9 +965,15 @@ static const char *destino_do_pacote(const char *nome)
     if (strcmp(nome, "nucleo/mailos.krn") == 0) return "/nucleo/mailos.krn";
     if (strcmp(nome, "usr/shell.usr") == 0) return "/usr/shell.usr";
     if (strcmp(nome, "atualização/gere.atua") == 0) return "/atualização/gere.atua";
-    if (strcmp(nome, "fontes/mailos-12x24.fnt") == 0) return "/fontes/mailos-12x24.fnt";
-    if (strcmp(nome, "disco/inimin.disk") == 0) return "/disco/inimin.disk";
-    if (strcmp(nome, "disco/inicio.disk") == 0) return "/disco/inicio.disk";
+    /* o pacote usa o layout novo (fonte em usr/, boot em inicio/disco/), mas o
+     * destino no disco continua o do instalar: a estrutura do disco nao muda.
+     * Os nomes antigos seguem aceitos para os pacotes ja publicados. */
+    if (strcmp(nome, "usr/mailos-12x24.fnt") == 0 ||
+        strcmp(nome, "fontes/mailos-12x24.fnt") == 0) return "/fontes/mailos-12x24.fnt";
+    if (strcmp(nome, "inicio/disco/inimin.disk") == 0 ||
+        strcmp(nome, "disco/inimin.disk") == 0) return "/disco/inimin.disk";
+    if (strcmp(nome, "inicio/disco/inicio.disk") == 0 ||
+        strcmp(nome, "disco/inicio.disk") == 0) return "/disco/inicio.disk";
     return NULL; /* manifesto.txt e desconhecidos: nao sao copiados */
 }
 
@@ -981,11 +987,13 @@ static int pacote_entrada_boot(const char *nome, u32 tamanho, int *qual)
 {
     /* qual: 1=inimin.disk 2=inicio.disk 3=mailos.krn 4=shell.usr; 0=outra */
     *qual = 0;
-    if (strcmp(nome, "disco/inimin.disk") == 0) {
+    if (strcmp(nome, "inicio/disco/inimin.disk") == 0 ||
+        strcmp(nome, "disco/inimin.disk") == 0) {
         if (tamanho != TAMANHO_SETOR) return 0;
         *qual = 1; return PACOTE_VIU_INIMIN;
     }
-    if (strcmp(nome, "disco/inicio.disk") == 0) {
+    if (strcmp(nome, "inicio/disco/inicio.disk") == 0 ||
+        strcmp(nome, "disco/inicio.disk") == 0) {
         if (tamanho == 0 || tamanho > ULTRA_BOOT_ESTAGIO2_SETORES * TAMANHO_SETOR) return 0;
         *qual = 2; return PACOTE_VIU_INICIO;
     }
@@ -1024,7 +1032,9 @@ int vfs_aplicar_pacote(const char *nome)
         int qual;
         int mascara = pacote_entrada_boot(entrada.nome, entrada.tamanho, &qual);
         int eh_boot =
+            strcmp(entrada.nome, "inicio/disco/inimin.disk") == 0 ||
             strcmp(entrada.nome, "disco/inimin.disk") == 0 ||
+            strcmp(entrada.nome, "inicio/disco/inicio.disk") == 0 ||
             strcmp(entrada.nome, "disco/inicio.disk") == 0 ||
             strcmp(entrada.nome, "nucleo/mailos.krn") == 0 ||
             strcmp(entrada.nome, "usr/shell.usr") == 0;

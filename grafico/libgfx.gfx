@@ -1,0 +1,85 @@
+/* Mailos Beta v0.1 - libgfx: implementacao da biblioteca grafica
+ *
+ * Independente do kernel: so desenha no buffer de memoria recebido.
+ * A API fica em gfx.gfx; o compilar.sh gera usr/libgfx.gfx na ISO.
+ */
+#include "gfx.gfx"
+
+static int gfx_dentro(const gfx_buffer_t *b, int x, int y)
+{
+    return b && b->pixels && x >= 0 && y >= 0 && x < b->largura && y < b->altura;
+}
+
+void gfx_iniciar(gfx_buffer_t *b, unsigned int *pixels, int largura, int altura)
+{
+    if (!b) return;
+    b->pixels = pixels;
+    b->largura = largura;
+    b->altura = altura;
+}
+
+void gfx_limpar(gfx_buffer_t *b, gfx_cor_t cor)
+{
+    if (!b || !b->pixels) return;
+    for (int i = 0; i < b->largura * b->altura; i++)
+        b->pixels[i] = cor;
+}
+
+void gfx_ponto(gfx_buffer_t *b, int x, int y, gfx_cor_t cor)
+{
+    if (!gfx_dentro(b, x, y)) return;
+    b->pixels[y * b->largura + x] = cor;
+}
+
+void gfx_linha(gfx_buffer_t *b, int x0, int y0, int x1, int y1, gfx_cor_t cor)
+{
+    int dx = x1 - x0;
+    int dy = y1 - y0;
+    int passo_x = dx >= 0 ? 1 : -1;
+    int passo_y = dy >= 0 ? 1 : -1;
+    if (dx < 0) dx = -dx;
+    if (dy < 0) dy = -dy;
+    int erro = dx - dy;
+    for (;;) {
+        gfx_ponto(b, x0, y0, cor);
+        if (x0 == x1 && y0 == y1) break;
+        int dobro = 2 * erro;
+        if (dobro > -dy) {
+            erro -= dy;
+            x0 += passo_x;
+        }
+        if (dobro < dx) {
+            erro += dx;
+            y0 += passo_y;
+        }
+    }
+}
+
+void gfx_retangulo(gfx_buffer_t *b, int x, int y, int largura, int altura,
+                   gfx_cor_t cor)
+{
+    if (largura <= 0 || altura <= 0) return;
+    gfx_linha(b, x, y, x + largura - 1, y, cor);
+    gfx_linha(b, x, y + altura - 1, x + largura - 1, y + altura - 1, cor);
+    gfx_linha(b, x, y, x, y + altura - 1, cor);
+    gfx_linha(b, x + largura - 1, y, x + largura - 1, y + altura - 1, cor);
+}
+
+void gfx_retangulo_preenchido(gfx_buffer_t *b, int x, int y, int largura,
+                             int altura, gfx_cor_t cor)
+{
+    for (int linha = 0; linha < altura; linha++)
+        for (int coluna = 0; coluna < largura; coluna++)
+            gfx_ponto(b, x + coluna, y + linha, cor);
+}
+
+void gfx_circulo(gfx_buffer_t *b, int centro_x, int centro_y, int raio,
+                 gfx_cor_t cor)
+{
+    if (raio < 0) return;
+    int raio2 = raio * raio;
+    for (int dy = -raio; dy <= raio; dy++)
+        for (int dx = -raio; dx <= raio; dx++)
+            if (dx * dx + dy * dy <= raio2)
+                gfx_ponto(b, centro_x + dx, centro_y + dy, cor);
+}

@@ -1,4 +1,4 @@
-# Mailos Beta v0.1 — Construção 0.9.2026
+# Mailos Beta v0.1 — Construção 0.10.2026
 
 Sistema operacional experimental escrito do zero para **x86 de 32 bits**, com
 bootloader próprio, kernel monolítico, sistema de arquivos **UltraFS**, pilha
@@ -26,8 +26,9 @@ arquivos, as mensagens e a interface estão em português.
 | Arquivos | VFS + UltraFS com inodes, diretórios e dispositivos em `/dev` |
 | Discos | ATA PIO, SATA AHCI e NVMe por polling/DMA |
 | Rede | Intel e1000, ARP, IPv4, ICMP, UDP e TCP |
-| Atualização | Pacote `0_9_2026_<letra>.auto` a cada compilação; `atualizar` baixa dos Releases do GitHub e aplica só no sistema do disco (a ISO leva a pasta `atualização/` vazia) |
+| Atualização | Pacote `0_10_2026_<letra>.auto` a cada compilação; `atualizar` baixa dos Releases do GitHub e aplica só no sistema do disco (a ISO leva a pasta `atualização/` vazia) |
 | Entrada | Teclado e mouse PS/2, serial e framebuffer VBE |
+| Gráficos | Framebuffer VBE no kernel + `libgfx`: biblioteca de espaço de usuário (`.gfx`) que desenha em um buffer de memória, independente do kernel |
 | USB | Detecção e inicialização de UHCI, OHCI, EHCI e xHCI |
 | Energia | ACPI com fallback para os métodos do QEMU |
 
@@ -101,7 +102,7 @@ Formatar é uma ação explícita no shell de usuário: `formatar disco <nome>`.
 ## Fluxo de inicialização
 
 1. Pela ISO (El Torito sem emulação), o BIOS carrega o `inimin.iso` em `0x7C00`.
-2. `estagio1.asm` lê o `inicio.iso` do CD-ROM (ISO9660: `/ISO/INICIO.ISO`)
+2. `estagio1.asm` lê o `inicio.iso` do CD-ROM (ISO9660: `/INICIO/ISO/INICIO.ISO`)
    para `0x8000` e salta para ele.
 3. O estágio 2 (`estagio2.asm`):
    - obtém o mapa de memória E820 (ou E801/88h como fallback);
@@ -256,9 +257,10 @@ Drivers registrados:
 - Se a magia for inválida, o disco fica sem montagem (vazio/sem Ultra) até o
   usuário executar `formatar disco <nome>` no shell; a formatação cria apenas
   superbloco, bitmap, inodes e a raiz — nenhum arquivo.
-- O comando `instalar` grava **a mesma estrutura de pastas da ISO** no disco
-  (`nucleo/`, `usr/`, `fontes/`, `disco/`, `docs/` — a pasta `iso/` do boot do
-  CD fica só na ISO, não vai para o disco) e a área de boot (setor 0 com assinatura `AA55`,
+- O comando `instalar` grava no disco a estrutura de pastas do sistema
+  instalado (`nucleo/`, `usr/`, `fontes/`, `disco/`, `docs/` e `atualização/`
+  — a pasta de boot do CD, `inicio/iso/`, fica só na ISO, não vai para o
+  disco) e a área de boot (setor 0 com assinatura `AA55`,
   cabeçalho `MBOT` e imagens nos blocos reservados) — depois disso o disco
   inicia sozinho, sem a ISO. Um disco apenas formatado não tem `AA55` e não
   inicia: é preciso executar `instalar`. As imagens de núcleo/shell usadas
@@ -422,6 +424,36 @@ controladoras e das portas fica no registro interno do kernel.
 
 ---
 
+## Biblioteca gráfica (libgfx)
+
+Biblioteca gráfica **independente do kernel**, com o código-fonte em
+`grafico/` e arquivos na extensão `.gfx`:
+
+- `grafico/gfx.gfx` — a API (tipos e funções);
+- `grafico/libgfx.gfx` — a implementação.
+
+Ela desenha somente em um **buffer de memória** fornecido pelo chamador:
+pixels de 32 bpp no formato `0x00RRGGBB` (o mesmo do framebuffer VBE), sem
+chamadas de sistema, sem alocação e sem depender de nenhum arquivo do
+núcleo. Pode ser ligada tanto em programas de usuário (ring 3) quanto no
+núcleo.
+
+```c
+gfx_buffer_t tela;
+unsigned int pixels[640 * 480];
+gfx_iniciar(&tela, pixels, 640, 480);
+gfx_limpar(&tela, GFX_RGB(0, 0, 0));
+gfx_retangulo_preenchido(&tela, 10, 10, 100, 50, GFX_RGB(255, 0, 0));
+gfx_circulo(&tela, 320, 240, 80, GFX_RGB(0, 255, 0));
+gfx_linha(&tela, 0, 0, 639, 479, GFX_RGB(0, 0, 255));
+```
+
+Na ISO a biblioteca vai em `usr/`: `usr/gfx.gfx` (a API) e `usr/libgfx.gfx`
+(a biblioteca compilada, um arquivo `ar`). O `compilar.sh` também coloca a
+fonte `mailos-12x24.fnt` em `usr/` (a pasta `fontes/` não existe mais na ISO).
+
+---
+
 ## Daemons e biblioteca C
 
 Daemons de kernel:
@@ -477,12 +509,11 @@ Digite s e aperte Enter para confirmar, ou Enter para cancelar: s
 Sistema instalado no disco ata0m.
 
 Mailos:/> sobre
-Mailos - sistema operacional independente para x86 (32 bits)
-Nucleo proprio, shell em espaco de usuario (ring 3) e UltraFS.
-
-Versao: 0.1
-Construcao: 0.9.2026
-Ultima atualizacao: nunca recebeu atualização
+Mailos Beta - sistema operacional x86 (32 bits)
+Sistema de arquivos: Ultra
+Versão: 0.1
+Construção: 0.10.2026
+Última atualização: nunca recebeu atualização
 ```
 
 ```text
@@ -520,9 +551,11 @@ qemu-system-i386 -m 256M -boot c \
   para cancelar), baixa o escolhido para `/atualização`, substitui os
   arquivos e a área de boot e pergunta se reinicia na hora (`s`) ou depois
   (Enter) — ver "Atualização" abaixo.
-- `sobre` — mostra a versão do sistema e a última atualização aplicada
-  (registrada em `/atualização/ULTIMA.TXT` no disco); sem nenhuma, mostra
-  "nunca recebeu atualização".
+- `sobre` — mostra o nome do sistema, o sistema de arquivos, a versão e a
+  construção; no sistema do disco mostra também a última atualização aplicada
+  (registrada em `/atualização/ULTIMA.TXT`), ou "nunca recebeu atualização"
+  se não houver nenhuma. Iniciado pela ISO, a linha da última atualização
+  não aparece (a ISO nunca é atualizada).
 - `ajuda` — lista estes comandos.
 
 ---
@@ -533,7 +566,7 @@ A pasta **`atualização/`** aparece no projeto, na ISO e no disco:
 
 - **No projeto** (`Mailos/Desenvolvimento/atualização/`): `gerenciador.c`
   (código-fonte do gerenciador), `contador.txt` (conta as compilações) e os
-  pacotes gerados (`0_9_2026_a.auto`, `0_9_2026_b.auto`, ...);
+  pacotes gerados (`0_10_2026_a.auto`, `0_10_2026_b.auto`, ...);
 - **Na ISO** (`atualização/`): o pacote da compilação atual, apenas como
   distribuição (o boot pela ISO não aplica atualização);
 - **No disco Ultra**, na pasta `/atualização/`: o `gere.atua` e o pacote
@@ -549,7 +582,7 @@ apenas como estrutura para passar ao disco; os pacotes são baixados do
 GitHub para a pasta do sistema instalado, e a atualização em si é aplicada
 pelo sistema iniciado do disco.
 
-Cada compilação gera um pacote novo `0_9_2026_<letra>.auto` — a letra vem
+Cada compilação gera um pacote novo `0_10_2026_<letra>.auto` — a letra vem
 do contador (`a`, `b`, `c`, ..., `z`, `aa`, ...) e avança sempre dentro da
 mesma construção, então nunca sobrescreve o pacote da compilação anterior
 no projeto. **Quando a construção muda** (a base do nome em `compilar.sh`),
@@ -563,11 +596,17 @@ o sistema:
 manifesto.txt                     nome/versão/data e lista do conteúdo
 nucleo/mailos.krn                 núcleo novo
 usr/shell.usr                     shell novo
-atualização/gere.atua       o próprio gerenciador
-fontes/mailos-12x24.fnt           fonte do vídeo
-disco/inimin.disk                 boot de disco
-disco/inicio.disk                 estágio 2 de disco
+usr/mailos-12x24.fnt              fonte do vídeo
+atualização/gere.atua              o próprio gerenciador
+inicio/disco/inimin.disk          boot de disco
+inicio/disco/inicio.disk          estágio 2 de disco
 ```
+
+O pacote segue o layout novo da ISO (`usr/` e `inicio/disco/`), mas os
+destinos no disco continuam os mesmos do `instalar` (`/fontes` e `/disco`):
+aplicar uma atualização não muda a estrutura do disco. Os nomes antigos
+(`fontes/...`, `disco/...`) também são aceitos, para os pacotes já
+publicados continuarem instaláveis.
 
 O primeiro comando do gerenciador é o **`atualizar`** no prompt. Como
 esta construção ainda não tem `exec` de programas de usuário, o binário
@@ -579,10 +618,10 @@ GitHub (`github.c`) e de aplicação (`vfs_aplicar_pacote`). O fluxo é:
 Mailos:/> atualizar
 Buscando atualizacoes no GitHub (MailonSuszek/Mailos)...
 Pacotes de atualizacao disponiveis (GitHub Releases):
-1 - 0_9_2026_c.auto (143360 bytes)
+1 - 0_10_2026_c.auto (143360 bytes)
 Qual pacote deseja instalar? (numero + Enter, ou Enter para cancelar): 1
-Baixando 0_9_2026_c.auto ...
-Instalando 0_9_2026_c.auto ...
+Baixando 0_10_2026_c.auto ...
+Instalando 0_10_2026_c.auto ...
 Pacote instalado com sucesso.
 Reiniciar agora? Digite s e aperte Enter para reiniciar, ou Enter para sair sem reiniciar:
 ```
@@ -691,9 +730,10 @@ comando de shell para USB).
 ```text
 Mailos/Desenvolvimento/
 ├── compilar.sh              # build, ISO, disco e QEMU
-├── atualização/             # gerenciador.c, contador.txt, construcao.txt e pacotes 0_9_2026_<letra>.auto
+├── atualização/             # gerenciador.c, contador.txt, construcao.txt e pacotes 0_10_2026_<letra>.auto
 ├── .vscode/tasks.json       # tarefas do VS Code (Ctrl+Shift+B)
 ├── disco.img                # disco de 16 MB (criado vazio se não existir; o build nunca o apaga)
+├── grafico/                 # libgfx: gfx.gfx (API) e libgfx.gfx (implementação), extensão .gfx
 ├── src/
 │   ├── boot/
 │   │   ├── estagio1.asm     # setor de boot do CD (inimin.iso, 512 bytes)
@@ -739,7 +779,7 @@ Mailos/Desenvolvimento/
 │   └── userspace/
 │       ├── shell.c          # shell de usuário ring 3 (/usr/shell.usr na ISO)
 │       └── shell.ld         # linker do shell (base 0x40000000)
-└── build/                   # artefatos gerados (ISO, .krn, .usr, *.disk, objetos)
+└── build/                   # artefatos gerados (ISO, .krn, .usr, *.disk, *.gfx, objetos)
 ```
 
 ---
@@ -779,6 +819,6 @@ Mailos/Desenvolvimento/
 
 ---
 
-**Mailos Beta v0.1 — Construção 0.9.2026**
+**Mailos Beta v0.1 — Construção 0.10.2026**
 
 Sistema operacional independente para x86 de 32 bits.

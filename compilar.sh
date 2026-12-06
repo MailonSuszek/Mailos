@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================================
-# Mailos Beta v0.1 - Construcao 0.9.2026
+# Mailos Beta v0.1 - Construcao 0.10.2026
 # Compila o nucleo, cria a imagem de disquete, gera a ISO com genisoimage e
 # executa o QEMU com a ISO.
 #
@@ -28,7 +28,7 @@ for arg in "$@"; do
     esac
 done
 
-for ferramenta in gcc ld nasm objcopy genisoimage qemu-system-i386 tar; do
+for ferramenta in gcc ld nasm objcopy genisoimage qemu-system-i386 tar ar; do
     if ! command -v "$ferramenta" >/dev/null 2>&1; then
         echo "ERRO: ferramenta '$ferramenta' nao encontrada." >&2
         echo "Instale com: sudo apt install build-essential nasm genisoimage qemu-system-x86" >&2
@@ -37,14 +37,14 @@ for ferramenta in gcc ld nasm objcopy genisoimage qemu-system-i386 tar; do
 done
 
 echo "=============================================================="
-echo " Mailos Beta v0.1 - Construcao 0.9.2026"
+echo " Mailos Beta v0.1 - Construcao 0.10.2026"
 echo "=============================================================="
 
 rm -rf build/obj build/iso build/pacote_tmp
-mkdir -p build/obj build/iso/iso build/iso/nucleo build/iso/usr build/iso/docs build/iso/disco
+mkdir -p build/obj build/iso/inicio/iso build/iso/inicio/disco build/iso/nucleo build/iso/usr build/iso/docs
 
 # --- pacote de atualizacao: a letra do sufixo avanca a cada compilacao ---
-# 0_9_2026_a.auto, 0_9_2026_a.auto, ..., 0_9_2026_a.auto, 0_9_2026_a.auto...
+# 0_10_2026_a.auto, 0_10_2026_a.auto, ..., 0_10_2026_a.auto, 0_10_2026_a.auto...
 # O contador fica em atualização/contador.txt (pasta do projeto); cada
 # compilacao gera um pacote novo la e, via o comando "instalar" dentro do
 # Mailos, tambem no disco Ultra. A iso carrega o pacote apenas como
@@ -53,7 +53,7 @@ mkdir -p build/obj build/iso/iso build/iso/nucleo build/iso/usr build/iso/docs b
 # o ultimo valor usado fica em atualização/construcao.txt e, se for outro,
 # o contador e zerado automaticamente.
 mkdir -p "atualização"
-CONSTRUCAO_PACOTE="0_9_2026"
+CONSTRUCAO_PACOTE="0_10_2026"
 CONTADOR_ARQ="atualização/contador.txt"
 CONSTRUCAO_ARQ="atualização/construcao.txt"
 CONTADOR=0
@@ -81,16 +81,16 @@ printf %s "$PACOTE" > build/pacote_nome.txt
 cat > build/pacote_manifesto.txt <<EOF
 MAILOS BETA v0.1 - PACOTE DE ATUALIZACAO
 pacote: $PACOTE
-versao: 0.9.2026
+versao: 0.10.2026
 data da compilacao: $(date +%Y-%m-%d)
 conteudo:
   manifesto.txt
   nucleo/mailos.krn
   usr/shell.usr
+  usr/mailos-12x24.fnt
   atualização/gere.atua
-  fontes/mailos-12x24.fnt
-  disco/inimin.disk
-  disco/inicio.disk
+  inicio/disco/inimin.disk
+  inicio/disco/inicio.disk
 Use o comando atualizar no Mailos para instalar este pacote.
 EOF
 
@@ -149,6 +149,15 @@ objcopy -O binary build/userspace/gerenciador.elf build/gere.atua
 # gerenciador de atualizacoes: binario separado, vai para a pasta
 # atualização/ da ISO e do disco (a aplicacao e pelo comando atualizar)
 
+# biblioteca grafica de espaco de usuario (independente do nucleo):
+# fontes em grafico/*.gfx; o cabecalho e a biblioteca compilada vao para
+# usr/ na ISO, com a extensao .gfx (como shell.usr, mailos.krn, ...)
+echo "      gcc grafico/libgfx.gfx (biblioteca grafica, espaco de usuario)"
+gcc -m32 -std=gnu11 -O2 -ffreestanding -fno-pie -fno-pic -fno-stack-protector \
+    -fno-builtin -mno-sse -mno-mmx -mno-80387 -msoft-float -nostdlib \
+    -x c -c grafico/libgfx.gfx -o build/userspace/libgfx.o
+ar rcs build/libgfx.gfx build/userspace/libgfx.o
+
 echo "[2/6] Montando assembly..."
 for asm in src/boot/entrada.asm src/kernel/*.asm; do
     nome="$(basename "$asm" .asm)"
@@ -166,48 +175,51 @@ echo "[4/6] Bootloader do CD (El Torito sem emulacao) ja montado na etapa inicia
 
 echo "[5/6] Gerando ISO com genisoimage (cada arquivo separado, sem imagem dentro)..."
 # cada arquivo separado em sua pasta; nenhuma .img dentro da ISO
-mkdir -p build/iso/fontes
-cp build/inimin.iso build/iso/iso/inimin.iso
-cp build/inicio.iso build/iso/iso/inicio.iso
+cp build/inimin.iso build/iso/inicio/iso/inimin.iso
+cp build/inicio.iso build/iso/inicio/iso/inicio.iso
+cp build/inimin.disk build/iso/inicio/disco/inimin.disk
+cp build/inicio.disk build/iso/inicio/disco/inicio.disk
 cp build/mailos.krn build/iso/nucleo/mailos.krn
 cp build/shell.usr build/iso/usr/shell.usr
-cp build/inimin.disk build/iso/disco/inimin.disk
-cp build/inicio.disk build/iso/disco/inicio.disk
-cp src/fonts/mailos-12x24.fnt build/iso/fontes/mailos-12x24.fnt
+cp grafico/gfx.gfx build/iso/usr/gfx.gfx
+cp build/libgfx.gfx build/iso/usr/libgfx.gfx
+cp src/fonts/mailos-12x24.fnt build/iso/usr/mailos-12x24.fnt
 # pacote de atualizacao (.auto): tar ustar com tudo para o gerenciador usar.
 # Gerado na pasta do projeto (atualização/) para publicar no GitHub Releases.
 # Na ISO vai apenas a pasta atualização/ vazia, para passar para o disco:
 # o "instalar" grava o sistema no disco e o "atualizar" (no disco) baixa os
 # pacotes do GitHub nessa pasta.
-mkdir -p build/pacote_tmp/nucleo build/pacote_tmp/usr build/pacote_tmp/fontes \
-         build/pacote_tmp/disco "build/pacote_tmp/atualização"
+mkdir -p build/pacote_tmp/nucleo build/pacote_tmp/usr build/pacote_tmp/inicio/disco \
+         "build/pacote_tmp/atualização"
 cp build/pacote_manifesto.txt build/pacote_tmp/manifesto.txt
 cp build/mailos.krn build/pacote_tmp/nucleo/mailos.krn
 cp build/shell.usr build/pacote_tmp/usr/shell.usr
 cp build/gere.atua "build/pacote_tmp/atualização/gere.atua"
-cp src/fonts/mailos-12x24.fnt build/pacote_tmp/fontes/mailos-12x24.fnt
-cp build/inimin.disk build/pacote_tmp/disco/inimin.disk
-cp build/inicio.disk build/pacote_tmp/disco/inicio.disk
+cp src/fonts/mailos-12x24.fnt build/pacote_tmp/usr/mailos-12x24.fnt
+cp build/inimin.disk build/pacote_tmp/inicio/disco/inimin.disk
+cp build/inicio.disk build/pacote_tmp/inicio/disco/inicio.disk
 tar --format=ustar --owner=0 --group=0 --numeric-owner --mode='0644' --mtime='1970-01-01 00:00:00' \
     -cf "atualização/$PACOTE" -C build/pacote_tmp \
-    manifesto.txt nucleo/mailos.krn usr/shell.usr "atualização/gere.atua" \
-    fontes/mailos-12x24.fnt disco/inimin.disk disco/inicio.disk
+    manifesto.txt nucleo/mailos.krn usr/shell.usr usr/mailos-12x24.fnt "atualização/gere.atua" \
+    inicio/disco/inimin.disk inicio/disco/inicio.disk
 echo "      pacote: atualização/$PACOTE ($(stat -c %s "atualização/$PACOTE") bytes, tar)"
 # na ISO: apenas a pasta atualização/ vazia, para passar ao disco - e ali que
 # o comando "atualizar" baixa do GitHub e instala os pacotes .auto
 mkdir -p build/iso/atualização
 cat > build/iso/docs/LEIAME.TXT <<'EOF'
-MAILOS BETA v0.1 - CONSTRUCAO 0.9.2026
+MAILOS BETA v0.1 - CONSTRUCAO 0.10.2026
 Sistema operacional independente para arquitetura x86 (32 bits).
 ISO inicializavel (El Torito sem emulacao) lendo arquivos do CD-ROM.
 Layout (cada arquivo separado, sem imagens .img):
-  iso/inimin.iso           estagio 1 (arquivo de boot El Torito no-emulation)
-  iso/inicio.iso           estagio 2 (lido do CD-ROM pelo estagio 1)
+  inicio/iso/inimin.iso    estagio 1 (arquivo de boot El Torito no-emulation)
+  inicio/iso/inicio.iso    estagio 2 (lido do CD-ROM pelo estagio 1)
+  inicio/disco/inimin.disk estagio 1 de boot por disco (setor 0 do disco.img)
+  inicio/disco/inicio.disk estagio 2 de boot por disco (bloco 275 do disco.img)
   nucleo/mailos.krn        nucleo do sistema (lido do CD-ROM pelo estagio 2)
   usr/shell.usr            shell de usuario ring 3 (lido pelo estagio 2; separado do nucleo)
-  disco/inimin.disk        estagio 1 de boot por disco (setor 0 do disco.img)
-  disco/inicio.disk        estagio 2 de boot por disco (bloco 275 do disco.img)
-  fontes/mailos-12x24.fnt  fonte bitmap 12x24 usada no modo de video
+  usr/mailos-12x24.fnt     fonte bitmap 12x24 usada no modo de video
+  usr/gfx.gfx              cabecalho da biblioteca grafica (espaco de usuario)
+  usr/libgfx.gfx           biblioteca grafica compilada (desenha em buffer de memoria)
   atualização/             pasta vazia: destino dos pacotes baixados do GitHub
   docs/LEIAME.TXT          este arquivo
 Atualizacoes: a pasta atualização/ vai vazia para o disco; no sistema
@@ -217,8 +229,8 @@ O bootloader Mailos carrega os arquivos diretamente do CD-ROM (ISO9660).
 A interface inicia sempre em modo de video (framebuffer VBE), sem modo texto,
 e exibe os textos com a fonte bitmap .fnt.
 EOF
-genisoimage -quiet -R -J -V "MAILOS_BETA_0_2" \
-    -b iso/inimin.iso -no-emul-boot -boot-load-size 1 \
+genisoimage -quiet -R -J -V "MAILOS_BETA_0_10_2026" \
+    -b inicio/iso/inimin.iso -no-emul-boot -boot-load-size 1 \
     -o build/mailos.iso build/iso
 echo "      ISO: build/mailos.iso ($(stat -c %s build/mailos.iso) bytes)"
 

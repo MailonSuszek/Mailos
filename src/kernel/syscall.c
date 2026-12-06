@@ -200,7 +200,7 @@ void syscall_despachar(registros_t *r)
             break;
         }
         case SYS_APLICAR_ATUALIZACAO:
-            /* ebx = nome do pacote (ex.: "0_9_2026_a.auto") */
+            /* ebx = nome do pacote (ex.: "0_10_2026_a.auto") */
             if (ponteiro_valido(r->ebx))
                 r->eax = (u32)vfs_aplicar_pacote((const char *)r->ebx);
             else
