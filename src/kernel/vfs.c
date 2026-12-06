@@ -686,6 +686,13 @@ static int tar_adicionar(int fd, const char *nome, const u8 *dados, u32 tamanho)
     return 1;
 }
 
+static const char leia_me[] =
+    "MAILOS BETA v0.1 - CONSTRUCAO " MAILOS_CONSTRUCAO "\n"
+    "Sistema operacional independente para arquitetura x86 (32 bits).\n"
+    "Disco inicializavel com a mesma estrutura de pastas da ISO:\n"
+    "  nucleo/   usr/   fontes/   disco/   docs/   atualização/\n"
+    "O setor 0 (inimin.disk) e os blocos reservados iniciam o sistema sem a ISO.\n";
+
 static int instalar_pacote(const char *caminho, const u8 *nucleo, u32 tam_nucleo,
                            const u8 *shell, u32 tam_shell)
 {
@@ -694,6 +701,10 @@ static int instalar_pacote(const char *caminho, const u8 *nucleo, u32 tam_nucleo
     extern const u8 fonte_mailos_12x24[];
     extern const u8 disco_inimin[], disco_inimin_fim[];
     extern const u8 disco_inicio[], disco_inicio_fim[];
+    extern const u8 gfx_gfx[], gfx_gfx_fim[];
+    extern const u8 libgfx_gfx[], libgfx_gfx_fim[];
+    extern const u8 fer_fer[], fer_fer_fim[];
+    extern const u8 libfer_fer[], libfer_fer_fim[];
     if (vfs_existe(caminho)) vfs_remover(caminho);
     if (!vfs_criar(caminho, VFS_TIPO_ARQUIVO)) return 0;
     int fd = vfs_abrir(caminho, VFS_ESCREVER);
@@ -707,6 +718,16 @@ static int instalar_pacote(const char *caminho, const u8 *nucleo, u32 tam_nucleo
                       (u32)(gere_atua_fim - gere_atua)) &&
         tar_adicionar(fd, "usr/mailos-12x24.fnt", fonte_mailos_12x24,
                       256u * 24u * 2u) &&
+        tar_adicionar(fd, "usr/gfx.gfx", gfx_gfx,
+                      (u32)(gfx_gfx_fim - gfx_gfx)) &&
+        tar_adicionar(fd, "usr/libgfx.gfx", libgfx_gfx,
+                      (u32)(libgfx_gfx_fim - libgfx_gfx)) &&
+        tar_adicionar(fd, "usr/fer.fer", fer_fer,
+                      (u32)(fer_fer_fim - fer_fer)) &&
+        tar_adicionar(fd, "usr/libfer.fer", libfer_fer,
+                      (u32)(libfer_fer_fim - libfer_fer)) &&
+        tar_adicionar(fd, "docs/LEIAME.TXT", (const u8 *)leia_me,
+                      (u32)(sizeof(leia_me) - 1)) &&
         tar_adicionar(fd, "inicio/disco/inimin.disk", disco_inimin,
                       (u32)(disco_inimin_fim - disco_inimin)) &&
         tar_adicionar(fd, "inicio/disco/inicio.disk", disco_inicio,
@@ -766,13 +787,6 @@ int vfs_instalar_sistema(const char *nome)
     /* instalacao nova: nao ha atualizacao aplicada neste sistema */
     if (vfs_existe("/atualização/ULTIMA.TXT")) vfs_remover("/atualização/ULTIMA.TXT");
 
-    static const char leia_me[] =
-        "MAILOS BETA v0.1 - CONSTRUCAO " MAILOS_CONSTRUCAO "\n"
-        "Sistema operacional independente para arquitetura x86 (32 bits).\n"
-        "Disco inicializavel com a mesma estrutura de pastas da ISO:\n"
-        "  nucleo/   usr/   fontes/   disco/   docs/   atualização/\n"
-        "O setor 0 (inimin.disk) e os blocos reservados iniciam o sistema sem a ISO.\n";
-
     if (!instalar_arquivo("/nucleo/mailos.krn",
                           (const u8 *)SISTEMA_NUCLEO_ENDERECO, tamanho_nucleo)) return -2;
     if (!instalar_arquivo("/usr/shell.usr",
@@ -785,6 +799,18 @@ int vfs_instalar_sistema(const char *nome)
                           fonte_mailos_12x24, 256u * 24u * 2u)) return -2;
     if (!instalar_arquivo("/docs/LEIAME.TXT",
                           (const u8 *)leia_me, (u32)strlen(leia_me))) return -2;
+    extern const u8 gfx_gfx[], gfx_gfx_fim[];
+    extern const u8 libgfx_gfx[], libgfx_gfx_fim[];
+    extern const u8 fer_fer[], fer_fer_fim[];
+    extern const u8 libfer_fer[], libfer_fer_fim[];
+    if (!instalar_arquivo("/usr/gfx.gfx", gfx_gfx,
+                          (u32)(gfx_gfx_fim - gfx_gfx))) return -2;
+    if (!instalar_arquivo("/usr/libgfx.gfx", libgfx_gfx,
+                          (u32)(libgfx_gfx_fim - libgfx_gfx))) return -2;
+    if (!instalar_arquivo("/usr/fer.fer", fer_fer,
+                          (u32)(fer_fer_fim - fer_fer))) return -2;
+    if (!instalar_arquivo("/usr/libfer.fer", libfer_fer,
+                          (u32)(libfer_fer_fim - libfer_fer))) return -2;
 
     /* pasta de atualizacao no disco: o gerenciador e o pacote .auto (tar
      * regenerado aqui com os mesmos arquivos da pasta do projeto) */
@@ -964,6 +990,11 @@ static const char *destino_do_pacote(const char *nome)
 {
     if (strcmp(nome, "nucleo/mailos.krn") == 0) return "/nucleo/mailos.krn";
     if (strcmp(nome, "usr/shell.usr") == 0) return "/usr/shell.usr";
+    if (strcmp(nome, "usr/gfx.gfx") == 0) return "/usr/gfx.gfx";
+    if (strcmp(nome, "usr/libgfx.gfx") == 0) return "/usr/libgfx.gfx";
+    if (strcmp(nome, "usr/fer.fer") == 0) return "/usr/fer.fer";
+    if (strcmp(nome, "usr/libfer.fer") == 0) return "/usr/libfer.fer";
+    if (strcmp(nome, "docs/LEIAME.TXT") == 0) return "/docs/LEIAME.TXT";
     if (strcmp(nome, "atualização/gere.atua") == 0) return "/atualização/gere.atua";
     /* o pacote usa o layout novo (fonte em usr/, boot em inicio/disco/), mas o
      * destino no disco continua o do instalar: a estrutura do disco nao muda.

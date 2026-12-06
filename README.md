@@ -1,4 +1,4 @@
-# Mailos Beta v0.1 — Construção 0.11.2026
+# Mailos Beta v0.1 — Construção 0.12.2026
 
 Sistema operacional experimental escrito do zero para **x86 de 32 bits**, com
 bootloader próprio, kernel monolítico, sistema de arquivos **UltraFS**, pilha
@@ -26,7 +26,7 @@ arquivos, as mensagens e a interface estão em português.
 | Arquivos | VFS + UltraFS com inodes, diretórios e dispositivos em `/dev` |
 | Discos | ATA PIO, SATA AHCI e NVMe por polling/DMA |
 | Rede | Intel e1000, ARP, IPv4, ICMP, UDP e TCP |
-| Atualização | Pacote `0_11_2026_<letra>.auto` a cada compilação; `atualizar` baixa dos Releases do GitHub e aplica só no sistema do disco (a ISO leva a pasta `atualização/` vazia) |
+| Atualização | Pacote `0_12_2026_<letra>.auto` a cada compilação; `atualizar` baixa dos Releases do GitHub e aplica só no sistema do disco (a ISO leva a pasta `atualização/` vazia) |
 | Entrada | Teclado e mouse PS/2, serial e framebuffer VBE |
 | Gráficos | Framebuffer VBE no kernel + `libgfx` (`.gfx`, desenha em buffer de memória) e `libfer` (`.fer`, gerencia resolução, pixels, buffers e atualização da tela via syscalls) |
 | USB | Detecção e inicialização de UHCI, OHCI, EHCI e xHCI |
@@ -546,7 +546,7 @@ Mailos:/> sobre
 Mailos Beta - sistema operacional x86 (32 bits)
 Sistema de arquivos: Ultra
 Versão: 0.1
-Construção: 0.11.2026
+Construção: 0.12.2026
 Última atualização: nunca recebeu atualização
 ```
 
@@ -600,7 +600,7 @@ A pasta **`atualização/`** aparece no projeto, na ISO e no disco:
 
 - **No projeto** (`Mailos/Desenvolvimento/atualização/`): `gerenciador.c`
   (código-fonte do gerenciador), `contador.txt` (conta as compilações) e os
-  pacotes gerados (`0_11_2026_a.auto`, `0_11_2026_b.auto`, ...);
+  pacotes gerados (`0_12_2026_a.auto`, `0_12_2026_b.auto`, ...);
 - **Na ISO** (`atualização/`): o pacote da compilação atual, apenas como
   distribuição (o boot pela ISO não aplica atualização);
 - **No disco Ultra**, na pasta `/atualização/`: o `gere.atua` e o pacote
@@ -616,7 +616,7 @@ apenas como estrutura para passar ao disco; os pacotes são baixados do
 GitHub para a pasta do sistema instalado, e a atualização em si é aplicada
 pelo sistema iniciado do disco.
 
-Cada compilação gera um pacote novo `0_11_2026_<letra>.auto` — a letra vem
+Cada compilação gera um pacote novo `0_12_2026_<letra>.auto` — a letra vem
 do contador (`a`, `b`, `c`, ..., `z`, `aa`, ...) e avança sempre dentro da
 mesma construção, então nunca sobrescreve o pacote da compilação anterior
 no projeto. **Quando a construção muda** (a base do nome em `compilar.sh`),
@@ -642,15 +642,20 @@ manifesto.txt                     nome/versão/data e lista do conteúdo
 nucleo/mailos.krn                 núcleo novo
 usr/shell.usr                     shell novo
 usr/mailos-12x24.fnt              fonte do vídeo
+usr/gfx.gfx                       cabeçalho da biblioteca gráfica
+usr/libgfx.gfx                    biblioteca gráfica compilada
+usr/fer.fer                       cabeçalho da biblioteca de framebuffer
+usr/libfer.fer                    biblioteca de framebuffer compilada
+docs/LEIAME.TXT                   documentação do sistema
 atualização/gere.atua              o próprio gerenciador
 inicio/disco/inimin.disk          boot de disco
 inicio/disco/inicio.disk          estágio 2 de disco
 ```
 
 O pacote segue o layout novo da ISO (`usr/` e `inicio/disco/`), mas os
-destinos no disco continuam os mesmos do `instalar` (`/fontes` e `/disco`):
-aplicar uma atualização não muda a estrutura do disco. Os nomes antigos
-(`fontes/...`, `disco/...`) também são aceitos, para os pacotes já
+destinos no disco continuam os do `instalar` (`/usr`, `/fontes`, `/docs` e
+`/disco`): aplicar uma atualização não muda a estrutura do disco. Os nomes
+antigos (`fontes/...`, `disco/...`) também são aceitos, para os pacotes já
 publicados continuarem instaláveis.
 
 O primeiro comando do gerenciador é o **`atualizar`** no prompt. Como
@@ -663,10 +668,10 @@ GitHub (`github.c`) e de aplicação (`vfs_aplicar_pacote`). O fluxo é:
 Mailos:/> atualizar
 Buscando atualizacoes no GitHub (MailonSuszek/Mailos)...
 Pacotes de atualizacao disponiveis (GitHub Releases):
-1 - 0_11_2026_c.auto (143360 bytes)
+1 - 0_12_2026_c.auto (143360 bytes)
 Qual pacote deseja instalar? (numero + Enter, ou Enter para cancelar): 1
-Baixando 0_11_2026_c.auto ...
-Instalando 0_11_2026_c.auto ...
+Baixando 0_12_2026_c.auto ...
+Instalando 0_12_2026_c.auto ...
 Pacote instalado com sucesso.
 Reiniciar agora? Digite s e aperte Enter para reiniciar, ou Enter para sair sem reiniciar:
 ```
@@ -775,7 +780,7 @@ comando de shell para USB).
 ```text
 Mailos/Desenvolvimento/
 ├── compilar.sh              # build, ISO, disco e QEMU
-├── atualização/             # gerenciador.c, contador.txt, construcao.txt e pacotes 0_11_2026_<letra>.auto
+├── atualização/             # gerenciador.c, contador.txt, construcao.txt e pacotes 0_12_2026_<letra>.auto
 ├── .vscode/tasks.json       # tarefas do VS Code (Ctrl+Shift+B)
 ├── disco.img                # disco de 16 MB (criado vazio se não existir; o build nunca o apaga)
 ├── grafico/                 # libgfx (gfx.gfx/libgfx.gfx, .gfx) e libfer (fer.fer/libfer.fer, .fer)
@@ -864,6 +869,6 @@ Mailos/Desenvolvimento/
 
 ---
 
-**Mailos Beta v0.1 — Construção 0.11.2026**
+**Mailos Beta v0.1 — Construção 0.12.2026**
 
 Sistema operacional independente para x86 de 32 bits.
