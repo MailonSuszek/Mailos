@@ -46,6 +46,7 @@ typedef struct {
 #define GRAF_EVENTO_BOTAO_BAIXO  1   /* botao esquerdo pressionado */
 #define GRAF_EVENTO_BOTAO_CIMA   2   /* botao esquerdo solto */
 #define GRAF_EVENTO_TECLA       3   /* tecla pressionada (codigo/caractere) */
+#define GRAF_EVENTO_RODA        4   /* roda do mouse (codigo = notches; + = baixo) */
 
 typedef struct {
     int janela;                  /* indice da janela dona do evento */

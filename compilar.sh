@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================================
-# Mailos Beta v0.1 - Construcao 0.17.2026
+# Mailos Beta v0.1 - Construcao 0.18.2026
 # Compila o nucleo, cria a imagem de disquete, gera a ISO com genisoimage e
 # executa o QEMU com a ISO.
 #
@@ -37,23 +37,37 @@ for ferramenta in gcc ld nasm objcopy genisoimage qemu-system-i386 tar ar; do
 done
 
 echo "=============================================================="
-echo " Mailos Beta v0.1 - Construcao 0.17.2026"
+echo " Mailos Beta v0.1 - Construcao 0.18.2026"
 echo "=============================================================="
 
-rm -rf build/obj build/iso build/pacote_tmp
+# TUDO que o nucleo embute (incbin) e regenerado nesta compilacao: apaga os
+# artefatos antigos primeiro. Assim nunca entra um arquivo de uma compilacao
+# anterior no kernel nem no "instalar" - se algo deixar de ser gerado, a
+# ligacao falha na hora em vez de usar bytes velhos em silencio.
+rm -rf build/obj build/iso build/pacote_tmp build/userspace
+rm -f build/*.gfx build/*.fer build/*.jan build/*.img build/*.str build/*.con \
+      build/*.mem build/*.evt build/*.disk build/*.iso build/*.usr build/*.sapp \
+      build/*.krn build/*.elf build/gere.atua build/leiame.txt build/pacote_*.txt
 mkdir -p build/obj build/iso/inicio/iso build/iso/inicio/disco build/iso/nucleo build/iso/usr build/iso/docs
 
 # --- pacote de atualizacao: a letra do sufixo avanca a cada compilacao ---
-# 0_17_2026_a.auto, 0_17_2026_b.auto, ..., 0_17_2026_z.auto, 0_17_2026_aa.auto...
+# 0_18_2026_a.auto, 0_18_2026_b.auto, ..., 0_18_2026_z.auto, 0_18_2026_aa.auto...
 # O contador fica em atualização/contador.txt (pasta do projeto); cada
 # compilacao gera um pacote novo la e, via o comando "instalar" dentro do
 # Mailos, tambem no disco Ultra. A iso carrega o pacote apenas como
 # distribuicao: o comando "atualizar" so funciona no sistema do disco.
-# Quando a construcao muda (CONSTRUCAO_PACOTE), a letra volta para _a:
-# o ultimo valor usado fica em atualização/construcao.txt e, se for outro,
-# o contador e zerado automaticamente.
+# A construcao vem SEMPRE de src/include/versao.h (fonte unica da verdade):
+# "0.18.2026" vira "0_18_2026". Quando a construcao muda, a letra volta para
+# _a: o ultimo valor usado fica em atualização/construcao.txt e, se for
+# outro, o contador e zerado automaticamente.
 mkdir -p "atualização"
-CONSTRUCAO_PACOTE="0_17_2026"
+VERSAO_TEXTO=$(sed -n 's/^#define MAILOS_CONSTRUCAO "\(.*\)"$/\1/p' src/include/versao.h)
+CONSTRUCAO_PACOTE="${VERSAO_TEXTO//./_}"
+if [ -z "$CONSTRUCAO_PACOTE" ]; then
+    echo "ERRO: nao consegui ler MAILOS_CONSTRUCAO de src/include/versao.h." >&2
+    exit 1
+fi
+echo "      construcao (de versao.h): $CONSTRUCAO_PACOTE"
 
 # Arquivos de usuario: vao para usr/ na ISO e no pacote de atualizacao.
 # Formato origem:destino. Uma biblioteca nova entra apenas aqui e ja passa a
@@ -101,11 +115,10 @@ printf '%s\n' "$((CONTADOR + 1))" > "$CONTADOR_ARQ"
 PACOTE="${CONSTRUCAO_PACOTE}_${SUFIXO}.auto"
 echo "      pacote de atualizacao: atualização/$PACOTE"
 mkdir -p build build/pacote_tmp
-printf %s "$PACOTE" > build/pacote_nome.txt
 {
     echo "MAILOS BETA v0.1 - PACOTE DE ATUALIZACAO"
     echo "pacote: $PACOTE"
-    echo "versao: 0.17.2026"
+    echo "versao: 0.18.2026"
     echo "data da compilacao: $(date +%Y-%m-%d)"
     echo "conteudo:"
     echo "  manifesto.txt"
@@ -114,8 +127,6 @@ printf %s "$PACOTE" > build/pacote_nome.txt
         echo "  usr/${par##*:}"
     done
     echo "  imagem/logo.img"
-    echo "  inicio/iso/inimin.iso"
-    echo "  inicio/iso/inicio.iso"
     echo "  sapp/arquivos.sapp"
     echo "  docs/LEIAME.TXT"
     echo "  atualização/gere.atua"
@@ -123,6 +134,50 @@ printf %s "$PACOTE" > build/pacote_nome.txt
     echo "  inicio/disco/inicio.disk"
     echo "Use o comando atualizar no Mailos para instalar este pacote."
 } > build/pacote_manifesto.txt
+
+# LEIAME: gerado UMA vez aqui e usado em todos os lugares (ISO, disco e
+# pacote .auto). O nucleo embute este mesmo arquivo (src/kernel/atualiza.asm),
+# entao o "instalar" grava no disco exatamente o texto da ISO - nunca um
+# texto antigo ou diferente.
+cat > build/leiame.txt <<'EOF'
+MAILOS BETA v0.1 - CONSTRUCAO 0.18.2026
+Sistema operacional independente para arquitetura x86 (32 bits).
+ISO inicializavel (El Torito sem emulacao) lendo arquivos do CD-ROM.
+Layout (cada arquivo separado, sem imagem de disquete dentro):
+  inicio/iso/inimin.iso    estagio 1 (arquivo de boot El Torito no-emulation)
+  inicio/iso/inicio.iso    estagio 2 (lido do CD-ROM pelo estagio 1)
+  inicio/disco/inimin.disk estagio 1 de boot por disco (setor 0 do disco.img)
+  inicio/disco/inicio.disk estagio 2 de boot por disco (bloco 275 do disco.img)
+  nucleo/mailos.krn        nucleo do sistema (lido do CD-ROM pelo estagio 2)
+  usr/shell.usr            shell + servidor grafico ring 3 (dois processos; lido pelo estagio 2)
+  usr/mailos-12x24.fnt     fonte bitmap 12x24 usada no modo de video
+  usr/gfx.gfx              cabecalho da biblioteca grafica (espaco de usuario)
+  usr/libgfx.gfx           biblioteca grafica compilada (desenha em buffer de memoria)
+  usr/fer.fer              cabecalho da biblioteca de framebuffer (espaco de usuario)
+  usr/libfer.fer           biblioteca de framebuffer compilada (resolucao/pixels/buffers/tela)
+  usr/janela.jan           cabecalho da biblioteca de janelas (conteudo do aplicativo)
+  usr/libjanela.jan        biblioteca de janelas compilada (superficie interna, atualizar)
+  usr/texto.str            cabecalho da biblioteca de texto (espaco de usuario)
+  usr/libtexto.str         biblioteca de texto compilada (texto, numeros, memoria)
+  usr/console.con          cabecalho da biblioteca de console (espaco de usuario)
+  usr/libconsole.con       biblioteca de console compilada (escrever, teclas, ler linha)
+  usr/memoria.mem          cabecalho da biblioteca de memoria (espaco de usuario)
+  usr/libmemoria.mem       biblioteca de memoria compilada (alocar/liberar)
+  usr/eventos.evt          cabecalho da biblioteca de eventos (espaco de usuario)
+  usr/libeventos.evt       biblioteca de eventos compilada (teclado e mouse)
+  sapp/arquivos.sapp       Gerenciador de Arquivos (app de sistema, executavel)
+  usr/imagem.img           cabecalho do decodificador de imagens MIMG
+  usr/libimagem.img        decodificador de imagens MIMG compilado
+  imagem/logo.img          logo do boot (exibida 3 s antes do shell)
+  atualização/             pasta vazia: destino dos pacotes baixados do GitHub
+  docs/LEIAME.TXT          este arquivo
+Atualizacoes: a pasta atualização/ vai vazia para o disco; no sistema
+instalado, o comando "atualizar" baixa os pacotes dos Releases do GitHub
+para essa pasta e instala o escolhido.
+O bootloader Mailos carrega os arquivos diretamente do CD-ROM (ISO9660).
+A interface inicia sempre em modo de video (framebuffer VBE), sem modo texto,
+e exibe os textos com a fonte bitmap .fnt.
+EOF
 
 # bootloaders (disco e CD): montados ANTES do nucleo; os de disco sao embutidos
 # no nucleo (src/kernel/bootdisk.asm) para o "instalar" gravar a area de boot.
@@ -317,61 +372,28 @@ cp build/arquivos.sapp build/iso/sapp/arquivos.sapp
 # na ISO: apenas a pasta atualização/ vazia, para passar ao disco - e ali que
 # o comando "atualizar" baixa do GitHub e instala os pacotes .auto
 mkdir -p build/iso/atualização
-cat > build/iso/docs/LEIAME.TXT <<'EOF'
-MAILOS BETA v0.1 - CONSTRUCAO 0.17.2026
-Sistema operacional independente para arquitetura x86 (32 bits).
-ISO inicializavel (El Torito sem emulacao) lendo arquivos do CD-ROM.
-Layout (cada arquivo separado, sem imagem de disquete dentro):
-  inicio/iso/inimin.iso    estagio 1 (arquivo de boot El Torito no-emulation)
-  inicio/iso/inicio.iso    estagio 2 (lido do CD-ROM pelo estagio 1)
-  inicio/disco/inimin.disk estagio 1 de boot por disco (setor 0 do disco.img)
-  inicio/disco/inicio.disk estagio 2 de boot por disco (bloco 275 do disco.img)
-  nucleo/mailos.krn        nucleo do sistema (lido do CD-ROM pelo estagio 2)
-  usr/shell.usr            shell + servidor grafico ring 3 (dois processos; lido pelo estagio 2)
-  usr/mailos-12x24.fnt     fonte bitmap 12x24 usada no modo de video
-  usr/gfx.gfx              cabecalho da biblioteca grafica (espaco de usuario)
-  usr/libgfx.gfx           biblioteca grafica compilada (desenha em buffer de memoria)
-  usr/fer.fer              cabecalho da biblioteca de framebuffer (espaco de usuario)
-  usr/libfer.fer           biblioteca de framebuffer compilada (resolucao/pixels/buffers/tela)
-  usr/janela.jan           cabecalho da biblioteca de janelas (conteudo do aplicativo)
-  usr/libjanela.jan        biblioteca de janelas compilada (superficie interna, atualizar)
-  usr/texto.str            cabecalho da biblioteca de texto (espaco de usuario)
-  usr/libtexto.str         biblioteca de texto compilada (texto, numeros, memoria)
-  usr/console.con          cabecalho da biblioteca de console (espaco de usuario)
-  usr/libconsole.con       biblioteca de console compilada (escrever, teclas, ler linha)
-  usr/memoria.mem          cabecalho da biblioteca de memoria (espaco de usuario)
-  usr/libmemoria.mem       biblioteca de memoria compilada (alocar/liberar)
-  usr/eventos.evt          cabecalho da biblioteca de eventos (espaco de usuario)
-  usr/libeventos.evt       biblioteca de eventos compilada (teclado e mouse)
-  sapp/arquivos.sapp       Gerenciador de Arquivos (app de sistema, executavel)
-  usr/imagem.img           cabecalho do decodificador de imagens MIMG
-  usr/libimagem.img        decodificador de imagens MIMG compilado
-  imagem/logo.img          logo do boot (exibida 3 s antes do shell)
-  atualização/             pasta vazia: destino dos pacotes baixados do GitHub
-  docs/LEIAME.TXT          este arquivo
-Atualizacoes: a pasta atualização/ vai vazia para o disco; no sistema
-instalado, o comando "atualizar" baixa os pacotes dos Releases do GitHub
-para essa pasta e instala o escolhido.
-O bootloader Mailos carrega os arquivos diretamente do CD-ROM (ISO9660).
-A interface inicia sempre em modo de video (framebuffer VBE), sem modo texto,
-e exibe os textos com a fonte bitmap .fnt.
-EOF
-genisoimage -quiet -R -J -V "MAILOS_BETA_0_17_2026" \
+cp build/leiame.txt build/iso/docs/LEIAME.TXT
+genisoimage -quiet -R -J -V "MAILOS_BETA_0_18_2026" \
     -b inicio/iso/inimin.iso -no-emul-boot -boot-load-size 1 \
     -o build/mailos.iso build/iso
 echo "      ISO: build/mailos.iso ($(stat -c %s build/mailos.iso) bytes)"
 
-# pacote de atualizacao (.auto): tar ustar com TUDO que a ISO tem. A lista
-# vem de build/iso (arvore recem-gerada), entao o pacote SEMPRE espelha a ISO:
-# qualquer arquivo novo entra automaticamente. Acrescenta o manifesto e o
+# REGRA: o que muda na ISO muda no disco pela atualizacao. O pacote (.auto) e
+# um tar ustar com TUDO que a ISO tem, EXCETO inicio/iso/ (bootloader do CD:
+# nao serve no disco). A lista vem de build/iso (arvore recem-gerada), entao
+# arquivos novos entram automaticamente. Acrescenta o manifesto e o
 # gerenciador (que nao ficam na ISO). Gerado em atualização/ para publicar.
+# NUNCA e gravado no disco: o sistema instalado o baixa exclusivamente da
+# internet pelo comando "atualizar".
 rm -rf build/pacote_tmp
 mkdir -p build/pacote_tmp
 cp -a build/iso/. build/pacote_tmp/
 cp build/pacote_manifesto.txt build/pacote_tmp/manifesto.txt
 mkdir -p "build/pacote_tmp/atualização"
 cp build/gere.atua "build/pacote_tmp/atualização/gere.atua"
-(cd build/pacote_tmp && find . -type f | sed 's#^\./##' | sort) > build/pacote_arquivos.txt
+# inicio/iso/ fica de fora: o bootloader do CD nao serve no disco e nao
+# precisa ir no pacote de atualizacao (a ISO continua com ele).
+(cd build/pacote_tmp && find . -type f | sed 's#^\./##' | grep -v '^inicio/iso/' | sort) > build/pacote_arquivos.txt
 tar --format=ustar --owner=0 --group=0 --numeric-owner --mode='0644' --mtime='1970-01-01 00:00:00' \
     -cf "atualização/$PACOTE" -C build/pacote_tmp -T build/pacote_arquivos.txt
 echo "      pacote: atualização/$PACOTE ($(stat -c %s "atualização/$PACOTE") bytes, tar)"

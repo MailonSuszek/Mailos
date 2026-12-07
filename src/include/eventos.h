@@ -21,6 +21,7 @@ void eventos_iniciar(void);
 void eventos_tecla(int baixo, u32 codigo, int caractere, u32 modificadores);
 void eventos_mouse_mover(int x, int y, int dx, int dy, u32 botoes);
 void eventos_mouse_botao(u32 mudados, int x, int y, u32 botoes);
+void eventos_mouse_roda(int delta, int x, int y);
 
 /* Copia ate maximo eventos da fila (0 = fila vazia). */
 int eventos_ler(evento_entrada_t *destino, int maximo);

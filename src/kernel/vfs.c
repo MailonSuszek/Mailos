@@ -740,163 +740,85 @@ int vfs_ultima_atualizacao(char *saida, u32 tamanho)
     return lido > 0;
 }
 
-static void tar_campo_octal(u8 *destino, u32 largura, u32 valor)
-{
-    destino[largura - 1] = 0;
-    for (int i = (int)largura - 2; i >= 0; i--) {
-        destino[i] = (u8)('0' + (valor & 7u));
-        valor >>= 3;
-    }
-}
-
-static int tar_adicionar(int fd, const char *nome, const u8 *dados, u32 tamanho)
-{
-    u8 cabecalho[512];
-    u32 nome_tam = (u32)strlen(nome);
-    if (nome_tam == 0 || nome_tam > 100) return 0;
-    memset(cabecalho, 0, sizeof(cabecalho));
-    memcpy(cabecalho, nome, nome_tam);
-    tar_campo_octal(cabecalho + 100, 8, 0644);  /* modo */
-    tar_campo_octal(cabecalho + 108, 8, 0);     /* uid */
-    tar_campo_octal(cabecalho + 116, 8, 0);     /* gid */
-    tar_campo_octal(cabecalho + 124, 12, tamanho);
-    tar_campo_octal(cabecalho + 136, 12, 0);    /* mtime (deterministico) */
-    memset(cabecalho + 148, ' ', 8);            /* soma de verificacao */
-    cabecalho[156] = '0';                       /* tipo: arquivo regular */
-    memcpy(cabecalho + 257, "ustar", 5);
-    memcpy(cabecalho + 263, "00", 2);
-    tar_campo_octal(cabecalho + 329, 8, 0);     /* devmajor */
-    tar_campo_octal(cabecalho + 337, 8, 0);     /* devminor */
-    u32 soma = 0;
-    for (u32 i = 0; i < sizeof(cabecalho); i++) soma += cabecalho[i];
-    for (int i = 5; i >= 0; i--) {
-        cabecalho[148 + i] = (u8)('0' + (soma & 7u));
-        soma >>= 3;
-    }
-    cabecalho[154] = 0;
-    cabecalho[155] = ' ';
-    if (!escrever_tudo(fd, cabecalho, sizeof(cabecalho))) return 0;
-    if (tamanho && !escrever_tudo(fd, dados, tamanho)) return 0;
-    u32 resto = tamanho % 512u;
-    if (resto) {
-        u8 zeros[512];
-        memset(zeros, 0, sizeof(zeros));
-        if (!escrever_tudo(fd, zeros, 512u - resto)) return 0;
-    }
-    return 1;
-}
-
-static const char leia_me[] =
-    "MAILOS BETA v0.1 - CONSTRUCAO " MAILOS_CONSTRUCAO "\n"
-    "Sistema operacional independente para arquitetura x86 (32 bits).\n"
-    "Disco inicializavel com a mesma estrutura de pastas da ISO:\n"
-    "  nucleo/   usr/   fontes/   disco/   docs/   atualização/\n"
-    "O setor 0 (inimin.disk) e os blocos reservados iniciam o sistema sem a ISO.\n";
-
-/* Arquivos de usuario embutidos no nucleo (src/kernel/atualiza.asm): sao os
- * mesmos que o compilar.sh poe em usr/ na ISO. Eles vao para /usr no disco,
- * entram no pacote .auto regenerado pelo "instalar" e sao substituidos
- * quando um pacote de atualizacao e aplicado. */
-typedef struct {
-    const char *nome;       /* caminho dentro do pacote ("usr/...") */
-    const u8 *dados;
-    const u8 *fim;
-} arquivo_usr_t;
-
-extern const u8 gfx_gfx[], gfx_gfx_fim[];
-extern const u8 libgfx_gfx[], libgfx_gfx_fim[];
-extern const u8 fer_fer[], fer_fer_fim[];
-extern const u8 libfer_fer[], libfer_fer_fim[];
-extern const u8 janela_jan[], janela_jan_fim[];
-extern const u8 libjanela_jan[], libjanela_jan_fim[];
-extern const u8 imagem_img[], imagem_img_fim[];
-extern const u8 libimagem_img[], libimagem_img_fim[];
-extern const u8 texto_str[], texto_str_fim[];
-extern const u8 libtexto_str[], libtexto_str_fim[];
-extern const u8 console_con[], console_con_fim[];
-extern const u8 libconsole_con[], libconsole_con_fim[];
-extern const u8 memoria_mem[], memoria_mem_fim[];
-extern const u8 libmemoria_mem[], libmemoria_mem_fim[];
-extern const u8 eventos_evt[], eventos_evt_fim[];
-extern const u8 libeventos_evt[], libeventos_evt_fim[];
-extern const u8 logo_img[], logo_img_fim[];
-extern const u8 inimin_iso[], inimin_iso_fim[];
-extern const u8 inicio_iso[], inicio_iso_fim[];
-extern const u8 arquivos_sapp[], arquivos_sapp_fim[];
-
-static const arquivo_usr_t arquivos_usr[] = {
-    { "usr/gfx.gfx", gfx_gfx, gfx_gfx_fim },
-    { "usr/libgfx.gfx", libgfx_gfx, libgfx_gfx_fim },
-    { "usr/fer.fer", fer_fer, fer_fer_fim },
-    { "usr/libfer.fer", libfer_fer, libfer_fer_fim },
-    { "usr/janela.jan", janela_jan, janela_jan_fim },
-    { "usr/libjanela.jan", libjanela_jan, libjanela_jan_fim },
-    { "usr/imagem.img", imagem_img, imagem_img_fim },
-    { "usr/libimagem.img", libimagem_img, libimagem_img_fim },
-    { "usr/texto.str", texto_str, texto_str_fim },
-    { "usr/libtexto.str", libtexto_str, libtexto_str_fim },
-    { "usr/console.con", console_con, console_con_fim },
-    { "usr/libconsole.con", libconsole_con, libconsole_con_fim },
-    { "usr/memoria.mem", memoria_mem, memoria_mem_fim },
-    { "usr/libmemoria.mem", libmemoria_mem, libmemoria_mem_fim },
-    { "usr/eventos.evt", eventos_evt, eventos_evt_fim },
-    { "usr/libeventos.evt", libeventos_evt, libeventos_evt_fim },
-    /* o resto da arvore da ISO (o pacote espelha a ISO inteira) */
-    { "imagem/logo.img", logo_img, logo_img_fim },
-    { "inicio/iso/inimin.iso", inimin_iso, inimin_iso_fim },
-    { "inicio/iso/inicio.iso", inicio_iso, inicio_iso_fim },
-    { "sapp/arquivos.sapp", arquivos_sapp, arquivos_sapp_fim },
+/* Arquivos que o "instalar" copia da ISO para o disco. Cada arquivo do
+ * sistema existe UMA vez so: separado na ISO. O kernel nao carrega copias
+ * embutidas de outros arquivos - ele le da ISO montada em /iso. */
+static const char *const copiar_iso_disco[][2] = {
+    { "docs/LEIAME.TXT", "/docs/LEIAME.TXT" },
+    { "usr/mailos-12x24.fnt", "/fontes/mailos-12x24.fnt" },
+    { "usr/gfx.gfx", "/usr/gfx.gfx" },
+    { "usr/libgfx.gfx", "/usr/libgfx.gfx" },
+    { "usr/fer.fer", "/usr/fer.fer" },
+    { "usr/libfer.fer", "/usr/libfer.fer" },
+    { "usr/janela.jan", "/usr/janela.jan" },
+    { "usr/libjanela.jan", "/usr/libjanela.jan" },
+    { "usr/imagem.img", "/usr/imagem.img" },
+    { "usr/libimagem.img", "/usr/libimagem.img" },
+    { "usr/texto.str", "/usr/texto.str" },
+    { "usr/libtexto.str", "/usr/libtexto.str" },
+    { "usr/console.con", "/usr/console.con" },
+    { "usr/libconsole.con", "/usr/libconsole.con" },
+    { "usr/memoria.mem", "/usr/memoria.mem" },
+    { "usr/libmemoria.mem", "/usr/libmemoria.mem" },
+    { "usr/eventos.evt", "/usr/eventos.evt" },
+    { "usr/libeventos.evt", "/usr/libeventos.evt" },
+    { "imagem/logo.img", "/imagem/logo.img" },
+    { "sapp/arquivos.sapp", "/sapp/arquivos.sapp" },
 };
 
-static u32 tamanho_arquivo_usr(const arquivo_usr_t *arquivo)
+/* copia um arquivo da ISO montada (/iso) para o disco Ultra */
+static int instalar_da_iso(const char *origem_iso, const char *destino)
 {
-    return (u32)(arquivo->fim - arquivo->dados);
+    char caminho[100];
+    if (strlen(origem_iso) + 6 >= sizeof(caminho)) return 0;
+    strcpy(caminho, "/iso/");
+    strcat(caminho, origem_iso);
+    int entrada = vfs_abrir(caminho, VFS_LER);
+    if (entrada < 0) return 0;
+    if (vfs_existe(destino)) vfs_remover(destino);
+    if (!vfs_criar(destino, VFS_TIPO_ARQUIVO)) { vfs_fechar(entrada); return 0; }
+    int saida = vfs_abrir(destino, VFS_ESCREVER);
+    if (saida < 0) { vfs_fechar(entrada); return 0; }
+    u8 buffer[512];
+    int ok = 1;
+    for (;;) {
+        int lido = vfs_ler(entrada, buffer, sizeof(buffer));
+        if (lido < 0) { ok = 0; break; }
+        if (lido == 0) break;
+        if (!escrever_tudo(saida, buffer, (u32)lido)) { ok = 0; break; }
+    }
+    vfs_fechar(saida);
+    vfs_fechar(entrada);
+    return ok;
 }
 
-static int instalar_pacote(const char *caminho, const u8 *nucleo, u32 tam_nucleo,
-                           const u8 *shell, u32 tam_shell)
+/* le um arquivo da ISO para um buffer (area de boot) */
+static int ler_da_iso(const char *origem_iso, u8 *destino, u32 maximo)
 {
-    extern const u8 pacote_manifesto[], pacote_manifesto_fim[];
-    extern const u8 gere_atua[], gere_atua_fim[];
-    extern const u8 fonte_mailos_12x24[];
-    extern const u8 disco_inimin[], disco_inimin_fim[];
-    extern const u8 disco_inicio[], disco_inicio_fim[];
-    if (vfs_existe(caminho)) vfs_remover(caminho);
-    if (!vfs_criar(caminho, VFS_TIPO_ARQUIVO)) return 0;
-    int fd = vfs_abrir(caminho, VFS_ESCREVER);
-    if (fd < 0) return 0;
-    int ok =
-        tar_adicionar(fd, "manifesto.txt", pacote_manifesto,
-                      (u32)(pacote_manifesto_fim - pacote_manifesto)) &&
-        tar_adicionar(fd, "nucleo/mailos.krn", nucleo, tam_nucleo) &&
-        tar_adicionar(fd, "usr/shell.usr", shell, tam_shell) &&
-        tar_adicionar(fd, "atualização/gere.atua", gere_atua,
-                      (u32)(gere_atua_fim - gere_atua)) &&
-        tar_adicionar(fd, "usr/mailos-12x24.fnt", fonte_mailos_12x24,
-                      256u * 24u * 2u) &&
-        tar_adicionar(fd, "docs/LEIAME.TXT", (const u8 *)leia_me,
-                      (u32)(sizeof(leia_me) - 1)) &&
-        tar_adicionar(fd, "inicio/disco/inimin.disk", disco_inimin,
-                      (u32)(disco_inimin_fim - disco_inimin)) &&
-        tar_adicionar(fd, "inicio/disco/inicio.disk", disco_inicio,
-                      (u32)(disco_inicio_fim - disco_inicio));
-    /* bibliotecas de usuario: mesma lista do compilar.sh (usr/ na ISO) */
-    for (u32 i = 0; ok && i < sizeof(arquivos_usr) / sizeof(arquivos_usr[0]); i++)
-        ok = tar_adicionar(fd, arquivos_usr[i].nome, arquivos_usr[i].dados,
-                           tamanho_arquivo_usr(&arquivos_usr[i]));
-    if (ok) {
-        u8 zeros[1024];
-        memset(zeros, 0, sizeof(zeros));
-        ok = escrever_tudo(fd, zeros, sizeof(zeros));
+    char caminho[100];
+    if (strlen(origem_iso) + 6 >= sizeof(caminho)) return -1;
+    strcpy(caminho, "/iso/");
+    strcat(caminho, origem_iso);
+    int fd = vfs_abrir(caminho, VFS_LER);
+    if (fd < 0) return -1;
+    u32 total = 0;
+    while (total < maximo) {
+        int lido = vfs_ler(fd, destino + total, maximo - total);
+        if (lido < 0) { vfs_fechar(fd); return -1; }
+        if (lido == 0) break;
+        total += (u32)lido;
     }
     vfs_fechar(fd);
-    return ok;
+    return (int)total;
 }
 
 int vfs_instalar_sistema(const char *nome)
 {
     if (!vfs_pronto || !disco_montado_global || !nome) return -1;
     if (strcmp(nome, disco_montado_global->nome) != 0) return -1;
+    /* so faz sentido com a ISO disponivel: e de la que vem os arquivos.
+     * (o shell tambem so oferece "instalar" quando iniciado pela ISO) */
+    if (!bootinfo_origem_iso()) return -2;
 
     extern u8 __bss_end[];
     u32 nucleo_endereco = bootinfo_nucleo_endereco();
@@ -913,27 +835,28 @@ int vfs_instalar_sistema(const char *nome)
     if (!tamanho_shell || tamanho_shell > BOOT_SHELL_MAX) return -2;
 
     /* area de boot do disco (setor 0 + cabecalho + estagio 2 + nucleo + shell
-     * nos blocos reservados): e isso que faz o disco.img iniciar sozinho */
-    extern const u8 disco_inimin[], disco_inimin_fim[];
-    extern const u8 disco_inicio[], disco_inicio_fim[];
-    extern const u8 fonte_mailos_12x24[];
-    u32 tam_inimin = (u32)(disco_inimin_fim - disco_inimin);
-    u32 tam_inicio = (u32)(disco_inicio_fim - disco_inicio);
-    if (!ultra_instalar_boot(disco_inimin, tam_inimin,
-                             disco_inicio, tam_inicio,
+     * nos blocos reservados): bootloaders vem da ISO, nucleo/shell da imagem
+     * em execucao. E isso que faz o disco.img iniciar sozinho. */
+    static u8 buf_inimin[TAMANHO_SETOR];
+    static u8 buf_inicio[ULTRA_BOOT_ESTAGIO2_SETORES * TAMANHO_SETOR];
+    int tam_inimin = ler_da_iso("inicio/disco/inimin.disk", buf_inimin, sizeof(buf_inimin));
+    int tam_inicio = ler_da_iso("inicio/disco/inicio.disk", buf_inicio, sizeof(buf_inicio));
+    if (tam_inimin <= 0 || tam_inicio <= 0) return -2;
+    if (!ultra_instalar_boot(buf_inimin, (u32)tam_inimin,
+                             buf_inicio, (u32)tam_inicio,
                              (const u8 *)nucleo_endereco, tamanho_nucleo,
                              (const u8 *)shell_endereco, tamanho_shell)) {
         return -2;
     }
 
-    /* estrutura de pastas do disco igual a da ISO, sem a pasta iso/ (o boot
-     * do CD fica so na ISO, nao vai para o disco): nucleo/, usr/, fontes/,
-     * disco/, docs/ e atualização/ (gerenciador + pacote .auto) */
+    /* estrutura de pastas do disco (sem inicio/iso: o boot do CD fica so na
+     * ISO): nucleo/, usr/, fontes/, disco/, docs/, imagem/, sapp/ e
+     * atualização/ (destino dos pacotes baixados pela internet) */
     if (vfs_existe("/mailos.krn")) vfs_remover("/mailos.krn");
     if (vfs_existe("/shell.usr")) vfs_remover("/shell.usr");
     static const char *const pastas[] = {
         "/nucleo", "/usr", "/fontes", "/disco", "/docs", "/atualização",
-        "/imagem", "/inicio", "/inicio/iso", "/sapp"
+        "/imagem", "/sapp"
     };
     for (u32 i = 0; i < sizeof(pastas) / sizeof(pastas[0]); i++) {
         if (!vfs_existe(pastas[i]) &&
@@ -948,41 +871,9 @@ int vfs_instalar_sistema(const char *nome)
                           (const u8 *)nucleo_endereco, tamanho_nucleo)) return -2;
     if (!instalar_arquivo("/usr/shell.usr",
                           (const u8 *)shell_endereco, tamanho_shell)) return -2;
-    if (!instalar_arquivo("/disco/inimin.disk",
-                          disco_inimin, tam_inimin)) return -2;
-    if (!instalar_arquivo("/disco/inicio.disk",
-                          disco_inicio, tam_inicio)) return -2;
-    if (!instalar_arquivo("/fontes/mailos-12x24.fnt",
-                          fonte_mailos_12x24, 256u * 24u * 2u)) return -2;
-    if (!instalar_arquivo("/docs/LEIAME.TXT",
-                          (const u8 *)leia_me, (u32)strlen(leia_me))) return -2;
-    /* bibliotecas de usuario: /usr/<nome> para cada arquivo da lista */
-    for (u32 i = 0; i < sizeof(arquivos_usr) / sizeof(arquivos_usr[0]); i++) {
-        char destino[64];
-        destino[0] = '/';
-        strncpy(destino + 1, arquivos_usr[i].nome, sizeof(destino) - 2);
-        destino[sizeof(destino) - 1] = 0;
-        if (!instalar_arquivo(destino, arquivos_usr[i].dados,
-                              tamanho_arquivo_usr(&arquivos_usr[i]))) return -2;
+    for (u32 i = 0; i < sizeof(copiar_iso_disco) / sizeof(copiar_iso_disco[0]); i++) {
+        if (!instalar_da_iso(copiar_iso_disco[i][0], copiar_iso_disco[i][1])) return -2;
     }
-
-    /* pasta de atualizacao no disco: o gerenciador e o pacote .auto (tar
-     * regenerado aqui com os mesmos arquivos da pasta do projeto) */
-    extern const u8 gere_atua[], gere_atua_fim[];
-    extern const u8 pacote_nome[], pacote_nome_fim[];
-    if (!instalar_arquivo("/atualização/gere.atua", gere_atua,
-                          (u32)(gere_atua_fim - gere_atua))) return -2;
-    char caminho_pacote[64];
-    char nome_pacote[32];
-    u32 tam_nome = (u32)(pacote_nome_fim - pacote_nome);
-    if (!tam_nome || tam_nome >= sizeof(nome_pacote)) return -2;
-    memcpy(nome_pacote, pacote_nome, tam_nome);
-    nome_pacote[tam_nome] = 0;
-    strcpy(caminho_pacote, "/atualização/");
-    strcat(caminho_pacote, nome_pacote);
-    if (!instalar_pacote(caminho_pacote,
-                         (const u8 *)nucleo_endereco, tamanho_nucleo,
-                         (const u8 *)shell_endereco, tamanho_shell)) return -2;
 
     vfs_sincronizar();
     return 0;
@@ -1140,39 +1031,46 @@ static int tar_pular_entrada(fonte_tar_t *f, u32 tamanho)
     return fonte_pular_bytes(f, tamanho) && fonte_pular_bytes(f, resto);
 }
 
+/* REGRA DO PROJETO: o que muda na ISO muda no disco pela atualizacao.
+ * Cada entrada do pacote e gravada no disco no MESMO caminho relativo que
+ * tem na ISO (ex.: usr/shell.usr -> /usr/shell.usr; novo/x -> /novo/x),
+ * com as excecoes de layout que o "instalar" fixa (fontes/ e disco/) e
+ * duas exclusoes: manifesto.txt (metadado do pacote) e inicio/iso/ (boot
+ * do CD, so serve na ISO). Nomes antigos seguem aceitos para os pacotes
+ * ja publicados. */
 static const char *destino_do_pacote(const char *nome)
 {
-    static char destino_usr[80];
-    if (strcmp(nome, "nucleo/mailos.krn") == 0) return "/nucleo/mailos.krn";
-    if (strcmp(nome, "docs/LEIAME.TXT") == 0) return "/docs/LEIAME.TXT";
-    if (strcmp(nome, "atualização/gere.atua") == 0) return "/atualização/gere.atua";
-    /* o pacote usa o layout novo (fonte em usr/, boot em inicio/disco/), mas o
-     * destino no disco continua o do instalar: a estrutura do disco nao muda.
-     * Os nomes antigos seguem aceitos para os pacotes ja publicados. */
+    static char destino[128];
+    if (strcmp(nome, "manifesto.txt") == 0) return NULL;
+    if (strncmp(nome, "inicio/iso/", 11) == 0) return NULL;
+    /* excecoes de layout do disco (mesmos lugares que o "instalar" usa) */
     if (strcmp(nome, "usr/mailos-12x24.fnt") == 0 ||
         strcmp(nome, "fontes/mailos-12x24.fnt") == 0) return "/fontes/mailos-12x24.fnt";
     if (strcmp(nome, "inicio/disco/inimin.disk") == 0 ||
         strcmp(nome, "disco/inimin.disk") == 0) return "/disco/inimin.disk";
     if (strcmp(nome, "inicio/disco/inicio.disk") == 0 ||
         strcmp(nome, "disco/inicio.disk") == 0) return "/disco/inicio.disk";
-    if (strcmp(nome, "imagem/logo.img") == 0) return "/imagem/logo.img";
-    if (strcmp(nome, "inicio/iso/inimin.iso") == 0) return "/inicio/iso/inimin.iso";
-    if (strcmp(nome, "inicio/iso/inicio.iso") == 0) return "/inicio/iso/inicio.iso";
-    /* qualquer arquivo de usr/ ou sapp/ (shell, bibliotecas, apps) vai para
-     * a mesma pasta no disco, com o mesmo nome */
-    {
-        static const char *const pastas[] = { "usr/", "sapp/" };
-        for (u32 i = 0; i < sizeof(pastas) / sizeof(pastas[0]); i++) {
-            u32 tam = (u32)strlen(pastas[i]);
-            if (strncmp(nome, pastas[i], tam) != 0) continue;
-            if (!nome[tam] || strchr(nome + tam, '/')) continue;
-            strcpy(destino_usr, "/");
-            strncpy(destino_usr + 1, nome, sizeof(destino_usr) - 2);
-            destino_usr[sizeof(destino_usr) - 1] = 0;
-            return destino_usr;
-        }
+    /* todo o resto: igual a ISO */
+    if (strlen(nome) + 2 > sizeof(destino)) return NULL;
+    destino[0] = '/';
+    strcpy(destino + 1, nome);
+    return destino;
+}
+
+/* cria as pastas intermediarias de um caminho absoluto (/novo/sub/arq) */
+static int garantir_pasta(const char *caminho)
+{
+    char parcial[128];
+    u32 n = (u32)strlen(caminho);
+    if (n >= sizeof(parcial)) return 0;
+    memcpy(parcial, caminho, n + 1);
+    for (u32 i = 1; i < n; i++) {
+        if (parcial[i] != '/') continue;
+        parcial[i] = 0;
+        if (!vfs_existe(parcial) && !vfs_criar(parcial, VFS_TIPO_DIR)) return 0;
+        parcial[i] = '/';
     }
-    return NULL; /* manifesto.txt e desconhecidos: nao sao copiados */
+    return 1;
 }
 
 #define PACOTE_VIU_INIMIN  0x01
@@ -1243,15 +1141,8 @@ int vfs_aplicar_pacote(const char *nome)
     fonte_fechar(&fonte);
     if (!valido || vistos != PACOTE_VIU_BOOT) return -2;
 
-    /* pastas de destino (mesmas do instalar) */
-    static const char *const pastas[] = {
-        "/nucleo", "/usr", "/fontes", "/disco", "/docs", "/atualização",
-        "/imagem", "/inicio", "/inicio/iso", "/sapp"
-    };
-    for (u32 i = 0; i < sizeof(pastas) / sizeof(pastas[0]); i++) {
-        if (!vfs_existe(pastas[i]) && !vfs_criar(pastas[i], VFS_TIPO_DIR))
-            return -3;
-    }
+    /* as pastas de destino sao criadas sob demanda (garantir_pasta), igual a
+     * ISO: qualquer caminho novo do pacote chega no disco sem lista fixa */
 
     /* passada 2: substitui os arquivos e captura as imagens de boot */
     u8 *buf_inimin = NULL, *buf_inicio = NULL, *buf_nucleo = NULL, *buf_shell = NULL;
@@ -1284,6 +1175,7 @@ int vfs_aplicar_pacote(const char *nome)
         }
         int saida = -1;
         if (destino) {
+            if (!garantir_pasta(destino)) { ok = 0; break; }
             if (vfs_existe(destino)) vfs_remover(destino);
             if (!vfs_criar(destino, VFS_TIPO_ARQUIVO)) { ok = 0; break; }
             saida = vfs_abrir(destino, VFS_ESCREVER);

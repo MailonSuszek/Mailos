@@ -134,7 +134,7 @@ typedef struct {
 /* ------------------------------------------------------------------------- */
 typedef struct {
     char versao[16];             /* ex.: "0.1" */
-    char construcao[16];         /* ex.: "0.17.2026" */
+    char construcao[16];         /* ex.: "0.18.2026" */
     char ultima_atualizacao[64]; /* pacote aplicado; vazio = nunca atualizado */
     unsigned int origem;         /* 1=ISO, 2=disco */
 } info_sistema_t;
@@ -181,6 +181,7 @@ typedef struct {
 #define EVENTO_TECLA_CIMA   2
 #define EVENTO_MOUSE_MOVER  3
 #define EVENTO_MOUSE_BOTAO  4
+#define EVENTO_MOUSE_RODA   5   /* dy: notches da roda (positivo = para baixo) */
 
 #define EVENTO_MOD_SHIFT  (1u << 0)
 #define EVENTO_MOD_CTRL   (1u << 1)

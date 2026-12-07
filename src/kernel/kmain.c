@@ -47,7 +47,15 @@ void kmain(void)
     console_iniciar();
     registro_iniciar();
 
-    if (!bootinfo_imagem_tamanho()) mostrar_titulo();
+    /* Titulo no inicio so quando nao ha logo. Pelo CD o estagio 2 ja carregou
+     * a logo (imagem_tamanho preenchido). Pelo DISCO a logo e lida do UltraFS
+     * mais abaixo, entao o titulo fica adiado ate la - senao ele apareceria
+     * antes da splash (a splash limpa a tela e mostra o titulo de novo). */
+    int titulo_adiado = 0;
+    if (!bootinfo_imagem_tamanho()) {
+        if (bootinfo_origem_iso()) mostrar_titulo();
+        else titulo_adiado = 1;
+    }
 
     pmm_iniciar();
     /* reserva a regiao onde o bootloader carregou o shell separado */
@@ -129,7 +137,9 @@ void kmain(void)
             timer_esperar_ticks(3 * TIMER_FREQUENCIA);
         console_limpar();
         mostrar_titulo();
+        titulo_adiado = 0;
     }
+    if (titulo_adiado) mostrar_titulo();
     if (imagem_disco) kfree(imagem_disco);
 
     /* shell passa para o espaco de usuario (ring 3); nao roda mais em nucleo */

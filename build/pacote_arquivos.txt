@@ -3,8 +3,6 @@ docs/LEIAME.TXT
 imagem/logo.img
 inicio/disco/inicio.disk
 inicio/disco/inimin.disk
-inicio/iso/inicio.iso
-inicio/iso/inimin.iso
 manifesto.txt
 nucleo/mailos.krn
 sapp/arquivos.sapp

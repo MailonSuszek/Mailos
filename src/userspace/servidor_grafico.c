@@ -685,21 +685,6 @@ static int janela_no_ponto(int x, int y)
 /* Diz se o retangulo encosta em alguma outra janela. O fundo salvo de uma
  * janela sobreposta guarda os pixels da janela de baixo; deslocar esse fundo
  * junto com a janela de cima deixaria riscos/linhas fantasma. */
-static int janela_encosta_outra(int indice, int x, int y, int largura, int altura)
-{
-    for (int k = 0; k < total_janelas; k++) {
-        int outro = ordem[k];
-        janela_t *o;
-        if (outro == indice) continue;
-        o = &janelas[outro];
-        if (!o->ativa) continue;
-        if (x < o->x + o->largura && x + largura > o->x &&
-            y < o->y + o->altura && y + altura > o->y)
-            return 1;
-    }
-    return 0;
-}
-
 static void janela_mover(int indice, int x, int y)
 {
     janela_t *j = &janelas[indice];
@@ -712,12 +697,14 @@ static void janela_mover(int indice, int x, int y)
 
     if (!dx && !dy) return;
 
-    /* salto maior que a janela (eventos do mouse perdidos) ou retangulo que
-     * encosta em outra janela: restaura/captura o retangulo inteiro, porque
-     * o fundo salvo contem pixels da janela de baixo e nao pode ser deslocado */
-    if (absoluto(dx) >= w || absoluto(dy) >= h ||
-        janela_encosta_outra(indice, j->x, j->y, w, h) ||
-        janela_encosta_outra(indice, novo_x, novo_y, w, h)) {
+    /* salto maior que a janela (eventos do mouse perdidos): restaura/captura
+     * o retangulo inteiro. Tambem quando a janela nao esta no topo, pois
+     * desenhar por cima de outra exigiria recorte por z-order.
+     * No topo, mesmo encostando em outra janela, o caminho incremental vale:
+     * o fundo salvo e indexado pela posicao da tela e as janelas de baixo nao
+     * mudam durante o arrasto (restaurar tudo a cada pacote piscava a tela). */
+    int no_topo = total_janelas > 0 && ordem[total_janelas - 1] == indice;
+    if (absoluto(dx) >= w || absoluto(dy) >= h || !no_topo) {
         janela_restaurar(j);
         j->x = novo_x;
         j->y = novo_y;
@@ -819,6 +806,23 @@ static void evento_enviar(int indice, u32 tipo, int x, int y,
 
 static void tratar_mouse(const evento_t *evento)
 {
+    if (evento->tipo == EVENTO_MOUSE_RODA) {
+        /* roda: vai para a janela sob o cursor */
+        if (total_janelas > 0) {
+            int indice = janela_no_ponto(evento->x, evento->y);
+            if (indice >= 0) {
+                janela_t *j = &janelas[indice];
+                int rel_x = evento->x - (j->x + janela_interna_x());
+                int rel_y = evento->y - (j->y + janela_interna_y());
+                if (rel_x >= 0 && rel_y >= 0 &&
+                    rel_x < janela_interna_largura(j) &&
+                    rel_y < janela_interna_altura(j))
+                    evento_enviar(indice, GRAF_EVENTO_RODA, rel_x, rel_y,
+                                  evento->dy, 0, 0, evento->ticks);
+            }
+        }
+        return;
+    }
     if (evento->tipo == EVENTO_MOUSE_MOVER) {
         if (arrastando >= 0 && (evento->botoes & EVENTO_BOTAO_ESQ)) {
             if (arrastar_mover) janela_mover(arrastando, evento->x, evento->y);
@@ -928,7 +932,8 @@ static void tratar_eventos(void)
                 continue;
             }
             if (evento->tipo != EVENTO_MOUSE_MOVER &&
-                evento->tipo != EVENTO_MOUSE_BOTAO)
+                evento->tipo != EVENTO_MOUSE_BOTAO &&
+                evento->tipo != EVENTO_MOUSE_RODA)
                 continue;
 
             mouse_x = evento->x;

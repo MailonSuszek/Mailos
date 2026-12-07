@@ -13,7 +13,11 @@
 
 #define GH_HOST_API "api.github.com"
 #define GH_MAX_JSON (32 * 1024)
-#define GH_MAX_PKG  (256 * 1024)
+/* O pacote .auto cresce a cada construcao (a 0.17 ja passava de 460 KB,
+ * acima do antigo limite de 256 KB: o download era truncado em silencio e
+ * o "atualizar" falhava com -2 pacote invalido). 2 MB da folga para muitas
+ * construcoes futuras. */
+#define GH_MAX_PKG  (2 * 1024 * 1024)
 #define GH_MAX_REDIRECTS 5
 
 typedef struct {
@@ -387,7 +391,7 @@ int github_baixar_atualizacao(const char *repo, const char *nome,
 
     u32 tam_pacote = 0;
     r = gh_obter_url(asset.url, pacote, GH_MAX_PKG, &tam_pacote);
-    if (r < 0 || tam_pacote == 0 || tam_pacote > GH_MAX_PKG) {
+    if (r < 0 || tam_pacote == 0 || tam_pacote >= GH_MAX_PKG) {
         int erro_release = (r < 0) ? (-40 + r) : -46;
         /* espelho de recuperacao: o .auto tambem pode estar no proprio
          * repositorio (raw.githubusercontent.com responde direto, sem o
@@ -402,7 +406,7 @@ int github_baixar_atualizacao(const char *repo, const char *nome,
         console_printf("atualizar: Release falhou (%d); tentando espelho %s\n",
                        erro_release, asset.nome);
         r = gh_obter_url(url_espelho, pacote, GH_MAX_PKG, &tam_pacote);
-        if (r < 0 || tam_pacote == 0 || tam_pacote > GH_MAX_PKG) {
+        if (r < 0 || tam_pacote == 0 || tam_pacote >= GH_MAX_PKG) {
             kfree(pacote);
             return erro_release;
         }

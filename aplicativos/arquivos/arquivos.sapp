@@ -89,6 +89,40 @@ static void arq_clique(int x, int y)
     }
 }
 
+/* Modo cooperativo: o app NAO bloqueia mais o shell. Cada instancia tem seu
+ * proprio estado salvo (instancias[id].estado) e fila de eventos; a cada
+ * passo o estado da instancia e carregado no global "arq", processado e
+ * guardado de volta. Assim as funcoes existentes continuam valendo sem
+ * alteracao - e duas instancias podem ficar abertas ao mesmo tempo. */
+#define ARQ_FILA_EVENTOS 16
+
+typedef struct {
+    int usado;
+    int janela;
+    int fila_total;
+    grafico_evento_t fila[ARQ_FILA_EVENTOS];
+    arq_estado_t estado;
+} arq_instancia_t;
+
+static arq_instancia_t instancias[ARQ_MAX_INSTANCIAS];
+
+/* copia por bytes (o espaco de usuario freestanding nao tem memcpy) */
+static void arq_bytes_copiar(void *destino, const void *origem, unsigned int n)
+{
+    unsigned char *d = (unsigned char *)destino;
+    const unsigned char *o = (const unsigned char *)origem;
+    while (n--) *d++ = *o++;
+}
+
+static void arq_usar(int id)
+{
+    arq_bytes_copiar(&arq, &instancias[id].estado, sizeof(arq));
+}
+static void arq_guardar(int id)
+{
+    arq_bytes_copiar(&instancias[id].estado, &arq, sizeof(arq));
+}
+
 /* Retorno: 1 = sair do aplicativo. */
 static int arq_tecla(const grafico_evento_t *evento)
 {
@@ -128,13 +162,23 @@ static void arq_atualizar_hover(int x, int y)
     }
 }
 
-void arquivos_executar(void)
+/* Abre uma nova instancia do Gerenciador de Arquivos (janela propria).
+ * Retorno: id da instancia (>= 0) ou -1 se nao ha vaga/janela. */
+int arquivos_iniciar(void)
 {
-    grafico_evento_t evento;
-    int sair = 0;
+    int id = -1;
+    for (int i = 0; i < ARQ_MAX_INSTANCIAS; i++)
+        if (!instancias[i].usado) { id = i; break; }
+    if (id < 0) return -1;
 
-    arq.janela = janela_abrir("ARQUIVOS", 140, 90, 720, 520);
-    if (arq.janela < 0) return;
+    /* estado zerado desta instancia */
+    mem_definir(&arq, 0, sizeof(arq));
+    arq.entradas[0].nome[0] = 0;
+    char titulo[GRAF_TITULO_MAX];
+    texto_copiar(titulo, "ARQUIVOS", sizeof(titulo));
+    if (id > 0) texto_concatenar(titulo, " 2", sizeof(titulo));
+    arq.janela = janela_abrir(titulo, 140 + id * 48, 90 + id * 48, 720, 520);
+    if (arq.janela < 0) return -1;
 
     /* mostra o meio de boot: iniciado pela ISO lista o CD (/iso); pelo disco
      * lista o proprio disco (/). */
@@ -154,34 +198,98 @@ void arquivos_executar(void)
     arq_fonte_carregar();
     arq_navegar(arq.raiz, 1);
 
-    while (!sair && janela_ativa(arq.janela)) {
-        int houve_evento = 0;
-        janela_superficie_t superficie;
-        /* redimensionou a janela: refaz o layout no proximo desenho */
-        if (janela_superficie(arq.janela, &superficie) == 0 &&
-            (superficie.largura != arq.largura ||
-             superficie.altura != arq.altura))
-            arq.precisa_redesenhar = 1;
-        while (janela_evento(&evento)) {
-            houve_evento = 1;
-            if (evento.janela != arq.janela) continue;
-            if (evento.tipo == GRAF_EVENTO_MOVER) {
-                arq_atualizar_hover(evento.x, evento.y);
-            } else if (evento.tipo == GRAF_EVENTO_BOTAO_BAIXO) {
-                arq_clique(evento.x, evento.y);
-            } else if (evento.tipo == GRAF_EVENTO_TECLA) {
-                sair = arq_tecla(&evento);
-            }
-        }
-        if (arq.precisa_redesenhar) {
-            if (arq_desenhar() != 0) break;
-            arq.precisa_redesenhar = 0;
-        }
-        if (!houve_evento) arq_syscall(SYS_CEDER, 0, 0, 0);
+    instancias[id].usado = 1;
+    instancias[id].janela = arq.janela;
+    instancias[id].fila_total = 0;
+    arq_guardar(id);
+    return id;
+}
+
+/* Um passo da instancia: processa os eventos que chegaram para ela e
+ * redesenha se preciso. Nao bloqueia - o shell continua rodando. */
+static void arq_passo(int id)
+{
+    int sair = 0;
+    arq_usar(id);
+
+    if (!janela_ativa(arq.janela)) {
+        instancias[id].usado = 0;
+        return;
     }
 
-    if (sair) janela_fechar(arq.janela);
+    janela_superficie_t superficie;
+    if (janela_superficie(arq.janela, &superficie) == 0 &&
+        (superficie.largura != arq.largura ||
+         superficie.altura != arq.altura))
+        arq.precisa_redesenhar = 1;
 
-    /* descarta teclas que ficaram na fila do console enquanto o app rodava */
-    while (arq_syscall(SYS_LER_TECLA, 0, 0, 0) >= 0) { }
+    for (int e = 0; e < instancias[id].fila_total; e++) {
+        grafico_evento_t *evento = &instancias[id].fila[e];
+        if (evento->tipo == GRAF_EVENTO_MOVER) {
+            /* durante um arrasto (janela ou barra de rolagem) o hover muda a
+             * cada pacote do mouse; redesenhar a janela inteira a cada um
+             * deixava a tela piscando. So atualiza o hover com o botao solto. */
+            if (!arq.botao_pressionado) arq_atualizar_hover(evento->x, evento->y);
+        } else if (evento->tipo == GRAF_EVENTO_BOTAO_BAIXO) {
+            arq.botao_pressionado = 1;
+            arq_clique(evento->x, evento->y);
+        } else if (evento->tipo == GRAF_EVENTO_BOTAO_CIMA) {
+            arq.botao_pressionado = 0;
+        } else if (evento->tipo == GRAF_EVENTO_RODA) {
+            /* roda do mouse: rola a lista (codigo = notches, + = para baixo) */
+            int maximo = arq.total_entradas - arq.itens_visiveis;
+            if (maximo < 0) maximo = 0;
+            arq.rolagem += evento->codigo * 3;
+            if (arq.rolagem < 0) arq.rolagem = 0;
+            if (arq.rolagem > maximo) arq.rolagem = maximo;
+            arq.precisa_redesenhar = 1;
+        } else if (evento->tipo == GRAF_EVENTO_TECLA) {
+            sair = arq_tecla(evento);
+        }
+    }
+    instancias[id].fila_total = 0;
+
+    if (sair) {
+        janela_fechar(arq.janela);
+        instancias[id].usado = 0;
+        return;
+    }
+
+    if (arq.precisa_redesenhar) {
+        /* desenha uma vez e limpa o pedido mesmo se o servidor ignorar (janela
+         * coberta por outra): o buffer de conteudo ja fica pronto para quando
+         * a janela voltar ao topo, sem redesenhar sem parar a cada passo */
+        arq_desenhar();
+        arq.precisa_redesenhar = 0;
+    }
+    arq_guardar(id);
+}
+
+/* Distribui os eventos do servidor grafico para a instancia dona da janela
+ * e roda um passo de cada uma. Chamado pelo shell no laco ocioso. */
+void arquivos_bombear(void)
+{
+    grafico_evento_t evento;
+
+    while (janela_evento(&evento)) {
+        for (int i = 0; i < ARQ_MAX_INSTANCIAS; i++) {
+            if (!instancias[i].usado || instancias[i].janela != evento.janela)
+                continue;
+            if (instancias[i].fila_total < ARQ_FILA_EVENTOS)
+                arq_bytes_copiar(&instancias[i].fila[instancias[i].fila_total++],
+                                 &evento, sizeof(evento));
+            break;
+        }
+    }
+    for (int i = 0; i < ARQ_MAX_INSTANCIAS; i++) {
+        if (instancias[i].usado) arq_passo(i);
+    }
+}
+
+int arquivos_abertos(void)
+{
+    int total = 0;
+    for (int i = 0; i < ARQ_MAX_INSTANCIAS; i++)
+        if (instancias[i].usado) total++;
+    return total;
 }

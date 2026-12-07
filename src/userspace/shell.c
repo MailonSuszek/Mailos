@@ -38,6 +38,13 @@ const cabecalho_imagem_usuario_t entradas_programas = {
 
 /* numeros SYS_*, info_*_t e mensagem_ipc_t vem de mailos_abi.h; o protocolo
  * da fila "grafico" vem de grafico_protocolo.h. */
+
+/* Gerenciador de Arquivos carregado em /sapp/arquivos.sapp (area reservada
+ * da imagem). Roda em passos cooperativos: o shell continua funcionando. */
+extern int  arquivos_iniciar(void);
+extern void arquivos_bombear(void);
+extern int  arquivos_abertos(void);
+static int app_carregado;
 #define DISCOS_MAXIMO MAILOS_MAX_DISCOS
 
 /* Estado compartilhado com o servidor grafico: os dois processos rodam na
@@ -152,6 +159,10 @@ static int ler_linha(char *buf, int max, const char *prompt)
     for (;;) {
         int c = syscall(SYS_LER_TECLA, 0, 0, 0);
         if (c < 0) {                        /* nada na fila: cede a CPU */
+            if (app_carregado) {            /* mantem as janelas do app vivas */
+                arquivos_bombear();
+                if (!arquivos_abertos()) app_carregado = 0;
+            }
             syscall(SYS_CEDER, 0, 0, 0);
             continue;
         }
@@ -266,10 +277,11 @@ static void comando_instalar(void)
 /* Gerenciador de Arquivos: aplicativo de sistema (.sapp) como executavel
  * SEPARADO (/sapp/arquivos.sapp). O shell carrega o binario do meio de boot
  * na area reservada da imagem (0x40F00000; ver src/userspace/shell.ld) e
- * chama a entrada. O shell.usr nao leva a secao .app. */
+ * inicia uma instancia. O app roda em passos cooperativos (arquivos_bombear)
+ * enquanto o shell continua funcionando - da para ter duas janelas abertas.
+ * O shell.usr nao leva a secao .app. */
 #define ARQUIVOS_ENDERECO       0x40F00000u
 #define ARQUIVOS_TAMANHO_MAXIMO  0x00100000u
-extern void arquivos_executar(void);
 
 static int carregar_arquivos(int origem_iso)
 {
@@ -304,11 +316,17 @@ static int carregar_arquivos(int origem_iso)
 
 static void comando_arquivos(int origem_iso)
 {
-    if (!carregar_arquivos(origem_iso)) {
-        print("Aplicativo nao encontrado: /sapp/arquivos.sapp\n");
-        return;
+    /* a imagem so e (re)carregada sem nenhuma instancia viva: recarregar
+     * zeraria a BSS e apagaria o estado das janelas ja abertas. */
+    if (!app_carregado) {
+        if (!carregar_arquivos(origem_iso)) {
+            print("Aplicativo nao encontrado: /sapp/arquivos.sapp\n");
+            return;
+        }
+        app_carregado = 1;
     }
-    arquivos_executar();
+    if (arquivos_iniciar() < 0)
+        print("Nao foi possivel abrir outra janela do Gerenciador de Arquivos.\n");
 }
 
 static void imprimir_ip(u32 ip)

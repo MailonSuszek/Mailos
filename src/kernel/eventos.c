@@ -76,6 +76,11 @@ void eventos_mouse_botao(u32 mudados, int x, int y, u32 botoes)
     evento_inserir(EVENTO_MOUSE_BOTAO, mudados, 0, x, y, 0, 0, 0, botoes);
 }
 
+void eventos_mouse_roda(int delta, int x, int y)
+{
+    evento_inserir(EVENTO_MOUSE_RODA, 0, 0, x, y, 0, delta, 0, 0);
+}
+
 int eventos_ler(evento_entrada_t *destino, int maximo)
 {
     int n = 0;

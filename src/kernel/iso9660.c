@@ -58,9 +58,23 @@ static void iso_nome_registro(const u8 *registro, char *saida, int maximo)
     int n = 0;
     if (maximo <= 0) return;
     if (iso_joliet) {
-        for (int i = 0; i + 1 < tam && n < maximo - 1; i += 2) {
+        /* Joliet e UCS-2 (UTF-16): converte para UTF-8, preservando os
+         * acentos portugueses (antes tudo >= 128 virava '?'). */
+        for (int i = 0; i + 1 < tam && n + 3 < maximo; i += 2) {
             unsigned int c = ((unsigned int)nome[i] << 8) | nome[i + 1];
-            saida[n++] = c < 128 ? (char)c : '?';
+            if (c == 0) break;
+            if (c < 0x80) {
+                saida[n++] = (char)c;
+            } else if (c < 0x800) {
+                saida[n++] = (char)(0xC0 | (c >> 6));
+                saida[n++] = (char)(0x80 | (c & 0x3F));
+            } else if (c >= 0xD800 && c <= 0xDFFF) {
+                saida[n++] = '?';   /* par substituto: simplifica */
+            } else {
+                saida[n++] = (char)(0xE0 | (c >> 12));
+                saida[n++] = (char)(0x80 | ((c >> 6) & 0x3F));
+                saida[n++] = (char)(0x80 | (c & 0x3F));
+            }
         }
     } else {
         for (int i = 0; i < tam && n < maximo - 1; i++) {

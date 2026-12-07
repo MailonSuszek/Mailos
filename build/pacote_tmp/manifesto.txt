@@ -1,7 +1,7 @@
 MAILOS BETA v0.1 - PACOTE DE ATUALIZACAO
-pacote: 0_17_2026_al.auto
-versao: 0.17.2026
-data da compilacao: 2026-12-06
+pacote: 0_18_2026_x.auto
+versao: 0.18.2026
+data da compilacao: 2026-12-07
 conteudo:
   manifesto.txt
   nucleo/mailos.krn
@@ -24,8 +24,6 @@ conteudo:
   usr/eventos.evt
   usr/libeventos.evt
   imagem/logo.img
-  inicio/iso/inimin.iso
-  inicio/iso/inicio.iso
   sapp/arquivos.sapp
   docs/LEIAME.TXT
   atualização/gere.atua

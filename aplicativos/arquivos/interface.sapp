@@ -66,9 +66,66 @@ void arq_fonte_carregar(void)
 
 int arq_texto_altura(void) { return arq_fonte.altura * arq_fonte.escala; }
 int arq_texto_avanco(void) { return (arq_fonte.largura + 1) * arq_fonte.escala; }
+
+/* Decodifica um caractere UTF-8 e avanca o ponteiro (nomes de arquivos como
+ * "atualização" chegam em UTF-8 do VFS). */
+static u32 arq_utf8_cp(const char **texto)
+{
+    const unsigned char *t = (const unsigned char *)*texto;
+    unsigned char b = t[0];
+    u32 cp;
+    int extra;
+    if (b < 0x80) { cp = b; extra = 0; }
+    else if ((b & 0xE0) == 0xC0) { cp = b & 0x1F; extra = 1; }
+    else if ((b & 0xF0) == 0xE0) { cp = b & 0x0F; extra = 2; }
+    else if ((b & 0xF8) == 0xF0) { cp = b & 0x07; extra = 3; }
+    else { *texto += 1; return '?'; }
+    for (int i = 1; i <= extra; i++) {
+        if ((t[i] & 0xC0) != 0x80) { *texto += 1; return '?'; }
+        cp = (cp << 6) | (t[i] & 0x3F);
+    }
+    *texto += 1 + extra;
+    return cp;
+}
+
+/* Codigo Unicode -> glifo da fonte. A fonte so tem glifos ASCII de verdade
+ * (os demais slots sao uma caixa vazia), entao os acentos portugueses viram a
+ * letra-base: "atualização" aparece como "atualizacao". */
+static u32 arq_glifo(u32 cp)
+{
+    switch (cp) {
+        case 0xC1: case 0xC0: case 0xC2: case 0xC3: return 'A';
+        case 0xC7: return 'C';
+        case 0xC9: case 0xCA: return 'E';
+        case 0xCD: return 'I';
+        case 0xD3: case 0xD4: case 0xD5: return 'O';
+        case 0xDA: case 0xDC: return 'U';
+        case 0xE1: case 0xE0: case 0xE2: case 0xE3: return 'a';
+        case 0xE7: return 'c';
+        case 0xE9: case 0xEA: return 'e';
+        case 0xED: return 'i';
+        case 0xF3: case 0xF4: case 0xF5: return 'o';
+        case 0xFA: case 0xFC: return 'u';
+        case 0xA0: return ' ';
+        case 0xBA: return 'o';
+        case 0xAA: return 'a';
+        default: break;
+    }
+    return cp < 128 ? cp : '?';
+}
+
+/* Quantidade de caracteres (codigos), nao de bytes. */
+static int arq_texto_caracteres(const char *texto)
+{
+    int n = 0;
+    if (!texto) return 0;
+    while (*texto) { arq_utf8_cp(&texto); n++; }
+    return n;
+}
+
 int arq_texto_largura(const char *texto)
 {
-    return texto_comprimento(texto) * arq_texto_avanco();
+    return arq_texto_caracteres(texto) * arq_texto_avanco();
 }
 
 /* Desenha um texto no buffer (pixels acesos do glifo; fundo preservado). */
@@ -76,8 +133,8 @@ void arq_texto(fer_buffer_t *b, int x, int y, const char *texto, u32 cor)
 {
     int cursor = x;
     if (!texto) return;
-    for (; *texto; texto++) {
-        unsigned char c = (unsigned char)*texto;
+    while (*texto) {
+        unsigned int c = (unsigned int)arq_glifo(arq_utf8_cp(&texto));
         if (arq_fonte.dados) {
             const unsigned char *glifo =
                 arq_fonte.dados + (u32)c * arq_fonte.altura * 2;
@@ -104,7 +161,7 @@ void arq_texto(fer_buffer_t *b, int x, int y, const char *texto, u32 cor)
 
 /* Texto cortado no espaco maximo, terminando com "..." se nao couber. */
 void arq_texto_limite(fer_buffer_t *b, int x, int y, const char *texto,
-                     u32 cor, int maximo)
+                      u32 cor, int maximo)
 {
     int avanco = arq_texto_avanco();
     char parte[80];
@@ -113,13 +170,19 @@ void arq_texto_limite(fer_buffer_t *b, int x, int y, const char *texto,
     if (maximo < avanco || !texto) return;
     cabe = maximo / avanco;
     if (cabe > (int)sizeof(parte) - 4) cabe = (int)sizeof(parte) - 4;
-    while (texto[n] && n < cabe) { parte[n] = texto[n]; n++; }
-    parte[n] = 0;
-    if (texto[n] && n > 3) {
-        parte[n - 3] = '.';
-        parte[n - 2] = '.';
-        parte[n - 1] = '.';
+    int truncar = arq_texto_caracteres(texto) > cabe;
+    int alvo = truncar ? cabe - 3 : cabe;
+    const char *t = texto;
+    for (int i = 0; i < alvo && *t; i++) {
+        const char *ini = t;
+        arq_utf8_cp(&t);
+        int tam = (int)(t - ini);
+        if (n + tam >= (int)sizeof(parte) - 3) break;
+        for (int k = 0; k < tam; k++) parte[n + k] = ini[k];
+        n += tam;
     }
+    if (truncar) { parte[n++] = '.'; parte[n++] = '.'; parte[n++] = '.'; }
+    parte[n] = 0;
     arq_texto(b, x, y, parte, cor);
 }
 
@@ -128,15 +191,18 @@ void arq_texto_caminho(fer_buffer_t *b, int x, int y, const char *texto,
                       u32 cor, int maximo)
 {
     int avanco = arq_texto_avanco();
-    int n = texto_comprimento(texto);
     int cabe = maximo / avanco;
-    if (cabe <= 3) return;
-    if (n <= cabe) {
+    if (cabe <= 3 || !texto) return;
+    int total = arq_texto_caracteres(texto);
+    if (total <= cabe) {
         arq_texto(b, x, y, texto, cor);
         return;
     }
+    /* pula os primeiros caracteres para mostrar so o fim do caminho */
+    const char *t = texto;
+    for (int i = 0; i < total - (cabe - 3); i++) arq_utf8_cp(&t);
     arq_texto(b, x, y, "...", cor);
-    arq_texto(b, x + 3 * avanco, y, texto + (n - (cabe - 3)), cor);
+    arq_texto(b, x + 3 * avanco, y, t, cor);
 }
 
 void arq_linha(fer_buffer_t *b, int x0, int y0, int x1, int y1, u32 cor)

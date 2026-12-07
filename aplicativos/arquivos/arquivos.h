@@ -41,6 +41,7 @@ typedef struct {
     int selecionado;
     int rolagem;
     int hover;
+    int botao_pressionado;               /* 1 entre BOTAO_BAIXO e BOTAO_CIMA */
     int precisa_redesenhar;
     char caminho[ARQ_CAMINHO_MAXIMO];
     char raiz[ARQ_CAMINHO_MAXIMO];        /* meio de boot: "/" ou "/iso" */
@@ -95,6 +96,9 @@ void arq_juntar_caminho(const char *base, const char *nome, char *saida,
 void arq_formatar_tamanho(u32 bytes, char *saida, int maximo);
 
 /* arquivos.sapp */
-void arquivos_executar(void);
+#define ARQ_MAX_INSTANCIAS 2
+int  arquivos_iniciar(void);   /* abre uma instancia; retorna o id ou -1 */
+void arquivos_bombear(void);   /* um passo de cada instancia aberta */
+int  arquivos_abertos(void);   /* quantas instancias estao abertas */
 
 #endif
