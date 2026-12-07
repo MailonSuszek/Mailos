@@ -74,6 +74,7 @@ enum {
     SYS_LER_EVENTO = 39,
     SYS_VIDEO_CAPTURAR = 40,
     SYS_IPC_ENVIAR_MENSAGEM = 41,
+    SYS_LISTAR_DIRETORIO = 42,
     SYS_YIELD = SYS_CEDER
 };
 
@@ -133,7 +134,7 @@ typedef struct {
 /* ------------------------------------------------------------------------- */
 typedef struct {
     char versao[16];             /* ex.: "0.1" */
-    char construcao[16];         /* ex.: "0.16.2026" */
+    char construcao[16];         /* ex.: "0.17.2026" */
     char ultima_atualizacao[64]; /* pacote aplicado; vazio = nunca atualizado */
     unsigned int origem;         /* 1=ISO, 2=disco */
 } info_sistema_t;
@@ -214,6 +215,11 @@ typedef struct {
 /* ------------------------------------------------------------------------- */
 /* VFS (SYS_ESTAT)                                                          */
 /* ------------------------------------------------------------------------- */
+/* valores de vfs_info_t.tipo (os mesmos do UltraFS) */
+#define MAILOS_TIPO_ARQUIVO     1
+#define MAILOS_TIPO_DIRETORIO   2
+#define MAILOS_TIPO_DISPOSITIVO 3
+
 typedef struct {
     unsigned int inode;
     unsigned int tipo;

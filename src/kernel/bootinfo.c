@@ -10,8 +10,10 @@ static info_boot_t    informacao_boot;
 static int boot_valido;
 
 /* Tamanho do manifesto para cada versao: a versao 1 (bootloader antigo) nao
- * tem os campos da imagem no fim, entao nao podem ser lidos dela. */
+ * tem os campos da imagem no fim, e a 2 nao tem os da ISO; campos alem do
+ * tamanho da versao nao podem ser lidos. */
 #define BOOT_TAMANHO_V1 36u
+#define BOOT_TAMANHO_V2 44u
 
 static int faixa_boot_valida(const info_boot_t *info)
 {
@@ -31,6 +33,13 @@ static int faixa_boot_valida(const info_boot_t *info)
             info->imagem_endereco != BOOT_IMAGEM_ENDERECO) return 0;
         if (!info->imagem_tamanho && info->imagem_endereco != 0 &&
             info->imagem_endereco != BOOT_IMAGEM_ENDERECO) return 0;
+    }
+    if (info->versao >= 3) {
+        if (info->iso_tamanho > BOOT_ISO_MAX) return 0;
+        if (info->iso_tamanho &&
+            info->iso_endereco != BOOT_ISO_ENDERECO) return 0;
+        if (!info->iso_tamanho && info->iso_endereco != 0 &&
+            info->iso_endereco != BOOT_ISO_ENDERECO) return 0;
     }
     return 1;
 }
@@ -60,8 +69,9 @@ void bootinfo_iniciar(void)
     boot_valido = 0;
     memset(&informacao_boot, 0, sizeof(informacao_boot));
     if (faixa_boot_valida(origem)) {
-        u32 tamanho = origem->versao >= 2 ? sizeof(informacao_boot)
-                                         : BOOT_TAMANHO_V1;
+        u32 tamanho = origem->versao >= 3 ? sizeof(informacao_boot)
+                      : origem->versao == 2 ? BOOT_TAMANHO_V2
+                                           : BOOT_TAMANHO_V1;
         memcpy(&informacao_boot, origem, tamanho);
         boot_valido = 1;
     } else {
@@ -142,6 +152,16 @@ u32 bootinfo_imagem_endereco(void)
 u32 bootinfo_imagem_tamanho(void)
 {
     return informacao_boot.imagem_tamanho;
+}
+
+u32 bootinfo_iso_endereco(void)
+{
+    return informacao_boot.iso_tamanho ? informacao_boot.iso_endereco : 0;
+}
+
+u32 bootinfo_iso_tamanho(void)
+{
+    return informacao_boot.iso_tamanho;
 }
 
 const info_memoria_t *bootinfo_memoria(void)

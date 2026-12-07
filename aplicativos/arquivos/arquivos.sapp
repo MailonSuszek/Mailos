@@ -1,0 +1,187 @@
+/* Mailos Beta v0.1 - Gerenciador de Arquivos: entrada e laco de eventos
+ *
+ * Abre a janela do app, decide o meio de boot (ISO em /iso ou disco em /)
+ * e trata cliques, teclado e movimento do mouse que o servidor grafico
+ * entrega pela fila de eventos. Desenho em interface.sapp, listagem em
+ * navegacao.sapp e icones em icones.sapp.
+ */
+#include "arquivos.h"
+#include "grafico_protocolo.h"
+#include "janela.jan"
+#include "texto.str"
+
+arq_estado_t arq;
+
+static void arq_garantir_visivel(void)
+{
+    if (arq.selecionado < 0) return;
+    if (arq.selecionado < arq.rolagem) arq.rolagem = arq.selecionado;
+    if (arq.selecionado >= arq.rolagem + arq.itens_visiveis)
+        arq.rolagem = arq.selecionado - arq.itens_visiveis + 1;
+    arq.precisa_redesenhar = 1;
+}
+
+static void arq_mover_selecao(int passo)
+{
+    if (arq.total_entradas == 0) return;
+    if (arq.selecionado < 0) arq.selecionado = 0;
+    else arq.selecionado += passo;
+    if (arq.selecionado < 0) arq.selecionado = 0;
+    if (arq.selecionado >= arq.total_entradas)
+        arq.selecionado = arq.total_entradas - 1;
+    arq_garantir_visivel();
+}
+
+static void arq_abrir_selecionado(void)
+{
+    char novo[ARQ_CAMINHO_MAXIMO];
+    if (arq.selecionado < 0 || arq.selecionado >= arq.total_entradas) return;
+    if (arq.entradas[arq.selecionado].tipo != MAILOS_TIPO_DIRETORIO) return;
+    arq_juntar_caminho(arq.caminho, arq.entradas[arq.selecionado].nome, novo,
+                       sizeof(novo));
+    arq_navegar(novo, 1);
+}
+
+static void arq_clique(int x, int y)
+{
+    int tamanho = arq.barra_altura - 12;
+
+    /* barra de ferramentas: voltar, avancar, subir */
+    if (y < arq.barra_altura) {
+        if (y >= 6 && y < 6 + tamanho) {
+            if (x >= 8 && x < 8 + tamanho) { arq_voltar(); return; }
+            if (x >= 8 + tamanho + 6 && x < 8 + 2 * tamanho + 6) { arq_avancar(); return; }
+            if (x >= 8 + 2 * (tamanho + 6) && x < 8 + 3 * tamanho + 12) { arq_subir(); return; }
+        }
+        return;
+    }
+
+    /* rodape */
+    if (y >= arq.altura - arq.rodape_altura) return;
+
+    /* barra de rolagem: clicar acima/abaixo do polegar pagina */
+    if (x >= arq.largura - 14 && arq.total_entradas > arq.itens_visiveis) {
+        int posicao = arq_thumb_y();
+        int altura = arq_thumb_altura();
+        if (y < posicao) arq.rolagem -= arq.itens_visiveis;
+        else if (y >= posicao + altura) arq.rolagem += arq.itens_visiveis;
+        if (arq.rolagem < 0) arq.rolagem = 0;
+        if (arq.rolagem > arq.total_entradas - arq.itens_visiveis)
+            arq.rolagem = arq.total_entradas - arq.itens_visiveis;
+        arq.precisa_redesenhar = 1;
+        return;
+    }
+
+    /* lista: pasta entra, arquivo seleciona (ainda nao abre arquivos) */
+    {
+        int linha = (y - arq.topo_lista) / arq.linha_altura;
+        int indice = arq.rolagem + linha;
+        if (indice < 0 || indice >= arq.total_entradas) return;
+        if (arq.entradas[indice].tipo == MAILOS_TIPO_DIRETORIO) {
+            char novo[ARQ_CAMINHO_MAXIMO];
+            arq_juntar_caminho(arq.caminho, arq.entradas[indice].nome, novo,
+                               sizeof(novo));
+            arq_navegar(novo, 1);
+        } else {
+            arq.selecionado = indice;
+            arq.precisa_redesenhar = 1;
+        }
+    }
+}
+
+/* Retorno: 1 = sair do aplicativo. */
+static int arq_tecla(const grafico_evento_t *evento)
+{
+    if (evento->codigo == 0x01) return 1;              /* Esc */
+    if (evento->codigo == EVENTO_CODIGO_ESQ) { arq_voltar(); return 0; }
+    if (evento->codigo == EVENTO_CODIGO_DIR) { arq_avancar(); return 0; }
+    if (evento->codigo == EVENTO_CODIGO_ACIMA) { arq_mover_selecao(-1); return 0; }
+    if (evento->codigo == EVENTO_CODIGO_ABAIXO) { arq_mover_selecao(1); return 0; }
+    if (evento->codigo == EVENTO_CODIGO_HOME) {
+        arq.selecionado = 0;
+        arq_garantir_visivel();
+        return 0;
+    }
+    if (evento->codigo == EVENTO_CODIGO_FIM) {
+        arq.selecionado = arq.total_entradas - 1;
+        arq_garantir_visivel();
+        return 0;
+    }
+    if (evento->codigo == 0x1C) {                      /* Enter */
+        arq_abrir_selecionado();
+        return 0;
+    }
+    return 0;
+}
+
+static void arq_atualizar_hover(int x, int y)
+{
+    int novo = -1;
+    if (y >= arq.topo_lista && y < arq.topo_lista + arq.altura_lista) {
+        int linha = (y - arq.topo_lista) / arq.linha_altura;
+        int indice = arq.rolagem + linha;
+        if (indice >= 0 && indice < arq.total_entradas) novo = indice;
+    }
+    if (novo != arq.hover) {
+        arq.hover = novo;
+        arq.precisa_redesenhar = 1;
+    }
+}
+
+void arquivos_executar(void)
+{
+    grafico_evento_t evento;
+    int sair = 0;
+
+    arq.janela = janela_abrir("ARQUIVOS", 140, 90, 720, 520);
+    if (arq.janela < 0) return;
+
+    /* mostra o meio de boot: iniciado pela ISO lista o CD (/iso); pelo disco
+     * lista o proprio disco (/). */
+    {
+        info_sistema_t sistema;
+        sistema.origem = 0;
+        arq_syscall(SYS_SOBRE, (u32)&sistema, 0, 0);
+        texto_copiar(arq.raiz, "/", sizeof(arq.raiz));
+        if (sistema.origem == 1) {
+            vfs_info_t teste[1];
+            if (arq_syscall(SYS_LISTAR_DIRETORIO, (u32)"/iso",
+                            (u32)teste, 1) >= 0)
+                texto_copiar(arq.raiz, "/iso", sizeof(arq.raiz));
+        }
+    }
+
+    arq_fonte_carregar();
+    arq_navegar(arq.raiz, 1);
+
+    while (!sair && janela_ativa(arq.janela)) {
+        int houve_evento = 0;
+        janela_superficie_t superficie;
+        /* redimensionou a janela: refaz o layout no proximo desenho */
+        if (janela_superficie(arq.janela, &superficie) == 0 &&
+            (superficie.largura != arq.largura ||
+             superficie.altura != arq.altura))
+            arq.precisa_redesenhar = 1;
+        while (janela_evento(&evento)) {
+            houve_evento = 1;
+            if (evento.janela != arq.janela) continue;
+            if (evento.tipo == GRAF_EVENTO_MOVER) {
+                arq_atualizar_hover(evento.x, evento.y);
+            } else if (evento.tipo == GRAF_EVENTO_BOTAO_BAIXO) {
+                arq_clique(evento.x, evento.y);
+            } else if (evento.tipo == GRAF_EVENTO_TECLA) {
+                sair = arq_tecla(&evento);
+            }
+        }
+        if (arq.precisa_redesenhar) {
+            if (arq_desenhar() != 0) break;
+            arq.precisa_redesenhar = 0;
+        }
+        if (!houve_evento) arq_syscall(SYS_CEDER, 0, 0, 0);
+    }
+
+    if (sair) janela_fechar(arq.janela);
+
+    /* descarta teclas que ficaram na fila do console enquanto o app rodava */
+    while (arq_syscall(SYS_LER_TECLA, 0, 0, 0) >= 0) { }
+}

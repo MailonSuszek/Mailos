@@ -1,0 +1,148 @@
+/* Mailos Beta v0.1 - Gerenciador de Arquivos: icones
+ *
+ * Um icone por categoria de entrada: pasta e, para arquivos, documento,
+ * imagem, biblioteca, programa, pacote ou generico. Todos seguem o mesmo
+ * estilo (formas chapadas, contorno suave) para a interface ficar coesa.
+ */
+#include "arquivos.h"
+
+#define COR_PASTA         FER_RGB(242, 178, 62)
+#define COR_PASTA_CLARA   FER_RGB(255, 209, 102)
+#define COR_PASTA_ESCURA  FER_RGB(176, 122, 31)
+#define COR_PAGINA        FER_RGB(255, 255, 255)
+#define COR_PAGINA_LINHA  FER_RGB(154, 167, 184)
+#define COR_DOC_LINHA     FER_RGB(107, 135, 181)
+#define COR_IMAGEM_MONTE  FER_RGB(88, 165, 92)
+#define COR_IMAGEM_SOL    FER_RGB(242, 201, 76)
+#define COR_LIVRO         FER_RGB(124, 151, 201)
+#define COR_LIVRO_ESCURO  FER_RGB(91, 127, 199)
+#define COR_PROGRAMA      FER_RGB(60, 74, 99)
+#define COR_PROGRAMA_TOPO FER_RGB(90, 108, 138)
+#define COR_PROGRAMA_SETA FER_RGB(126, 211, 130)
+#define COR_PACOTE        FER_RGB(201, 162, 107)
+#define COR_PACOTE_ESCURO FER_RGB(160, 124, 73)
+#define COR_GENERICO      FER_RGB(150, 160, 175)
+
+/* categorias de icone */
+#define CAT_PASTA      0
+#define CAT_DOCUMENTO  1
+#define CAT_IMAGEM     2
+#define CAT_BIBLIOTECA 3
+#define CAT_PROGRAMA   4
+#define CAT_PACOTE     5
+#define CAT_OUTRO      6
+
+static int arq_extensao_e(const char *extensao, const char *alvo)
+{
+    while (*extensao && *alvo) {
+        char a = *extensao, b = *alvo;
+        if (a >= 'a' && a <= 'z') a = (char)(a - 32);
+        if (b >= 'a' && b <= 'z') b = (char)(b - 32);
+        if (a != b) return 0;
+        extensao++;
+        alvo++;
+    }
+    return *extensao == 0 && *alvo == 0;
+}
+
+static const char *arq_extensao(const char *nome)
+{
+    const char *ponto = 0;
+    for (const char *p = nome; *p; p++)
+        if (*p == '.') ponto = p;
+    return ponto && ponto[1] ? ponto + 1 : 0;
+}
+
+int arq_categoria(const char *nome)
+{
+    const char *ext = arq_extensao(nome);
+    if (!ext) return CAT_OUTRO;
+    if (arq_extensao_e(ext, "txt") || arq_extensao_e(ext, "md") ||
+        arq_extensao_e(ext, "doc") || arq_extensao_e(ext, "pdf") ||
+        arq_extensao_e(ext, "rtf") || arq_extensao_e(ext, "log"))
+        return CAT_DOCUMENTO;
+    if (arq_extensao_e(ext, "img") || arq_extensao_e(ext, "png") ||
+        arq_extensao_e(ext, "jpg") || arq_extensao_e(ext, "jpeg") ||
+        arq_extensao_e(ext, "bmp") || arq_extensao_e(ext, "gif"))
+        return CAT_IMAGEM;
+    if (arq_extensao_e(ext, "gfx") || arq_extensao_e(ext, "fer") ||
+        arq_extensao_e(ext, "jan") || arq_extensao_e(ext, "str") ||
+        arq_extensao_e(ext, "con") || arq_extensao_e(ext, "mem") ||
+        arq_extensao_e(ext, "evt") || arq_extensao_e(ext, "h") ||
+        arq_extensao_e(ext, "c"))
+        return CAT_BIBLIOTECA;
+    if (arq_extensao_e(ext, "krn") || arq_extensao_e(ext, "usr") ||
+        arq_extensao_e(ext, "sapp") || arq_extensao_e(ext, "app") ||
+        arq_extensao_e(ext, "elf") || arq_extensao_e(ext, "bin"))
+        return CAT_PROGRAMA;
+    if (arq_extensao_e(ext, "auto") || arq_extensao_e(ext, "tar") ||
+        arq_extensao_e(ext, "zip") || arq_extensao_e(ext, "gz"))
+        return CAT_PACOTE;
+    return CAT_OUTRO;
+}
+
+static void arq_icone_pagina(fer_buffer_t *b, int x, int y, int s, u32 detalhe)
+{
+    int m = s / 8;
+    arq_contorno(b, x + m, y, s - 2 * m, s, COR_PAGINA_LINHA);
+    fer_retangulo(b, x + m + 1, y + 1, s - 2 * m - 2, s - 2, COR_PAGINA);
+    /* canto dobrado */
+    arq_linha(b, x + s - m - s / 4, y + 1, x + s - m - 1, y + s / 4,
+              COR_PAGINA_LINHA);
+    for (int i = 0; i < 3; i++)
+        fer_retangulo(b, x + 2 * m, y + s / 3 + i * (s / 6), s - 4 * m, 1,
+                      detalhe);
+}
+
+void arq_icone(fer_buffer_t *b, int x, int y, int s, const vfs_info_t *entrada)
+{
+    int categoria;
+    if (entrada->tipo == MAILOS_TIPO_DIRETORIO) {
+        int t = s / 8 > 0 ? s / 8 : 1;
+        fer_retangulo(b, x + t, y + s / 4, s / 2, s / 5, COR_PASTA_ESCURA);
+        fer_retangulo(b, x + t, y + s / 3, s - 2 * t, s / 2, COR_PASTA);
+        fer_retangulo(b, x + t, y + s / 3, s - 2 * t, t, COR_PASTA_CLARA);
+        fer_retangulo(b, x + t, y + s / 3 + s / 2 - t, s - 2 * t, t,
+                      COR_PASTA_ESCURA);
+        return;
+    }
+    categoria = arq_categoria(entrada->nome);
+    if (categoria == CAT_DOCUMENTO) {
+        arq_icone_pagina(b, x, y, s, COR_DOC_LINHA);
+    } else if (categoria == CAT_IMAGEM) {
+        arq_icone_pagina(b, x, y, s, COR_PAGINA_LINHA);
+        arq_linha(b, x + s / 4, y + s - s / 4, x + s / 2, y + s / 2,
+                  COR_IMAGEM_MONTE);
+        arq_linha(b, x + s / 2, y + s / 2, x + 3 * s / 4, y + s - s / 4,
+                  COR_IMAGEM_MONTE);
+        arq_linha(b, x + s / 4, y + s - s / 4, x + 3 * s / 4, y + s - s / 4,
+                  COR_IMAGEM_MONTE);
+        arq_circulo(b, x + 3 * s / 4, y + s / 3, s / 10, COR_IMAGEM_SOL);
+    } else if (categoria == CAT_BIBLIOTECA) {
+        int m = s / 8;
+        fer_retangulo(b, x + m, y + m, s - 2 * m, s - 2 * m, COR_LIVRO_ESCURO);
+        fer_retangulo(b, x + m + s / 5, y + m, s - 2 * m - s / 5, s - 2 * m,
+                      COR_LIVRO);
+        fer_retangulo(b, x + m + s / 5 + 1, y + m + s / 6, s / 3, 1, COR_PAGINA);
+        fer_retangulo(b, x + m + s / 5 + 1, y + m + s / 3, s / 3, 1, COR_PAGINA);
+    } else if (categoria == CAT_PROGRAMA) {
+        int m = s / 8;
+        fer_retangulo(b, x + m, y + m, s - 2 * m, s - 2 * m, COR_PROGRAMA);
+        fer_retangulo(b, x + m, y + m, s - 2 * m, s / 5, COR_PROGRAMA_TOPO);
+        arq_linha(b, x + s / 3, y + s / 2, x + s / 2, y + s / 2 + s / 6,
+                  COR_PROGRAMA_SETA);
+        arq_linha(b, x + s / 2, y + s / 2 + s / 6, x + s / 3, y + s / 2 + s / 3,
+                  COR_PROGRAMA_SETA);
+        fer_retangulo(b, x + s / 2 + 2, y + s / 2 + s / 3, s / 4, 1,
+                      COR_PROGRAMA_SETA);
+    } else if (categoria == CAT_PACOTE) {
+        int m = s / 8;
+        fer_retangulo(b, x + m, y + m, s - 2 * m, s - 2 * m, COR_PACOTE_ESCURO);
+        fer_retangulo(b, x + m + 1, y + m + 1, s - 2 * m - 2, s - 2 * m - 2,
+                      COR_PACOTE);
+        fer_retangulo(b, x + s / 2 - 1, y + m, 2, s - 2 * m, COR_PACOTE_ESCURO);
+        fer_retangulo(b, x + m, y + s / 2 - 1, s - 2 * m, 2, COR_PACOTE_ESCURO);
+    } else {
+        arq_icone_pagina(b, x, y, s, COR_GENERICO);
+    }
+}

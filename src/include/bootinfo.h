@@ -14,7 +14,8 @@
 #include "tipos.h"
 
 #define MAGIA_BOOT       0x544F4F42u  /* "BOOT" */
-#define VERSAO_BOOT      2u           /* 1 = sem imagem; 2 = com imagem */
+/* 1 = sem imagem; 2 = com imagem; 3 = com imagem e a ISO inteira na memoria */
+#define VERSAO_BOOT      3u
 
 #define ENDERECO_BOOT        0x00004F00u
 #define ENDERECO_MEMORIA     0x00005000u
@@ -31,6 +32,10 @@
  * o shell (0x80000..0x90000) e a EBDA, regiao reservada pelo PMM. */
 #define BOOT_IMAGEM_ENDERECO 0x00090000u
 #define BOOT_IMAGEM_MAX      0x0000E000u  /* 56 KiB */
+/* ISO inteira carregada pelo estagio 2 de CD (para o Gerenciador de Arquivos
+ * listar o conteudo do CD). Fica acima de 1 MB, fora do nucleo/shell/logo. */
+#define BOOT_ISO_ENDERECO 0x00200000u
+#define BOOT_ISO_MAX      0x01000000u  /* 16 MiB */
 
 #define MAGIA_MEMORIA 0x504D454Du  /* "PMEM" */
 #define MAGIA_VIDEO   0x44495631u  /* "VID1" */
@@ -71,10 +76,12 @@ typedef struct {
     u32 video;            /* ENDERECO_VIDEO */
     u32 imagem_endereco;  /* versao 2+: BOOT_IMAGEM_ENDERECO ou 0 */
     u32 imagem_tamanho;   /* versao 2+: bytes do .img (0 = ausente) */
+    u32 iso_endereco;     /* versao 3+: BOOT_ISO_ENDERECO ou 0 */
+    u32 iso_tamanho;      /* versao 3+: bytes da ISO carregada (0 = ausente) */
 } info_boot_t;
 
 /* O estagio 2 grava estes campos em offsets fixos (publicar_info_boot). */
-_Static_assert(sizeof(info_boot_t) == 44, "layout de info_boot_t mudou");
+_Static_assert(sizeof(info_boot_t) == 52, "layout de info_boot_t mudou");
 _Static_assert(__builtin_offsetof(info_boot_t, versao) == 4,
                "offset de versao no manifesto mudou");
 _Static_assert(__builtin_offsetof(info_boot_t, origem) == 8,
@@ -95,6 +102,10 @@ _Static_assert(__builtin_offsetof(info_boot_t, imagem_endereco) == 36,
                "offset de imagem_endereco no manifesto mudou");
 _Static_assert(__builtin_offsetof(info_boot_t, imagem_tamanho) == 40,
                "offset de imagem_tamanho no manifesto mudou");
+_Static_assert(__builtin_offsetof(info_boot_t, iso_endereco) == 44,
+               "offset de iso_endereco no manifesto mudou");
+_Static_assert(__builtin_offsetof(info_boot_t, iso_tamanho) == 48,
+               "offset de iso_tamanho no manifesto mudou");
 _Static_assert(sizeof(info_video_t) == 12, "layout de info_video_t mudou");
 _Static_assert(__builtin_offsetof(info_video_t, largura) == 4,
                "offset de largura no video mudou");
@@ -116,6 +127,8 @@ u32  bootinfo_nucleo_endereco(void);
 u32  bootinfo_shell_endereco(void);
 u32  bootinfo_imagem_endereco(void);  /* 0 = nenhuma imagem carregada */
 u32  bootinfo_imagem_tamanho(void);
+u32  bootinfo_iso_endereco(void);     /* 0 = ISO nao carregada na memoria */
+u32  bootinfo_iso_tamanho(void);
 const info_memoria_t *bootinfo_memoria(void);
 const info_video_t *bootinfo_video(void);
 int  bootinfo_origem_iso(void);  /* 1=iniciado pela ISO, 0=pelo disco */

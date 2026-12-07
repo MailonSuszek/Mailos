@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================================
-# Mailos Beta v0.1 - Construcao 0.16.2026
+# Mailos Beta v0.1 - Construcao 0.17.2026
 # Compila o nucleo, cria a imagem de disquete, gera a ISO com genisoimage e
 # executa o QEMU com a ISO.
 #
@@ -37,14 +37,14 @@ for ferramenta in gcc ld nasm objcopy genisoimage qemu-system-i386 tar ar; do
 done
 
 echo "=============================================================="
-echo " Mailos Beta v0.1 - Construcao 0.16.2026"
+echo " Mailos Beta v0.1 - Construcao 0.17.2026"
 echo "=============================================================="
 
 rm -rf build/obj build/iso build/pacote_tmp
 mkdir -p build/obj build/iso/inicio/iso build/iso/inicio/disco build/iso/nucleo build/iso/usr build/iso/docs
 
 # --- pacote de atualizacao: a letra do sufixo avanca a cada compilacao ---
-# 0_16_2026_a.auto, 0_16_2026_b.auto, ..., 0_16_2026_z.auto, 0_16_2026_aa.auto...
+# 0_17_2026_a.auto, 0_17_2026_b.auto, ..., 0_17_2026_z.auto, 0_17_2026_aa.auto...
 # O contador fica em atualização/contador.txt (pasta do projeto); cada
 # compilacao gera um pacote novo la e, via o comando "instalar" dentro do
 # Mailos, tambem no disco Ultra. A iso carrega o pacote apenas como
@@ -53,7 +53,7 @@ mkdir -p build/obj build/iso/inicio/iso build/iso/inicio/disco build/iso/nucleo 
 # o ultimo valor usado fica em atualização/construcao.txt e, se for outro,
 # o contador e zerado automaticamente.
 mkdir -p "atualização"
-CONSTRUCAO_PACOTE="0_16_2026"
+CONSTRUCAO_PACOTE="0_17_2026"
 
 # Arquivos de usuario: vao para usr/ na ISO e no pacote de atualizacao.
 # Formato origem:destino. Uma biblioteca nova entra apenas aqui e ja passa a
@@ -105,7 +105,7 @@ printf %s "$PACOTE" > build/pacote_nome.txt
 {
     echo "MAILOS BETA v0.1 - PACOTE DE ATUALIZACAO"
     echo "pacote: $PACOTE"
-    echo "versao: 0.16.2026"
+    echo "versao: 0.17.2026"
     echo "data da compilacao: $(date +%Y-%m-%d)"
     echo "conteudo:"
     echo "  manifesto.txt"
@@ -113,6 +113,10 @@ printf %s "$PACOTE" > build/pacote_nome.txt
     for par in "${ARQUIVOS_USR[@]}"; do
         echo "  usr/${par##*:}"
     done
+    echo "  imagem/logo.img"
+    echo "  inicio/iso/inimin.iso"
+    echo "  inicio/iso/inicio.iso"
+    echo "  sapp/arquivos.sapp"
     echo "  docs/LEIAME.TXT"
     echo "  atualização/gere.atua"
     echo "  inicio/disco/inimin.disk"
@@ -172,12 +176,27 @@ gcc -m32 -std=gnu11 -O2 -ffreestanding -fno-pie -fno-pic -fno-stack-protector \
     -c src/userspace/servidor_grafico.c -o build/userspace/servidor_grafico.o
 # shell de usuario como ARQUIVO SEPARADO na ISO (/usr), NAO embutido no nucleo
 
+# aplicativo de sistema (.sapp): Gerenciador de Arquivos. Os fontes ficam em
+# aplicativos/arquivos/ e sao ligados na secao .app da imagem; depois o
+# compilar.sh extrai a .app como executavel SEPARADO (/sapp/arquivos.sapp).
+# -fno-zero-initialized-in-bss: todo dado inicializado (mesmo zeros) vai para
+# o arquivo do app, que nao carrega uma secao .bss propria.
+echo "      gcc aplicativos/arquivos/*.sapp (Gerenciador de Arquivos, app de sistema)"
+for fonte in aplicativos/arquivos/*.sapp; do
+    nome="$(basename "$fonte" .sapp)"
+    gcc -m32 -std=gnu11 -O2 -ffreestanding -fno-pie -fno-pic -fno-stack-protector \
+        -fno-builtin -fno-zero-initialized-in-bss -mno-sse -mno-mmx -mno-80387 \
+        -msoft-float -nostdlib \
+        -Isrc/include -Iaplicativos/arquivos -I bibliotecas -I grafico \
+        -x c -c "$fonte" -o "build/userspace/arq_${nome}.o"
+done
+
 echo "      gcc atualização/gerenciador.c (espaco de usuario ring 3)"
 gcc -m32 -std=gnu11 -O2 -ffreestanding -fno-pie -fno-pic -fno-stack-protector \
     -fno-builtin -mno-sse -mno-mmx -mno-80387 -msoft-float -nostdlib \
     -Isrc/include -I bibliotecas -I grafico \
     -c "atualização/gerenciador.c" -o build/userspace/gerenciador.o
-ld -m elf_i386 -T src/userspace/shell.ld -o build/userspace/gerenciador.elf build/userspace/gerenciador.o
+ld -m elf_i386 -T src/userspace/programa.ld -o build/userspace/gerenciador.elf build/userspace/gerenciador.o
 objcopy -O binary build/userspace/gerenciador.elf build/gere.atua
 # gerenciador de atualizacoes: binario separado, vai para a pasta
 # atualização/ da ISO e do disco (a aplicacao e pelo comando atualizar)
@@ -254,8 +273,13 @@ ar rcs build/libeventos.evt build/userspace/libeventos.o
 # binario; o nucleo valida a magia/versao antes de criar os processos.
 ld -m elf_i386 -T src/userspace/shell.ld -o build/userspace/shell.elf \
     build/userspace/shell.o build/userspace/servidor_grafico.o \
-    build/libeventos.evt build/libfer.fer build/libjanela.jan
-objcopy -O binary build/userspace/shell.elf build/shell.usr
+    build/userspace/arq_arquivos.o build/userspace/arq_navegacao.o \
+    build/userspace/arq_interface.o build/userspace/arq_icones.o \
+    build/libeventos.evt build/libfer.fer build/libjanela.jan \
+    build/libtexto.str
+# shell.usr sem a .app: o Gerenciador de Arquivos vira um executavel separado
+objcopy -R .app -O binary build/userspace/shell.elf build/shell.usr
+objcopy --only-section=.app -O binary build/userspace/shell.elf build/arquivos.sapp
 
 echo "[2/6] Montando assembly..."
 for asm in src/boot/entrada.asm src/kernel/*.asm; do
@@ -287,11 +311,14 @@ done
 # em 0x90000 e o nucleo a exibe por 3 segundos antes do shell
 mkdir -p build/iso/imagem
 cp imagem/logo.img build/iso/imagem/logo.img
+# aplicativo de sistema: executavel separado em /sapp/arquivos.sapp
+mkdir -p build/iso/sapp
+cp build/arquivos.sapp build/iso/sapp/arquivos.sapp
 # na ISO: apenas a pasta atualização/ vazia, para passar ao disco - e ali que
 # o comando "atualizar" baixa do GitHub e instala os pacotes .auto
 mkdir -p build/iso/atualização
 cat > build/iso/docs/LEIAME.TXT <<'EOF'
-MAILOS BETA v0.1 - CONSTRUCAO 0.16.2026
+MAILOS BETA v0.1 - CONSTRUCAO 0.17.2026
 Sistema operacional independente para arquitetura x86 (32 bits).
 ISO inicializavel (El Torito sem emulacao) lendo arquivos do CD-ROM.
 Layout (cada arquivo separado, sem imagem de disquete dentro):
@@ -316,6 +343,7 @@ Layout (cada arquivo separado, sem imagem de disquete dentro):
   usr/libmemoria.mem       biblioteca de memoria compilada (alocar/liberar)
   usr/eventos.evt          cabecalho da biblioteca de eventos (espaco de usuario)
   usr/libeventos.evt       biblioteca de eventos compilada (teclado e mouse)
+  sapp/arquivos.sapp       Gerenciador de Arquivos (app de sistema, executavel)
   usr/imagem.img           cabecalho do decodificador de imagens MIMG
   usr/libimagem.img        decodificador de imagens MIMG compilado
   imagem/logo.img          logo do boot (exibida 3 s antes do shell)
@@ -328,37 +356,24 @@ O bootloader Mailos carrega os arquivos diretamente do CD-ROM (ISO9660).
 A interface inicia sempre em modo de video (framebuffer VBE), sem modo texto,
 e exibe os textos com a fonte bitmap .fnt.
 EOF
-genisoimage -quiet -R -J -V "MAILOS_BETA_0_16_2026" \
+genisoimage -quiet -R -J -V "MAILOS_BETA_0_17_2026" \
     -b inicio/iso/inimin.iso -no-emul-boot -boot-load-size 1 \
     -o build/mailos.iso build/iso
 echo "      ISO: build/mailos.iso ($(stat -c %s build/mailos.iso) bytes)"
 
-# pacote de atualizacao (.auto): tar ustar com TUDO que o sistema tem
-# (nucleo, shell, gerenciador, fonte, bibliotecas graficas, boot e docs).
-# Gerado na pasta do projeto (atualização/) para publicar no GitHub Releases.
-mkdir -p build/pacote_tmp/nucleo build/pacote_tmp/usr build/pacote_tmp/inicio/disco \
-         "build/pacote_tmp/atualização" build/pacote_tmp/docs
+# pacote de atualizacao (.auto): tar ustar com TUDO que a ISO tem. A lista
+# vem de build/iso (arvore recem-gerada), entao o pacote SEMPRE espelha a ISO:
+# qualquer arquivo novo entra automaticamente. Acrescenta o manifesto e o
+# gerenciador (que nao ficam na ISO). Gerado em atualização/ para publicar.
+rm -rf build/pacote_tmp
+mkdir -p build/pacote_tmp
+cp -a build/iso/. build/pacote_tmp/
 cp build/pacote_manifesto.txt build/pacote_tmp/manifesto.txt
-cp build/mailos.krn build/pacote_tmp/nucleo/mailos.krn
-# tudo o que esta em usr/ na ISO entra no pacote (inclusive bibliotecas novas)
-cp -a build/iso/usr/. build/pacote_tmp/usr/
+mkdir -p "build/pacote_tmp/atualização"
 cp build/gere.atua "build/pacote_tmp/atualização/gere.atua"
-cp build/iso/docs/LEIAME.TXT build/pacote_tmp/docs/LEIAME.TXT
-cp build/inimin.disk build/pacote_tmp/inicio/disco/inimin.disk
-cp build/inicio.disk build/pacote_tmp/inicio/disco/inicio.disk
-ARQUIVOS_PACOTE=(
-    manifesto.txt
-    nucleo/mailos.krn
-    docs/LEIAME.TXT
-    atualização/gere.atua
-    inicio/disco/inimin.disk
-    inicio/disco/inicio.disk
-)
-for par in "${ARQUIVOS_USR[@]}"; do
-    ARQUIVOS_PACOTE+=("usr/${par##*:}")
-done
+(cd build/pacote_tmp && find . -type f | sed 's#^\./##' | sort) > build/pacote_arquivos.txt
 tar --format=ustar --owner=0 --group=0 --numeric-owner --mode='0644' --mtime='1970-01-01 00:00:00' \
-    -cf "atualização/$PACOTE" -C build/pacote_tmp "${ARQUIVOS_PACOTE[@]}"
+    -cf "atualização/$PACOTE" -C build/pacote_tmp -T build/pacote_arquivos.txt
 echo "      pacote: atualização/$PACOTE ($(stat -c %s "atualização/$PACOTE") bytes, tar)"
 
 if [ ! -f disco.img ]; then

@@ -1,4 +1,4 @@
-MAILOS BETA v0.1 - CONSTRUCAO 0.16.2026
+MAILOS BETA v0.1 - CONSTRUCAO 0.17.2026
 Sistema operacional independente para arquitetura x86 (32 bits).
 ISO inicializavel (El Torito sem emulacao) lendo arquivos do CD-ROM.
 Layout (cada arquivo separado, sem imagem de disquete dentro):
@@ -23,6 +23,7 @@ Layout (cada arquivo separado, sem imagem de disquete dentro):
   usr/libmemoria.mem       biblioteca de memoria compilada (alocar/liberar)
   usr/eventos.evt          cabecalho da biblioteca de eventos (espaco de usuario)
   usr/libeventos.evt       biblioteca de eventos compilada (teclado e mouse)
+  sapp/arquivos.sapp       Gerenciador de Arquivos (app de sistema, executavel)
   usr/imagem.img           cabecalho do decodificador de imagens MIMG
   usr/libimagem.img        decodificador de imagens MIMG compilado
   imagem/logo.img          logo do boot (exibida 3 s antes do shell)

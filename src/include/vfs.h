@@ -40,6 +40,9 @@ int  vfs_escrever(int descritor, const void *origem, u32 tamanho);
 int  vfs_criar(const char *caminho, u32 tipo);
 int  vfs_remover(const char *caminho);
 int  vfs_estat(const char *caminho, vfs_info_t *saida);
+/* Lista um diretorio em saida (ate maximo entradas). Retorno: quantidade,
+ * -1 = VFS indisponivel/argumento invalido, -2 = caminho nao e diretorio. */
+int  vfs_listar_diretorio(const char *caminho, vfs_info_t *saida, u32 maximo);
 int  vfs_mudar_diretorio(const char *caminho);
 void vfs_caminho_absoluto(const char *caminho, char *saida, u32 tamanho);
 int  vfs_existe(const char *caminho);

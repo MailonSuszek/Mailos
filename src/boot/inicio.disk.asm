@@ -19,7 +19,7 @@ SHELL_LOAD_SEG    equ 0x8000       ; 0x00080000 fisico (fora do nucleo)
 VIDEO_INFO        equ 0x6000       ; informacoes VBE
 BOOT_INFO         equ 0x4F00       ; manifesto bootloader -> nucleo (bootinfo.h)
 INFO_BOOT_MAGIA   equ 0x544F4F42   ; "BOOT" (manifesto bootinfo.h)
-BOOT_VERSAO       equ 2           ; 2 = manifesto com campos da imagem
+BOOT_VERSAO       equ 3           ; 3 = manifesto com imagem e campos da ISO
 BOOT_STACK        equ 0x7000
 
 BUF               equ 0x9000       ; buffer de 1 setor (cabecalho de boot)
@@ -253,6 +253,8 @@ publicar_info_boot:
     mov dword [BOOT_INFO + 32], VIDEO_INFO
     mov dword [BOOT_INFO + 36], 0     ; boot por disco nao carrega a logo
     mov dword [BOOT_INFO + 40], 0
+    mov dword [BOOT_INFO + 44], 0     ; nem carrega a ISO (o disco e o proprio VFS)
+    mov dword [BOOT_INFO + 48], 0
     ret
 
 ; ---------------------------------------------------------------------------

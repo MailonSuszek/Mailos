@@ -8,9 +8,8 @@
  *   instalar                instala o sistema no disco Ultra montado,
  *                           pedindo confirmacao ("s" + Enter)
  *   rede                    mostra MAC, IP, gateway e contadores da rede
- *   janela                  abre uma janela (arraste pela barra de titulo,
- *                           redimensione pelo canto e feche no X vermelho;
- *                           o cursor do mouse aparece junto com a janela)
+ *   arquivos                abre o Gerenciador de Arquivos (janela grafica;
+ *                           navega pelas pastas com o mouse ou as setas)
  *   atualizar               lista os pacotes disponiveis e instala o escolhido
  *                           (so existe quando o sistema foi iniciado pelo disco)
  *   sobre                   mostra informacoes do sistema e a ultima atualizacao
@@ -264,25 +263,52 @@ static void comando_instalar(void)
     }
 }
 
-/* Abre uma janela no servidor grafico (processo separado em ring 3).
- * Depois de aberta, tudo e feito com o mouse: arrastar a barra de titulo
- * move, o canto inferior direito redimensiona e o X vermelho fecha. */
-static void comando_janela(void)
+/* Gerenciador de Arquivos: aplicativo de sistema (.sapp) como executavel
+ * SEPARADO (/sapp/arquivos.sapp). O shell carrega o binario do meio de boot
+ * na area reservada da imagem (0x40F00000; ver src/userspace/shell.ld) e
+ * chama a entrada. O shell.usr nao leva a secao .app. */
+#define ARQUIVOS_ENDERECO       0x40F00000u
+#define ARQUIVOS_TAMANHO_MAXIMO  0x00100000u
+extern void arquivos_executar(void);
+
+static int carregar_arquivos(int origem_iso)
 {
-    mensagem_ipc_t mensagem;
-    int fila = grafico_fila();
-    if (fila < 0) {
-        print("Servidor grafico indisponivel.\n");
+    const char *caminhos[2];
+    if (origem_iso) {
+        caminhos[0] = "/iso/sapp/arquivos.sapp";
+        caminhos[1] = "/sapp/arquivos.sapp";
+    } else {
+        caminhos[0] = "/sapp/arquivos.sapp";
+        caminhos[1] = "/iso/sapp/arquivos.sapp";
+    }
+    for (int i = 0; i < 2; i++) {
+        int fd = syscall(SYS_ABRIR, (u32)caminhos[i], 1, 0);
+        int total = 0;
+        if (fd < 0) continue;
+        /* zera a area reservada antes de carregar (secao .bss do app) */
+        for (u32 p = 0; p < ARQUIVOS_TAMANHO_MAXIMO; p += 4)
+            *(volatile u32 *)(ARQUIVOS_ENDERECO + p) = 0;
+        for (;;) {
+            int lido = syscall(SYS_LER_ARQUIVO, (u32)fd,
+                               ARQUIVOS_ENDERECO + (u32)total,
+                               ARQUIVOS_TAMANHO_MAXIMO - (u32)total);
+            if (lido <= 0) break;
+            total += lido;
+            if ((u32)total >= ARQUIVOS_TAMANHO_MAXIMO) break;
+        }
+        syscall(SYS_FECHAR, (u32)fd, 0, 0);
+        if (total > 0) return 1;
+    }
+    return 0;
+}
+
+static void comando_arquivos(int origem_iso)
+{
+    if (!carregar_arquivos(origem_iso)) {
+        print("Aplicativo nao encontrado: /sapp/arquivos.sapp\n");
         return;
     }
-    if (grafico_janelas_ativas >= 2) {
-        print("Limite de 2 janelas abertas. Feche uma no X vermelho.\n");
-        return;
-    }
-    for (u32 i = 0; i < sizeof(mensagem); i++) ((u8 *)&mensagem)[i] = 0;
-    mensagem.tipo = GRAF_JANELA_ABRIR;
-    if (syscall(SYS_IPC_ENVIAR_MENSAGEM, (u32)fila, (u32)&mensagem, 0) != 0)
-        print("Falha ao falar com o servidor grafico.\n");
+    arquivos_executar();
 }
 
 static void imprimir_ip(u32 ip)
@@ -485,7 +511,7 @@ static void comando_ajuda(int mostrar_atualizar)
         print("  instalar                instala o sistema no disco Ultra (pede confirmacao)\n");
     }
     print("  rede                    mostra MAC, IP, gateway e contadores da rede\n");
-    print("  janela                  abre uma janela (mova, redimensione, X fecha)\n");
+    print("  arquivos                abre o Gerenciador de Arquivos (janela grafica)\n");
     if (mostrar_atualizar)
         print("  atualizar               lista os pacotes no GitHub Releases e instala o escolhido\n");
     print("  sobre                   mostra informacoes do sistema e a ultima atualizacao\n");
@@ -522,8 +548,8 @@ void _start(void)
             }
         } else if (origem_iso && texto_igual(palavra1, "instalar")) {
             comando_instalar();
-        } else if (texto_igual(palavra1, "janela")) {
-            comando_janela();
+        } else if (texto_igual(palavra1, "arquivos")) {
+            comando_arquivos(origem_iso);
         } else if (texto_igual(palavra1, "rede")) {
             comando_rede();
         } else if (!origem_iso && texto_igual(palavra1, "atualizar")) {

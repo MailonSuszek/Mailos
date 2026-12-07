@@ -6,9 +6,9 @@
  * tela que cobre (para restaurar ao mover/fechar) e e redesenhada em faixas
  * pela libfer. A ordem da pilha define o foco: clicar traz a janela para a
  * frente (barra de titulo azul). Arrastar a barra de titulo move, o canto
- * inferior direito redimensiona e o X vermelho fecha. O comando "janela" do
- * shell abre uma janela por IPC; um duplo clique no fundo abre outra no
- * ponto clicado.
+ * inferior direito redimensiona e o X vermelho fecha. Os aplicativos abrem
+ * as janelas por IPC (GRAF_JANELA_ABRIR, com titulo e geometria) e recebem
+ * mouse/teclado pela fila compartilhada de eventos (GRAF_EVENTO_*).
  *
  * Console x janelas: o shell e este servidor compartilham a mesma imagem
  * mapeada, entao grafico_pedido/grafico_atendido sincronizam os dois: antes
@@ -18,7 +18,7 @@
  *
  * O cursor do mouse e a superficie 0: uma seta branca com contorno preto que
  * segue os eventos de mouse (libeventos/SYS_LER_EVENTO). Ele so aparece quando
- * ha janela aberta (o comando "janela" mostra, fechar a ultima esconde).
+ * ha janela aberta (a primeira janela mostra, fechar a ultima esconde).
  *
  * Roda como processo separado do shell (mesma imagem shell.usr, pilha
  * propria) e cede a CPU quando nao tem trabalho (escalonamento cooperativo).
@@ -26,6 +26,7 @@
 #include "mailos_abi.h"
 #include "mailos_syscall.h"
 #include "grafico_protocolo.h"
+#include "fonte5x7.h"
 #include "fer.fer"
 #include "eventos.evt"
 #include "janela.jan"
@@ -40,6 +41,15 @@ volatile unsigned int grafico_pedido;
 volatile unsigned int grafico_atendido;
 volatile int grafico_janelas_ativas;
 volatile int grafico_cursor_visivel;   /* so aparece com janela aberta */
+
+/* Fila de eventos do servidor para o aplicativo dono da janela (memoria
+ * compartilhada: todos os processos de usuario rodam na mesma imagem).
+ * O servidor grava os campos e por ultimo avanca grafico_eventos_fim. */
+volatile grafico_evento_t grafico_eventos[GRAF_EVENTOS_MAXIMO];
+volatile unsigned int grafico_eventos_inicio;
+volatile unsigned int grafico_eventos_fim;
+volatile unsigned int grafico_janelas_criadas;  /* avisa o app que a janela existe */
+volatile int grafico_ultima_janela = -1;         /* indice da ultima criada */
 
 #define MAX_SUPERFICIES 4
 #define SUPERFICIE_MAX  20
@@ -118,6 +128,7 @@ typedef struct {
     int ativa;
     int x, y;
     int largura, altura;
+    char titulo[GRAF_TITULO_MAX];
     u32 fundo[JANELA_MAX_LARGURA * JANELA_MAX_ALTURA];
     /* conteudo do aplicativo na area interna (passo JANELA_CONTEUDO_PASSO) */
     u32 conteudo[JANELA_MAX_LARGURA * JANELA_MAX_ALTURA];
@@ -135,9 +146,7 @@ volatile janela_superficie_t janelas_superficies[JANELA_MAXIMO];
 static int arrastando = -1;          /* janela sendo movida/redimensionada */
 static int arrastar_mover;           /* 1 = mover, 0 = redimensionar */
 static int desloc_x, desloc_y;       /* cursor - canto da janela ao agarrar */
-static u32 ultimo_clique_ticks;
-static int ultimo_clique_x, ultimo_clique_y;
-static int clique_registrado;
+static int botao_janela = -1;        /* janela que recebeu o botao esquerdo */
 
 /* porta unica para o nucleo (src/include/mailos_syscall.h) */
 #define chamar(numero, a1, a2, a3) \
@@ -288,36 +297,20 @@ static void cursor_redesenhar(void)
 }
 
 /* ---------------------------------------------------------------------------
- * Fonte 5x7 minima para o titulo das janelas
+ * Titulo das janelas (fonte 5x7 em src/include/fonte5x7.h)
  * ------------------------------------------------------------------------- */
-
-typedef struct {
-    char letra;
-    unsigned char linhas[7];
-} glifo_t;
-
-static const glifo_t glifos[] = {
-    { 'A', { 0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11 } },
-    { 'E', { 0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F } },
-    { 'J', { 0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C } },
-    { 'L', { 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F } },
-    { 'N', { 0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11 } },
-};
 
 /* 1 se o pixel (x, y) pertence a um glifo do texto desenhado em (x0, y0). */
 static int texto_pixel(const char *texto, int escala, int x0, int y0, int x, int y)
 {
     int cursor = x0;
-    int total = (int)(sizeof(glifos) / sizeof(glifos[0]));
     if (y < y0 || y >= y0 + 7 * escala) return 0;
     for (const char *p = texto; *p; p++) {
         int gx = (x - cursor) / escala;
         int gy = (y - y0) / escala;
         if (gx >= 0 && gx < 5) {
-            for (int i = 0; i < total; i++) {
-                if (glifos[i].letra != *p) continue;
-                if (glifos[i].linhas[gy] & (0x10 >> gx)) return 1;
-            }
+            const unsigned char *linhas = fonte5x7_glifo(*p);
+            if (linhas && (linhas[gy] & (0x10 >> gx))) return 1;
         }
         cursor += 6 * escala;
     }
@@ -389,7 +382,7 @@ static u32 janela_cor(const janela_t *j, int x, int y, int foco)
 
     /* barra de titulo */
     if (y < JANELA_BORDA + JANELA_BARRA) {
-        if (texto_pixel("JANELA", 2, 10, JANELA_BORDA + 7, x, y)) return COR_BRANCO;
+        if (texto_pixel(j->titulo, 2, 10, JANELA_BORDA + 7, x, y)) return COR_BRANCO;
         return foco ? COR_TITULO : COR_TITULO_FORA;
     }
 
@@ -608,19 +601,20 @@ static void janela_trazer_frente(int indice)
     ordem[total_janelas - 1] = indice;
 }
 
-static void janela_criar(int x, int y, int largura, int altura)
+/* Cria uma janela (geometria + titulo). Retorno: indice da janela ou -1. */
+static int janela_criar(int x, int y, int largura, int altura, const char *titulo)
 {
     int indice = -1;
     janela_t *j;
 
-    if (!tela_ok || total_janelas >= MAX_JANELAS) return;
+    if (!tela_ok || total_janelas >= MAX_JANELAS) return -1;
     for (int i = 0; i < MAX_JANELAS; i++) {
         if (!janelas[i].ativa) {
             indice = i;
             break;
         }
     }
-    if (indice < 0) return;
+    if (indice < 0) return -1;
 
     if (largura < JANELA_MIN_LARGURA) largura = JANELA_MIN_LARGURA;
     if (altura < JANELA_MIN_ALTURA) altura = JANELA_MIN_ALTURA;
@@ -635,6 +629,13 @@ static void janela_criar(int x, int y, int largura, int altura)
     j->altura = altura;
     j->x = limitar(x, 0, (int)modo.largura - largura);
     j->y = limitar(y, 0, (int)modo.altura - altura);
+    {
+        int i = 0;
+        if (titulo) {
+            for (; titulo[i] && i < GRAF_TITULO_MAX - 1; i++) j->titulo[i] = titulo[i];
+        }
+        j->titulo[i] = 0;
+    }
     /* area interna comeca toda no branco do corpo; o aplicativo pinta por
      * cima. O buffer inteiro e preenchido para que aumentar a janela depois
      * exponha area limpa (o passo e fixo). */
@@ -648,9 +649,10 @@ static void janela_criar(int x, int y, int largura, int altura)
     janelas_superficies[indice].largura = janela_interna_largura(j);
     janelas_superficies[indice].altura = janela_interna_altura(j);
     janelas_superficies[indice].ativa = 1;   /* por ultimo: estado consistente */
+    return indice;
 }
 
-static void janela_fechar(int indice)
+static void janela_encerrar(int indice)
 {
     int posicao = -1;
     if (indice < 0 || indice >= MAX_JANELAS) return;
@@ -793,19 +795,63 @@ static void janela_redimensionar(int indice, int x, int y)
  * Eventos de mouse
  * ------------------------------------------------------------------------- */
 
+/* Entrega um evento ao aplicativo dono da janela (fila compartilhada).
+ * Se a fila estiver cheia o evento e descartado: o proximo movimento ou
+ * redesenho corrige o estado da interface. */
+static void evento_enviar(int indice, u32 tipo, int x, int y,
+                          int codigo, int caractere, u32 modificadores,
+                          u32 ticks)
+{
+    u32 fim = grafico_eventos_fim;
+    volatile grafico_evento_t *evento;
+    if (fim - grafico_eventos_inicio >= GRAF_EVENTOS_MAXIMO) return;
+    evento = &grafico_eventos[fim % GRAF_EVENTOS_MAXIMO];
+    evento->janela = indice;
+    evento->tipo = tipo;
+    evento->x = x;
+    evento->y = y;
+    evento->codigo = codigo;
+    evento->caractere = caractere;
+    evento->modificadores = modificadores;
+    evento->ticks = ticks;
+    grafico_eventos_fim = fim + 1;
+}
+
 static void tratar_mouse(const evento_t *evento)
 {
     if (evento->tipo == EVENTO_MOUSE_MOVER) {
         if (arrastando >= 0 && (evento->botoes & EVENTO_BOTAO_ESQ)) {
             if (arrastar_mover) janela_mover(arrastando, evento->x, evento->y);
             else janela_redimensionar(arrastando, evento->x, evento->y);
+        } else if (arrastando < 0 && total_janelas > 0) {
+            /* movimento sobre a area interna da janela do topo: o app usa
+             * para destacar o item sob o cursor */
+            int indice = ordem[total_janelas - 1];
+            janela_t *j = &janelas[indice];
+            int rel_x = evento->x - (j->x + janela_interna_x());
+            int rel_y = evento->y - (j->y + janela_interna_y());
+            if (rel_x >= 0 && rel_y >= 0 &&
+                rel_x < janela_interna_largura(j) &&
+                rel_y < janela_interna_altura(j))
+                evento_enviar(indice, GRAF_EVENTO_MOVER, rel_x, rel_y,
+                              0, 0, 0, evento->ticks);
         }
         return;
     }
 
-    /* EVENTO_MOUSE_BOTAO */
+    /* EVENTO_MOUSE_BOTAO: so o botao esquerdo interessa */
     if (!(evento->codigo & EVENTO_BOTAO_ESQ)) return;
     if (!(evento->botoes & EVENTO_BOTAO_ESQ)) {
+        /* soltou: entrega ao app que recebeu o pressionar */
+        if (botao_janela >= 0) {
+            janela_t *j = &janelas[botao_janela];
+            if (j->ativa)
+                evento_enviar(botao_janela, GRAF_EVENTO_BOTAO_CIMA,
+                              evento->x - (j->x + janela_interna_x()),
+                              evento->y - (j->y + janela_interna_y()),
+                              0, 0, 0, evento->ticks);
+            botao_janela = -1;
+        }
         arrastando = -1;
         return;
     }
@@ -825,7 +871,7 @@ static void tratar_mouse(const evento_t *evento)
                                  j->y + botao_fechar_y(),
                                  JANELA_BOTAO, JANELA_BOTAO)) {
                 janelas_ocultar();
-                janela_fechar(indice);
+                janela_encerrar(indice);
                 janelas_mostrar();
             } else if (evento->y < j->y + JANELA_BORDA + JANELA_BARRA) {
                 arrastando = indice;
@@ -836,30 +882,21 @@ static void tratar_mouse(const evento_t *evento)
                        evento->y >= j->y + j->altura - JANELA_BORDA - JANELA_PEGADA) {
                 arrastando = indice;
                 arrastar_mover = 0;
+            } else {
+                /* clique na area interna: vai para o aplicativo */
+                int rel_x = evento->x - (j->x + janela_interna_x());
+                int rel_y = evento->y - (j->y + janela_interna_y());
+                if (rel_x >= 0 && rel_y >= 0 &&
+                    rel_x < janela_interna_largura(j) &&
+                    rel_y < janela_interna_altura(j)) {
+                    botao_janela = indice;
+                    evento_enviar(indice, GRAF_EVENTO_BOTAO_BAIXO, rel_x, rel_y,
+                                  0, 0, 0, evento->ticks);
+                }
             }
             return;
         }
-
-        /* clique no fundo: duplo clique abre uma janela no ponto clicado */
-        {
-            int recente = clique_registrado &&
-                          (u32)(evento->ticks - ultimo_clique_ticks) <= 30;
-            int perto = absoluto(evento->x - ultimo_clique_x) <= 8 &&
-                        absoluto(evento->y - ultimo_clique_y) <= 8;
-            if (recente && perto) {
-                clique_registrado = 0;
-                janelas_ocultar();
-                janela_criar(evento->x - JANELA_PADRAO_LARGURA / 2,
-                             evento->y - JANELA_BARRA / 2,
-                             JANELA_PADRAO_LARGURA, JANELA_PADRAO_ALTURA);
-                janelas_mostrar();
-            } else {
-                clique_registrado = 1;
-                ultimo_clique_ticks = evento->ticks;
-                ultimo_clique_x = evento->x;
-                ultimo_clique_y = evento->y;
-            }
-        }
+        /* clique no fundo da tela: nada acontece (quem abre janelas e o app) */
     }
 }
 
@@ -880,6 +917,16 @@ static void tratar_eventos(void)
 
         for (int i = 0; i < total; i++) {
             evento_t *evento = &eventos[i];
+            /* teclado: entrega a tecla ao app da janela do topo (setas,
+             * Enter, Esc...). O shell esta dentro do app enquanto ele roda. */
+            if (evento->tipo == EVENTO_TECLA_BAIXO) {
+                if (!pausado && total_janelas > 0)
+                    evento_enviar(ordem[total_janelas - 1], GRAF_EVENTO_TECLA,
+                                  0, 0, (int)evento->codigo,
+                                  evento->caractere, evento->modificadores,
+                                  evento->ticks);
+                continue;
+            }
             if (evento->tipo != EVENTO_MOUSE_MOVER &&
                 evento->tipo != EVENTO_MOUSE_BOTAO)
                 continue;
@@ -900,6 +947,8 @@ static void tratar_eventos(void)
                 if (arrastando >= 0 && (evento->botoes & EVENTO_BOTAO_ESQ)) {
                     pendente = *evento;
                     tem_pendente = 1;
+                } else if (arrastando < 0) {
+                    tratar_mouse(evento);   /* hover: app destaca o item */
                 }
                 continue;
             }
@@ -978,7 +1027,10 @@ void servidor_iniciar(void)
                 int y = 60 + total_janelas * 40;
                 int largura = JANELA_PADRAO_LARGURA;
                 int altura = JANELA_PADRAO_ALTURA;
-                /* geometria opcional: {x, y, largura, altura} na mensagem */
+                char titulo[GRAF_TITULO_MAX];
+                int tam_titulo = 0;
+                /* geometria opcional: {x, y, largura, altura} na mensagem,
+                 * seguida do titulo (texto sem terminador) */
                 if (mensagem.tamanho >= 4 * sizeof(int)) {
                     int pedido[4];
                     for (u32 i = 0; i < sizeof(pedido); i++)
@@ -988,9 +1040,26 @@ void servidor_iniciar(void)
                     largura = pedido[2];
                     altura = pedido[3];
                 }
+                if (mensagem.tamanho > 4 * sizeof(int)) {
+                    tam_titulo = (int)(mensagem.tamanho - 4 * sizeof(int));
+                    if (tam_titulo > GRAF_TITULO_MAX - 1)
+                        tam_titulo = GRAF_TITULO_MAX - 1;
+                    for (int i = 0; i < tam_titulo; i++)
+                        titulo[i] = (char)mensagem.dados[4 * sizeof(int) + i];
+                }
+                titulo[tam_titulo] = 0;
                 cursor_esconder();
                 janelas_ocultar();
-                janela_criar(x, y, largura, altura);
+                grafico_ultima_janela = janela_criar(x, y, largura, altura,
+                                                    titulo);
+                janelas_mostrar();
+                cursor_redesenhar();
+                grafico_janelas_criadas++;
+            } else if (tipo == GRAF_JANELA_FECHAR) {
+                int indice = (int)ler_u32(mensagem.dados);
+                cursor_esconder();
+                janelas_ocultar();
+                janela_encerrar(indice);
                 janelas_mostrar();
                 cursor_redesenhar();
             } else if (tipo == GRAF_CONTEUDO_ATUALIZAR) {

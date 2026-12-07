@@ -1,0 +1,100 @@
+/* Mailos Beta v0.1 - Gerenciador de Arquivos (app de sistema)
+ *
+ * Declaracoes compartilhadas pelos fontes do aplicativo:
+ *   arquivos.sapp    entrada e laco de eventos (arquivos_executar)
+ *   interface.sapp   fonte, texto, layout e desenho da janela
+ *   navegacao.sapp   listagem do VFS, caminho e historico
+ *   icones.sapp      icone de cada pasta/extensao de arquivo
+ *
+ * O app e compilado como executavel SEPARADO (/sapp/arquivos.sapp na ISO) e
+ * carregado na area reservada da imagem quando o shell roda "arquivos".
+ */
+#ifndef MAILOS_ARQUIVOS_H
+#define MAILOS_ARQUIVOS_H
+
+#include "mailos_abi.h"
+#include "mailos_syscall.h"
+#include "fer.fer"
+
+typedef unsigned int u32;
+typedef unsigned char u8;
+
+#define arq_syscall(num, a1, a2, a3) mailos_syscall((num), (a1), (a2), (a3))
+
+#define ARQ_ENTRADAS_MAXIMO  128
+#define ARQ_HISTORICO_MAXIMO 24
+#define ARQ_CAMINHO_MAXIMO   256
+#define ARQ_FONTE_TAMANHO    (256 * 24 * 2)
+
+/* Fonte de texto: 12x24 do sistema (arquivo) ou 5x7 embutida (reserva). */
+typedef struct {
+    const unsigned char *dados;   /* 0 = usa a fonte 5x7 embutida */
+    int largura, altura, escala;
+} arq_fonte_t;
+
+/* Estado do Gerenciador de Arquivos (definido em arquivos.sapp). */
+typedef struct {
+    int janela;
+    int largura, altura;                 /* area interna atual */
+    vfs_info_t entradas[ARQ_ENTRADAS_MAXIMO];
+    int total_entradas;
+    int selecionado;
+    int rolagem;
+    int hover;
+    int precisa_redesenhar;
+    char caminho[ARQ_CAMINHO_MAXIMO];
+    char raiz[ARQ_CAMINHO_MAXIMO];        /* meio de boot: "/" ou "/iso" */
+    char historico[ARQ_HISTORICO_MAXIMO][ARQ_CAMINHO_MAXIMO];
+    int historico_pos;
+    int historico_total;
+    char mensagem_erro[64];
+    /* metricas do layout, recalculadas a cada desenho */
+    int barra_altura;
+    int linha_altura;
+    int rodape_altura;
+    int topo_lista;
+    int altura_lista;
+    int itens_visiveis;
+} arq_estado_t;
+
+extern arq_estado_t arq;
+extern arq_fonte_t arq_fonte;
+
+/* interface.sapp */
+void arq_fonte_carregar(void);
+int  arq_texto_altura(void);
+int  arq_texto_avanco(void);
+int  arq_texto_largura(const char *texto);
+void arq_texto(fer_buffer_t *b, int x, int y, const char *texto, u32 cor);
+void arq_texto_limite(fer_buffer_t *b, int x, int y, const char *texto,
+                     u32 cor, int maximo);
+void arq_texto_caminho(fer_buffer_t *b, int x, int y, const char *texto,
+                      u32 cor, int maximo);
+void arq_linha(fer_buffer_t *b, int x0, int y0, int x1, int y1, u32 cor);
+void arq_circulo(fer_buffer_t *b, int centro_x, int centro_y, int raio, u32 cor);
+void arq_contorno(fer_buffer_t *b, int x, int y, int largura, int altura, u32 cor);
+void arq_metricas(void);
+int  arq_tamanho_icone(void);
+int  arq_thumb_altura(void);
+int  arq_thumb_y(void);
+int  arq_desenhar(void);
+
+/* icones.sapp */
+int  arq_categoria(const char *nome);
+void arq_icone(fer_buffer_t *b, int x, int y, int tamanho,
+               const vfs_info_t *entrada);
+
+/* navegacao.sapp */
+void arq_listar(void);
+void arq_navegar(const char *novo, int registrar);
+void arq_voltar(void);
+void arq_avancar(void);
+void arq_subir(void);
+void arq_juntar_caminho(const char *base, const char *nome, char *saida,
+                       int maximo);
+void arq_formatar_tamanho(u32 bytes, char *saida, int maximo);
+
+/* arquivos.sapp */
+void arquivos_executar(void);
+
+#endif

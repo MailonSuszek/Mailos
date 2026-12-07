@@ -1,0 +1,148 @@
+/* Mailos Beta v0.1 - Gerenciador de Arquivos: navegacao
+ *
+ * Listagem do VFS, caminho atual, historico (voltar/avancar) e subir de
+ * diretorio. O app nunca sai da raiz do meio de boot ("/" no disco ou
+ * "/iso" quando iniciado pela ISO).
+ */
+#include "arquivos.h"
+#include "texto.str"
+
+static char arq_maiuscula(char c)
+{
+    return (c >= 'a' && c <= 'z') ? (char)(c - 32) : c;
+}
+
+static int arq_comparar_nomes(const char *a, const char *b)
+{
+    while (*a && *b) {
+        char ca = arq_maiuscula(*a);
+        char cb = arq_maiuscula(*b);
+        if (ca != cb) return (int)ca - (int)cb;
+        a++;
+        b++;
+    }
+    return (int)arq_maiuscula(*a) - (int)arq_maiuscula(*b);
+}
+
+static int arq_ordenar_antes(const vfs_info_t *a, const vfs_info_t *b)
+{
+    int dir_a = a->tipo == MAILOS_TIPO_DIRETORIO;
+    int dir_b = b->tipo == MAILOS_TIPO_DIRETORIO;
+    if (dir_a != dir_b) return dir_a;
+    return arq_comparar_nomes(a->nome, b->nome) < 0;
+}
+
+/* pastas primeiro, depois por nome (insercao; poucas entradas) */
+static void arq_ordenar(void)
+{
+    for (int i = 1; i < arq.total_entradas; i++) {
+        vfs_info_t guardado = arq.entradas[i];
+        int k = i - 1;
+        while (k >= 0 && arq_ordenar_antes(&guardado, &arq.entradas[k])) {
+            arq.entradas[k + 1] = arq.entradas[k];
+            k--;
+        }
+        arq.entradas[k + 1] = guardado;
+    }
+}
+
+void arq_listar(void)
+{
+    int total = arq_syscall(SYS_LISTAR_DIRETORIO, (u32)arq.caminho,
+                            (u32)arq.entradas, ARQ_ENTRADAS_MAXIMO);
+    arq.total_entradas = 0;
+    arq.mensagem_erro[0] = 0;
+    if (total < 0) {
+        texto_copiar(arq.mensagem_erro,
+                     total == -2 ? "Nao e um diretorio" : "Disco nao disponivel",
+                     sizeof(arq.mensagem_erro));
+    } else {
+        arq.total_entradas = total;
+        arq_ordenar();
+    }
+    arq.selecionado = -1;
+    arq.hover = -1;
+    arq.rolagem = 0;
+    arq.precisa_redesenhar = 1;
+}
+
+void arq_navegar(const char *novo, int registrar)
+{
+    if (!novo || !novo[0]) return;
+    if (registrar) {
+        if (arq.historico_pos + 1 < ARQ_HISTORICO_MAXIMO) {
+            arq.historico_pos++;
+            texto_copiar(arq.historico[arq.historico_pos], novo,
+                         ARQ_CAMINHO_MAXIMO);
+            arq.historico_total = arq.historico_pos + 1;
+        } else {
+            for (int i = 1; i < ARQ_HISTORICO_MAXIMO; i++)
+                texto_copiar(arq.historico[i - 1], arq.historico[i],
+                             ARQ_CAMINHO_MAXIMO);
+            arq.historico_pos = ARQ_HISTORICO_MAXIMO - 1;
+            texto_copiar(arq.historico[arq.historico_pos], novo,
+                         ARQ_CAMINHO_MAXIMO);
+            arq.historico_total = ARQ_HISTORICO_MAXIMO;
+        }
+    }
+    texto_copiar(arq.caminho, novo, ARQ_CAMINHO_MAXIMO);
+    arq_listar();
+}
+
+void arq_voltar(void)
+{
+    if (arq.historico_pos <= 0) return;
+    arq.historico_pos--;
+    arq_navegar(arq.historico[arq.historico_pos], 0);
+}
+
+void arq_avancar(void)
+{
+    if (arq.historico_pos + 1 >= arq.historico_total) return;
+    arq.historico_pos++;
+    arq_navegar(arq.historico[arq.historico_pos], 0);
+}
+
+void arq_juntar_caminho(const char *base, const char *nome, char *saida,
+                       int maximo)
+{
+    texto_copiar(saida, base, maximo);
+    if (texto_comprimento(saida) > 1)
+        texto_concatenar(saida, "/", maximo);
+    texto_concatenar(saida, nome, maximo);
+}
+
+void arq_subir(void)
+{
+    char pai[ARQ_CAMINHO_MAXIMO];
+    int n;
+    texto_copiar(pai, arq.caminho, sizeof(pai));
+    n = texto_comprimento(pai);
+    while (n > 1 && pai[n - 1] == '/') n--;
+    while (n > 1 && pai[n - 1] != '/') n--;
+    if (n > 1) n--;
+    pai[n] = 0;
+    if (!pai[0]) texto_copiar(pai, "/", sizeof(pai));
+    if (texto_igual(pai, arq.caminho)) return;
+    /* nao sai da raiz do aplicativo (meio de boot) */
+    if (!texto_igual(pai, arq.raiz) && !texto_comeca_com(pai, arq.raiz)) return;
+    arq_navegar(pai, 1);
+}
+
+void arq_formatar_tamanho(u32 bytes, char *saida, int maximo)
+{
+    char numero[16];
+    if (bytes < 1024) {
+        numero_para_texto((int)bytes, numero, sizeof(numero));
+        texto_copiar(saida, numero, maximo);
+        texto_concatenar(saida, " B", maximo);
+    } else if (bytes < 1024 * 1024) {
+        numero_para_texto((int)(bytes / 1024), numero, sizeof(numero));
+        texto_copiar(saida, numero, maximo);
+        texto_concatenar(saida, " KB", maximo);
+    } else {
+        numero_para_texto((int)(bytes / (1024 * 1024)), numero, sizeof(numero));
+        texto_copiar(saida, numero, maximo);
+        texto_concatenar(saida, " MB", maximo);
+    }
+}

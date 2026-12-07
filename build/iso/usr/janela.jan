@@ -25,6 +25,20 @@
 /* JANELA_MAXIMO, GRAF_CONTEUDO_ATUALIZAR e janela_superficie_t sao o
  * contrato compartilhado com o servidor grafico (grafico_protocolo.h). */
 
+/* Abre uma janela com titulo e geometria pedidos e espera o servidor
+ * grafico cria-la. Retorno: indice (0 .. JANELA_MAXIMO-1) ou -1 em erro. */
+int janela_abrir(const char *titulo, int x, int y, int largura, int altura);
+
+/* Pede ao servidor grafico para fechar a janela. Retorno: 0 ok, -1 erro. */
+int janela_fechar(int janela);
+
+/* 1 se a janela continua aberta, 0 se foi fechada (X, Esc ou pedido). */
+int janela_ativa(int janela);
+
+/* Le um evento da fila compartilhada (mouse/teclado entregues pelo servidor
+ * grafico a esta janela). Retorno: 1 = evento lido, 0 = fila vazia. */
+int janela_evento(grafico_evento_t *saida);
+
 /* Copia o estado da area interna da janela (0 .. JANELA_MAXIMO-1).
  * Retorno: 0 = janela aberta; -1 = fechada/indice invalido (saida zerada). */
 int janela_superficie(int janela, janela_superficie_t *saida);

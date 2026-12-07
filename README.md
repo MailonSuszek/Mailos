@@ -1,4 +1,4 @@
-# Mailos Beta v0.1 — Construção 0.16.2026
+# Mailos Beta v0.1 — Construção 0.17.2026
 
 Sistema operacional experimental escrito do zero para **x86 de 32 bits**, com
 bootloader próprio, kernel monolítico, sistema de arquivos **UltraFS**, pilha
@@ -26,10 +26,11 @@ arquivos, as mensagens e a interface estão em português.
 | Arquivos | VFS + UltraFS com inodes, diretórios e dispositivos em `/dev` |
 | Discos | ATA PIO, SATA AHCI e NVMe por polling/DMA |
 | Rede | Intel e1000, ARP, IPv4, ICMP, UDP e TCP |
-| Atualização | Pacote `0_16_2026_<letra>.auto` a cada compilação; `atualizar` baixa dos Releases do GitHub e aplica só no sistema do disco (a ISO leva a pasta `atualização/` vazia) |
+| Atualização | Pacote `0_17_2026_<letra>.auto` a cada compilação; `atualizar` baixa dos Releases do GitHub e aplica só no sistema do disco (a ISO leva a pasta `atualização/` vazia) |
 | Entrada | Teclado e mouse PS/2, serial e framebuffer VBE |
 | Gráficos | Framebuffer VBE no kernel + `libgfx` (`.gfx`, desenha em buffer de memória), `libfer` (`.fer`, gerencia resolução, pixels, buffers e atualização da tela via syscalls) e `libimagem` (`.img`, decodifica imagens MIMG) |
 | Bibliotecas de usuário | `libtexto` (`.str`, texto/números/memória), `libconsole` (`.con`, escrita, teclado e leitura de linha), `libmemoria` (`.mem`, alocação via syscalls), `libeventos` (`.evt`, eventos de teclado e mouse) e `libjanela` (`.jan`, área interna das janelas como superfície de conteúdo dos aplicativos) |
+| Aplicativos | `arquivos.sapp` — Gerenciador de Arquivos (app de sistema). Fontes em `aplicativos/arquivos/`; o binário é um executável separado em `/sapp/arquivos.sapp`, carregado pelo shell em `0x40F00000` (seção `.app` da imagem). Convenção: `.sapp` = aplicativo de sistema; `.app` = programa externo (não nativo) |
 | USB | Detecção e inicialização de UHCI, OHCI, EHCI e xHCI |
 | Energia | ACPI com fallback para os métodos do QEMU |
 
@@ -112,6 +113,10 @@ Formatar é uma ação explícita no shell de usuário: `formatar disco <nome>`.
      e publica o manifesto de boot em `0x4F00` (magia `BOOT`, versão, origem,
      endereços/tamanhos, logo e ponteiros para o mapa E820 e o vídeo); os
      tamanhos legados em `0x4FF4`/`0x4FF8` continuam gravados;
+   - carrega a **ISO inteira** para `0x200000` (lotes de até 48 KiB lidos pelo
+     BIOS em `0x90000` e copiados em modo protegido, já que o BIOS não escreve
+     acima de 1 MB) e guarda endereço/tamanho no manifesto (versão 3): é o que
+     permite o Gerenciador de Arquivos listar o CD em `/iso`;
    - tenta configurar o vídeo VBE em 1024×768×32;
    - entra no modo protegido e salta para o kernel em `0x10000`.
 Boot pelo disco (sem ISO): o BIOS carrega o setor 0 (`inimin.disk`) em
@@ -340,10 +345,12 @@ expõe dispositivos sintéticos em `/dev`:
 | `/dev/tempo` | tempo ligado ao sistema |
 | `/dev/memoria` | estatísticas de memória |
 
-O shell de usuário atual não expõe comandos de arquivo: abrir/ler/escrever/
-criar/remover/estat e mudar diretório existem como syscalls e são usados pelo
-kernel (ex.: daemons que gravam no UltraFS). A interface interativa é
-`discos`, `formatar disco <nome>`, `instalar`, `rede`, `atualizar`, `sobre` e `ajuda` (ver Interface).
+O shell de usuário atual não expõe comandos de arquivo para abrir/ler/
+escrever/criar/remover: essas operações existem como syscalls e são usadas
+pelo kernel (ex.: daemons que gravam no UltraFS) e pelo Gerenciador de
+Arquivos, que só lista e navega pelos diretórios (`SYS_LISTAR_DIRETORIO`).
+A interface interativa é `discos`, `formatar disco <nome>`, `instalar`,
+`rede`, `arquivos`, `atualizar`, `sobre` e `ajuda` (ver Interface).
 
 ---
 
@@ -575,18 +582,30 @@ Funções da API:
 
 | Função | Efeito |
 |---|---|
+| `janela_abrir(titulo, x, y, l, a)` | abre uma janela com título e geometria e espera o servidor criar (retorna o índice ou -1) |
+| `janela_fechar(janela)` | pede ao servidor para fechar a janela |
+| `janela_ativa(janela)` | 1 se a janela continua aberta (o X do servidor a desativa) |
+| `janela_evento(&e)` | lê um evento de mouse/teclado entregue pelo servidor à janela |
 | `janela_superficie(janela, &s)` | estado da área interna (ativa, largura, altura, passo e pixels) |
 | `janela_buffer(janela, &b)` | monta um `fer_buffer_t` sobre o conteúdo interno, pronto para a libfer |
 | `janela_atualizar(janela, x, y, l, a)` | pede ao servidor para recompor um retângulo (coordenadas relativas à área interna, recortadas) |
 | `janela_limpar(janela, cor)` | pinta a área interna inteira e atualiza |
+
+O servidor é o dono do mouse e do teclado: eventos dentro da área interna
+viram `grafico_evento_t` (`GRAF_EVENTO_MOVER`, `GRAF_EVENTO_BOTAO_BAIXO`,
+`GRAF_EVENTO_BOTAO_CIMA` e `GRAF_EVENTO_TECLA`) numa fila compartilhada, com
+coordenadas relativas à área interna; as teclas vão para a janela do topo.
+Assim o aplicativo trata os cliques e o teclado da sua própria janela (o
+Gerenciador de Arquivos usa isso para navegar).
 
 O servidor só aplica a atualização direta quando a janela está no topo e
 visível; se estiver coberta, o conteúdo fica guardado e aparece no próximo
 redesenho (foco, retomada do console). Redimensionar mantém o conteúdo
 ancorado no canto superior esquerdo e expõe área nova no branco do corpo.
 A mensagem `GRAF_CONTEUDO_ATUALIZAR` (8) carrega `{janela, x, y, largura,
-altura}`; `GRAF_JANELA_ABRIR` (7) aceita opcionalmente `{x, y, largura,
-altura}` para abrir a janela já com geometria definida.
+altura}`; `GRAF_JANELA_ABRIR` (7) aceita `{x, y, largura, altura}` seguida do
+título (texto sem terminador) e `GRAF_JANELA_FECHAR` (9) leva o índice da
+janela a fechar.
 
 Na ISO vão `usr/janela.jan` (a API) e `usr/libjanela.jan` (a implementação
 compilada, um arquivo `ar`).
@@ -678,8 +697,9 @@ carrega até 56 KiB em `0x00090000` (região reservada entre o shell, que ocupa
 do manifesto de boot (versão 2). O núcleo valida o cabeçalho, desenha a imagem
 centralizada com escala inteira de até 4×, espera 3 segundos, limpa a tela e
 reimprime o título do sistema antes de entrar em ring 3 (o título é sempre
-saída do núcleo, nunca do shell). O boot por disco não carrega a logo
-(tamanho 0).
+saída do núcleo, nunca do shell). No boot por disco (sem ISO) o núcleo lê
+`/imagem/logo.img` do UltraFS, para onde o `instalar` copia a logo, e mostra
+a mesma splash.
 
 ---
 
@@ -734,15 +754,24 @@ registradores e o quadro de iret do processo atual e restaura o do próximo.
 Os dois processos compartilham a imagem (sem isolamento de memória), mas cada
 um tem seu fluxo de execução e sua pilha.
 
+**Aplicativos de sistema (`.sapp`)** são executáveis separados, não entram no
+`shell.usr`: os fontes ficam em `aplicativos/<nome>/`, o `compilar.sh` os liga
+na seção `.app` da imagem (endereço fixo `0x40F00000`, ver
+`src/userspace/shell.ld`), extrai a seção para `/sapp/<nome>.sapp` na ISO e
+gera o `shell.usr` com `objcopy -R .app`. Ao rodar o comando, o shell lê o
+binário do meio de boot (`/sapp` no disco ou `/iso/sapp` pela ISO) para
+`0x40F00000` e chama a entrada. Assim o app é um executável à parte,
+distribuído pela ISO/pacote como qualquer outro arquivo.
+
 O **servidor gráfico** (`src/userspace/servidor_grafico.c`) é o dono da
 camada visual:
 
 - abre (ou cria) a fila IPC **`grafico`** e recebe mensagens dos clientes:
   `GRAF_SUPERFICIE` (3, retângulo `{x, y, largura, altura, cor}`),
   `GRAF_LIMPAR` (4), `GRAF_PAUSAR` (5), `GRAF_RETOMAR` (6),
-  `GRAF_JANELA_ABRIR` (7, geometria `{x, y, largura, altura}` opcional) e
-  `GRAF_CONTEUDO_ATUALIZAR` (8, `{janela, x, y, largura, altura}` do
-  conteúdo do aplicativo);
+  `GRAF_JANELA_ABRIR` (7, geometria `{x, y, largura, altura}` seguida do
+  título), `GRAF_CONTEUDO_ATUALIZAR` (8, `{janela, x, y, largura, altura}`
+  do conteúdo do aplicativo) e `GRAF_JANELA_FECHAR` (9, índice da janela);
 - mantém **superfícies**: antes de desenhar, salva o fundo da tela
   (`SYS_VIDEO_CAPTURAR`, 40) e o restaura ao mover/remover, então o texto do
   console por baixo não é apagado;
@@ -751,9 +780,9 @@ camada visual:
 
 ### Janelas
 
-O comando **`janela`** abre uma **janela independente** (até 2 ao mesmo tempo;
-um duplo clique do mouse no fundo da tela também abre uma no ponto clicado).
-Cada janela tem barra de título, corpo e borda próprios:
+Os **aplicativos** abrem as janelas (até 2 ao mesmo tempo) pelo comando do
+shell ou pela própria interface do app. Cada janela tem barra de título
+(com o nome do aplicativo), corpo e borda próprios:
 
 - **foco** — clicar em uma janela a traz para a frente (título azul; as demais
   ficam com o título cinza);
@@ -782,9 +811,10 @@ a superfície para o aplicativo. Detalhes e exemplo de uso na seção
 [Biblioteca de janelas (libjanela)](#biblioteca-de-janelas-libjanela).
 
 O **cursor do mouse** (seta branca com contorno preto) só aparece quando há
-janela aberta:
-o primeiro `janela` mostra o cursor e fechar a última janela o esconde de
-novo. Ele se move junto com o mouse e é desenhado sempre por cima.
+janela aberta: a primeira janela mostra o cursor e fechar a última o esconde
+de novo. Ele se move junto com o mouse e é desenhado sempre por cima. Os
+cliques dentro da área interna e as teclas são entregues ao aplicativo dono
+da janela (fila de eventos do protocolo gráfico).
 
 ---
 
@@ -815,15 +845,15 @@ comandos:
 | `formatar disco <nome>` | formata o disco em Ultra, vazio |
 | `instalar` | instala o sistema no disco Ultra montado, após confirmação (`s` + Enter) |
 | `rede` | mostra MAC, IP, máscara, gateway, DNS e contadores da rede e1000 |
-| `janela` | abre uma janela independente: arraste a barra de título para mover, o canto inferior direito para redimensionar e clique no X vermelho para fechar (duplo clique no fundo também abre; o cursor do mouse aparece junto) |
+| `arquivos` | abre o Gerenciador de Arquivos numa janela: lista pastas e arquivos com ícone por tipo, entra nas pastas com um clique e navega com os botões ← → ↑ da barra; clicar num arquivo o seleciona, as setas do teclado também navegam e Esc fecha a janela |
 | `atualizar` | busca os pacotes `.auto` nos Releases do GitHub (`MailonSuszek/Mailos`), baixa o escolhido para `/atualização` e instala (Enter cancela; depois pergunta se reinicia) — só existe quando o sistema foi iniciado pelo disco |
 | `sobre` | mostra informações do sistema e a última atualização aplicada (ou "nunca recebeu atualização") |
 | `ajuda` | mostra estes comandos |
 
 `discos`, `formatar disco` e `instalar` só existem quando o sistema foi
 iniciado pela ISO; `atualizar` só existe quando foi iniciado pelo disco.
-Não há outros comandos interativos nesta construção (arquivos, USB,
-energia etc. existem como serviços de kernel/syscalls, sem comando de shell).
+Não há outros comandos interativos nesta construção (USB, energia etc.
+existem como serviços de kernel/syscalls, sem comando de shell).
 
 ### Comandos do shell de usuário (ring 3)
 
@@ -847,7 +877,7 @@ Mailos:/> sobre
 Mailos Beta - sistema operacional x86 (32 bits)
 Sistema de arquivos: Ultra
 Versão: 0.1
-Construção: 0.16.2026
+Construção: 0.17.2026
 Última atualização: nunca recebeu atualização
 ```
 
@@ -881,6 +911,17 @@ qemu-system-i386 -m 256M -boot c \
   o gerenciador (`gere.atua`) e o pacote `.auto` da compilação (regenerado
   no disco), além da área de boot (setor 0 + blocos 274–2321), de modo que
   o disco passa a iniciar o sistema sozinho.
+- `arquivos` — abre o **Gerenciador de Arquivos** (`aplicativos/arquivos/`,
+  um app de sistema): janela branca com barra de ferramentas (voltar, avançar,
+  subir e o caminho atual), lista de pastas e arquivos com ícone por extensão
+  (pasta; documento; imagem; biblioteca; programa; pacote; outros) e barra de
+  status com a contagem de itens e o tamanho do arquivo selecionado. Clicar
+  numa pasta entra nela, clicar num arquivo o seleciona (ainda não abre
+  arquivos), a barra de rolagem aparece quando não cabe tudo, e as teclas
+  setas/Home/End/Enter também navegam; Esc ou o X vermelho fecham a janela.
+  Iniciado pela ISO, o app mostra a raiz do CD (`/iso`, a ISO carregada na
+  memória, somente leitura); iniciado pelo disco, mostra a raiz do UltraFS.
+  O botão ↑ não sai dessa raiz.
 - `atualizar` — busca os pacotes `.auto` nos Releases do GitHub
   (`MailonSuszek/Mailos`), mostra a lista numerada, pede o número (ou Enter
   para cancelar), baixa o escolhido para `/atualização`, substitui os
@@ -901,7 +942,7 @@ A pasta **`atualização/`** aparece no projeto, na ISO e no disco:
 
 - **No projeto** (`Mailos/Desenvolvimento/atualização/`): `gerenciador.c`
   (código-fonte do gerenciador), `contador.txt` (conta as compilações) e os
-  pacotes gerados (`0_16_2026_a.auto`, `0_16_2026_b.auto`, ...);
+  pacotes gerados (`0_17_2026_a.auto`, `0_17_2026_b.auto`, ...);
 - **Na ISO** (`atualização/`): o pacote da compilação atual, apenas como
   distribuição (o boot pela ISO não aplica atualização);
 - **No disco Ultra**, na pasta `/atualização/`: o `gere.atua` e o pacote
@@ -917,7 +958,7 @@ apenas como estrutura para passar ao disco; os pacotes são baixados do
 GitHub para a pasta do sistema instalado, e a atualização em si é aplicada
 pelo sistema iniciado do disco.
 
-Cada compilação gera um pacote novo `0_16_2026_<letra>.auto` — a letra vem
+Cada compilação gera um pacote novo `0_17_2026_<letra>.auto` — a letra vem
 do contador (`a`, `b`, `c`, ..., `z`, `aa`, ...) e avança sempre dentro da
 mesma construção, então nunca sobrescreve o pacote da compilação anterior
 no projeto. **Quando a construção muda** (a base do nome em `compilar.sh`),
@@ -959,17 +1000,22 @@ usr/eventos.evt                   cabeçalho da biblioteca de eventos
 usr/libeventos.evt                biblioteca de eventos compilada
 usr/imagem.img                    cabeçalho do decodificador de imagens MIMG
 usr/libimagem.img                 decodificador de imagens MIMG compilado
+sapp/arquivos.sapp                Gerenciador de Arquivos (executável separado)
+imagem/logo.img                   logo do boot
+inicio/iso/inimin.iso             estágio 1 do boot de CD
+inicio/iso/inicio.iso             estágio 2 do boot de CD
 docs/LEIAME.TXT                   documentação do sistema
 atualização/gere.atua              o próprio gerenciador
 inicio/disco/inimin.disk          boot de disco
 inicio/disco/inicio.disk          estágio 2 de disco
 ```
 
-O pacote segue o layout novo da ISO (`usr/` e `inicio/disco/`), mas os
-destinos no disco continuam os do `instalar` (`/usr`, `/fontes`, `/docs` e
-`/disco`): aplicar uma atualização não muda a estrutura do disco. Os nomes
-antigos (`fontes/...`, `disco/...`) também são aceitos, para os pacotes já
-publicados continuarem instaláveis.
+O pacote espelha a árvore da ISO (`usr/`, `imagem/`, `inicio/iso/` e
+`inicio/disco/`), mas os destinos no disco continuam os do `instalar`
+(`/usr`, `/fontes`, `/imagem`, `/inicio/iso`, `/docs` e `/disco`): aplicar uma
+atualização não muda a estrutura do disco. Os nomes antigos (`fontes/...`,
+`disco/...`) também são aceitos, para os pacotes já publicados continuarem
+instaláveis.
 
 O primeiro comando do gerenciador é o **`atualizar`** no prompt. Como
 esta construção ainda não tem `exec` de programas de usuário, o binário
@@ -981,10 +1027,10 @@ GitHub (`github.c`) e de aplicação (`vfs_aplicar_pacote`). O fluxo é:
 Mailos:/> atualizar
 Buscando atualizacoes no GitHub (MailonSuszek/Mailos)...
 Pacotes de atualizacao disponiveis (GitHub Releases):
-1 - 0_16_2026_c.auto (143360 bytes)
+1 - 0_17_2026_c.auto (143360 bytes)
 Qual pacote deseja instalar? (numero + Enter, ou Enter para cancelar): 1
-Baixando 0_16_2026_c.auto ...
-Instalando 0_16_2026_c.auto ...
+Baixando 0_17_2026_c.auto ...
+Instalando 0_17_2026_c.auto ...
 Pacote instalado com sucesso.
 Reiniciar agora? Digite s e aperte Enter para reiniciar, ou Enter para sair sem reiniciar:
 ```
@@ -1093,13 +1139,15 @@ comando de shell para USB).
 ```text
 Mailos/Desenvolvimento/
 ├── compilar.sh              # build, ISO, disco e QEMU
-├── atualização/             # gerenciador.c, contador.txt, construcao.txt e pacotes 0_16_2026_<letra>.auto
+├── atualização/             # gerenciador.c, contador.txt, construcao.txt e pacotes 0_17_2026_<letra>.auto
 ├── ferramentas/             # ferramentas externas de desenvolvimento (png_para_img.py); não vão para a ISO
 ├── imagem/                  # logo.png e a logo convertida logo.img (vai para a ISO em imagem/logo.img)
 ├── .vscode/tasks.json       # tarefas do VS Code (Ctrl+Shift+B)
 ├── disco.img                # disco de 16 MB (criado vazio se não existir; o build nunca o apaga)
 ├── grafico/                 # libgfx (.gfx), libfer (.fer), libjanela (.jan) e libimagem (.img)
 ├── bibliotecas/             # libtexto (.str), libconsole (.con), libmemoria (.mem) e libeventos (.evt)
+├── aplicativos/             # apps de sistema (.sapp), cada um na sua pasta
+│   └── arquivos/            #   arquivos.sapp + fontes (interface, navegacao, icones) do Gerenciador de Arquivos
 ├── src/
 │   ├── boot/
 │   │   ├── estagio1.asm     # setor de boot do CD (inimin.iso, 512 bytes)
@@ -1109,7 +1157,7 @@ Mailos/Desenvolvimento/
 │   │   └── entrada.asm      # entrada em modo protegido
 │   └── fonts/
 │       └── mailos-12x24.fnt # fonte bitmap 12x24 embutida no kernel (fonte.asm)
-│   ├── include/             # cabeçalhos do kernel e ABI compartilhada (mailos_abi.h, bootinfo.h)
+│   ├── include/             # cabeçalhos do kernel e ABI compartilhada (mailos_abi.h, bootinfo.h, grafico_protocolo.h, fonte5x7.h)
 │   ├── kernel/
 │   │   ├── kmain.c          # inicialização geral
 │   │   ├── bootinfo.c       # manifesto de boot, mapa E820 e informações VBE
@@ -1188,6 +1236,6 @@ Mailos/Desenvolvimento/
 
 ---
 
-**Mailos Beta v0.1 — Construção 0.16.2026**
+**Mailos Beta v0.1 — Construção 0.17.2026**
 
 Sistema operacional independente para x86 de 32 bits.

@@ -52,6 +52,10 @@ void kmain(void)
     pmm_iniciar();
     /* reserva a regiao onde o bootloader carregou o shell separado */
     pmm_reservar_faixa(bootinfo_shell_endereco(), BOOT_SHELL_MAX);
+    /* e a ISO inteira (leitura do CD pelo Gerenciador de Arquivos em /iso) */
+    if (bootinfo_iso_tamanho())
+        pmm_reservar_faixa(bootinfo_iso_endereco(),
+                           (bootinfo_iso_tamanho() + 0xFFFu) & ~0xFFFu);
     vmm_iniciar();
     heap_iniciar();
 
@@ -95,17 +99,38 @@ void kmain(void)
     scheduler_inicializar();
     daemons_iniciar();
 
-    /* logo de boot opcional (imagem/logo.img carregada pelo estagio 2):
-     * tela limpa, logo por 3 segundos, tela limpa e o titulo de novo antes
+    /* logo de boot opcional:
+     *   - boot por CD: o estagio 2 carrega /IMAGEM/LOGO.IMG da ISO;
+     *   - boot por disco: le /imagem/logo.img do UltraFS (instalado junto).
+     * Tela limpa, logo por 3 segundos, tela limpa e o titulo de novo antes
      * do shell. As mensagens de boot continuam no serial e no registro. */
-    if (bootinfo_imagem_tamanho()) {
+    u32 imagem_endereco = bootinfo_imagem_endereco();
+    u32 imagem_tamanho = bootinfo_imagem_tamanho();
+    u8 *imagem_disco = 0;
+    if (!imagem_tamanho && vfs_existe("/imagem/logo.img")) {
+        vfs_info_t info;
+        if (vfs_estat("/imagem/logo.img", &info) && info.tamanho &&
+            info.tamanho <= BOOT_IMAGEM_MAX) {
+            int fd = vfs_abrir("/imagem/logo.img", VFS_LER);
+            if (fd >= 0) {
+                imagem_disco = (u8 *)kmalloc(info.tamanho);
+                if (imagem_disco &&
+                    vfs_ler(fd, imagem_disco, info.tamanho) == (int)info.tamanho) {
+                    imagem_endereco = (u32)imagem_disco;
+                    imagem_tamanho = info.tamanho;
+                }
+                vfs_fechar(fd);
+            }
+        }
+    }
+    if (imagem_tamanho) {
         console_limpar();
-        if (imagem_exibir(bootinfo_imagem_endereco(),
-                          bootinfo_imagem_tamanho()) > 0)
+        if (imagem_exibir(imagem_endereco, imagem_tamanho) > 0)
             timer_esperar_ticks(3 * TIMER_FREQUENCIA);
         console_limpar();
         mostrar_titulo();
     }
+    if (imagem_disco) kfree(imagem_disco);
 
     /* shell passa para o espaco de usuario (ring 3); nao roda mais em nucleo */
 

@@ -23,6 +23,93 @@ static int jan_fila(void)
     return jan_syscall(SYS_IPC_CRIAR, (u32)"grafico", 0, 0);
 }
 
+int janela_abrir(const char *titulo, int x, int y, int largura, int altura)
+{
+    mensagem_ipc_t mensagem;
+    int dados[4];
+    int fila;
+    int tam_titulo = 0;
+    unsigned int antes = grafico_janelas_criadas;
+
+    fila = jan_fila();
+    if (fila < 0) return -1;
+    dados[0] = x;
+    dados[1] = y;
+    dados[2] = largura;
+    dados[3] = altura;
+    for (u32 i = 0; i < sizeof(mensagem); i++) ((u8 *)&mensagem)[i] = 0;
+    mensagem.tipo = GRAF_JANELA_ABRIR;
+    for (u32 i = 0; i < sizeof(dados); i++)
+        mensagem.dados[i] = ((u8 *)dados)[i];
+    if (titulo) {
+        while (titulo[tam_titulo] && tam_titulo < GRAF_TITULO_MAX - 1 &&
+               sizeof(dados) + (u32)tam_titulo < IPC_TAMANHO_DADOS) {
+            mensagem.dados[sizeof(dados) + tam_titulo] =
+                (u8)titulo[tam_titulo];
+            tam_titulo++;
+        }
+    }
+    mensagem.tamanho = sizeof(dados) + (u32)tam_titulo;
+    if (jan_syscall(SYS_IPC_ENVIAR_MENSAGEM, (u32)fila,
+                    (u32)&mensagem, 0) != 0)
+        return -1;
+
+    /* espera o servidor atender (ele roda no outro processo de usuario) */
+    for (int tentativa = 0; tentativa < 1000000; tentativa++) {
+        if (grafico_janelas_criadas != antes) {
+            /* fila de eventos zerada: nada de uma execucao anterior */
+            grafico_eventos_inicio = 0;
+            grafico_eventos_fim = 0;
+            return grafico_ultima_janela;
+        }
+        jan_syscall(SYS_CEDER, 0, 0, 0);
+    }
+    return -1;
+}
+
+int janela_fechar(int janela)
+{
+    mensagem_ipc_t mensagem;
+    int dados[1];
+    int fila;
+
+    if (janela < 0 || janela >= JANELA_MAXIMO) return -1;
+    fila = jan_fila();
+    if (fila < 0) return -1;
+    dados[0] = janela;
+    for (u32 i = 0; i < sizeof(mensagem); i++) ((u8 *)&mensagem)[i] = 0;
+    mensagem.tipo = GRAF_JANELA_FECHAR;
+    mensagem.tamanho = sizeof(dados);
+    for (u32 i = 0; i < sizeof(dados); i++)
+        mensagem.dados[i] = ((u8 *)dados)[i];
+    return jan_syscall(SYS_IPC_ENVIAR_MENSAGEM, (u32)fila,
+                       (u32)&mensagem, 0) == 0 ? 0 : -1;
+}
+
+int janela_ativa(int janela)
+{
+    janela_superficie_t superficie;
+    return janela_superficie(janela, &superficie) == 0;
+}
+
+int janela_evento(grafico_evento_t *saida)
+{
+    volatile grafico_evento_t *origem;
+
+    if (!saida || grafico_eventos_inicio == grafico_eventos_fim) return 0;
+    origem = &grafico_eventos[grafico_eventos_inicio % GRAF_EVENTOS_MAXIMO];
+    saida->janela = origem->janela;
+    saida->tipo = origem->tipo;
+    saida->x = origem->x;
+    saida->y = origem->y;
+    saida->codigo = origem->codigo;
+    saida->caractere = origem->caractere;
+    saida->modificadores = origem->modificadores;
+    saida->ticks = origem->ticks;
+    grafico_eventos_inicio = grafico_eventos_inicio + 1;
+    return 1;
+}
+
 int janela_superficie(int janela, janela_superficie_t *saida)
 {
     if (!saida) return -1;

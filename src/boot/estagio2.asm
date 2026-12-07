@@ -16,7 +16,7 @@ ORIGEM_BOOT       equ 0x4FEC       ; legado: 1=ISO, 2=disco
 VIDEO_INFO        equ 0x6000       ; informacoes VBE
 BOOT_INFO         equ 0x4F00       ; manifesto bootloader -> nucleo (bootinfo.h)
 INFO_BOOT_MAGIA   equ 0x544F4F42   ; "BOOT" (manifesto bootinfo.h)
-BOOT_VERSAO       equ 2           ; 2 = manifesto com campos da imagem
+BOOT_VERSAO       equ 3           ; 3 = manifesto com imagem e ISO na memoria
 BOOT_STACK        equ 0x7000
 
 NUCLEO_MAX_BYTES  equ 448 * 1024   ; 448 KiB, igual a reserva do boot de disco
@@ -30,6 +30,15 @@ LOGO_INFO         equ 0x4FFC       ; legado/reservado: tamanho do logo
 CD_BUF            equ 0x9000       ; buffer de 2048 bytes para setores do CD
 CD_BUF_SEG        equ 0x0900
 CD_SETOR          equ 2048
+
+; ISO inteira na memoria (Gerenciador de Arquivos lista o conteudo do CD).
+; O BIOS so escreve abaixo de 1 MB, entao le em lotes para 0x90000 e copia
+; para 0x200000 com enderecos de 32 bits no modo "unreal".
+ISO_LOAD          equ 0x00200000
+ISO_STAGING       equ 0x00090000   ; area de lote (logo e carregada depois)
+ISO_STAGING_SEG   equ 0x9000
+ISO_LOTE_SETORES  equ 24          ; 48 KiB por lote (cabe antes da EBDA)
+ISO_MAX_SETORES   equ 8192        ; 16 MiB, igual a BOOT_ISO_MAX
 
 inicio:
     cli
@@ -47,6 +56,7 @@ inicio:
     call obter_mapa_memoria
     call carregar_nucleo
     call carregar_shell
+    call carregar_iso
     call carregar_logo
     call configurar_video
     call publicar_info_boot
@@ -345,6 +355,108 @@ carregar_shell:
     ret
 
 ; ---------------------------------------------------------------------------
+; Carrega a ISO inteira do CD-ROM para 0x00200000. O tamanho do volume vem do
+; descritor primario (setor 16, offset 80). Le em lotes para 0x90000 e copia
+; cada lote com a32 rep movsd (modo unreal). Guarda endereco/tamanho para o
+; manifesto (bootinfo.h).
+; ---------------------------------------------------------------------------
+carregar_iso:
+    mov dword [iso_endereco], 0
+    mov dword [iso_tamanho], 0
+    mov eax, 16
+    mov si, CD_BUF_SEG
+    xor di, di
+    call cd_ler_setor
+    jc .fim
+    mov eax, [CD_BUF + 80]           ; tamanho do volume em setores de 2048
+    test eax, eax
+    jz .fim
+    cmp eax, ISO_MAX_SETORES
+    ja .fim
+    mov [iso_setores], eax
+    mov dword [iso_lba], 0
+    mov dword [iso_destino], ISO_LOAD
+.lote:
+    mov eax, [iso_lba]
+    cmp eax, [iso_setores]
+    jae .pronto
+    mov ecx, [iso_setores]
+    sub ecx, eax
+    cmp ecx, ISO_LOTE_SETORES
+    jbe .tamanho_ok
+    mov ecx, ISO_LOTE_SETORES
+.tamanho_ok:
+    mov [iso_lote], ecx
+    mov [dap_contagem], cx
+    mov eax, [iso_lba]
+    mov si, ISO_STAGING_SEG
+    xor di, di
+    call cd_ler_setor
+    jc .pronto
+    call copiar_lote_pm
+    jmp .lote
+.pronto:
+    mov word [dap_contagem], 1
+    mov eax, [iso_lba]
+    shl eax, 11
+    mov [iso_tamanho], eax
+    test eax, eax
+    jz .fim
+    mov dword [iso_endereco], ISO_LOAD
+.fim:
+    ret
+
+; ---------------------------------------------------------------------------
+; Copia o lote lido em 0x90000 para 0x200000+ em MODO PROTEGIDO (32 bits), onde
+; os segmentos sao planos e o endereco passa de 1 MB. Alterna real -> protegido
+; -> real a cada lote: o BIOS nao preserva o cache de segmentos do "unreal
+; mode" (push/pop ds em modo real recarrega a base), mas nao interfere enquanto
+; estamos em modo protegido. Avanca iso_destino e iso_lba.
+; ---------------------------------------------------------------------------
+copiar_lote_pm:
+    cli
+    xor ax, ax
+    mov ds, ax                    ; o BIOS pode ter mudado DS; volta para 0
+    lgdt [gdt_desc]
+    mov eax, cr0
+    or eax, 1
+    mov cr0, eax
+    jmp 0x08:.pm
+[BITS 32]
+.pm:
+    mov ax, 0x10
+    mov ds, ax
+    mov es, ax
+    mov esi, ISO_STAGING
+    mov edi, [iso_destino]
+    mov ecx, [iso_lote]
+    shl ecx, 9                    ; setores * 512 = dwords (2048 B)
+    cld
+    rep movsd
+    mov eax, [iso_lote]
+    shl eax, 11                   ; bytes do lote
+    add [iso_destino], eax
+    mov eax, [iso_lote]
+    add [iso_lba], eax
+    jmp 0x18:.pm16              ; troca para o seletor de codigo de 16 bits
+[BITS 16]
+.pm16:
+    mov ax, 0x10
+    mov ds, ax
+    mov es, ax
+    mov eax, cr0
+    and eax, 0xFFFFFFFE
+    mov cr0, eax
+    jmp 0x0000:.real
+[BITS 16]
+.real:
+    xor ax, ax
+    mov ds, ax
+    mov es, ax
+    sti
+    ret
+
+; ---------------------------------------------------------------------------
 ; Le a logo opcional /IMAGEM/LOGO.IMG do CD-ROM para 0x00090000.
 ; Guarda o tamanho em LOGO_INFO. Nao falha o boot se ausente ou grande demais:
 ; nesse caso o kernel apenas pula a tela da logo.
@@ -426,10 +538,15 @@ publicar_info_boot:
     jz .sem_logo
     mov dword [BOOT_INFO + 36], LOGO_LOAD
     mov [BOOT_INFO + 40], eax
-    ret
+    jmp .iso
 .sem_logo:
     mov dword [BOOT_INFO + 36], 0
     mov dword [BOOT_INFO + 40], 0
+.iso:
+    mov eax, [iso_endereco]
+    mov [BOOT_INFO + 44], eax
+    mov eax, [iso_tamanho]
+    mov [BOOT_INFO + 48], eax
     ret
 
 ; ---------------------------------------------------------------------------
@@ -519,8 +636,9 @@ modo_protegido:
 
 gdt_inicio:
     dq 0
-    dq 0x00CF9A000000FFFF
-    dq 0x00CF92000000FFFF
+    dq 0x00CF9A000000FFFF      ; 0x08 codigo 32 bits
+    dq 0x00CF92000000FFFF      ; 0x10 dados planos
+    dq 0x000F9A000000FFFF      ; 0x18 codigo 16 bits (retorno ao modo real)
 gdt_fim:
 gdt_desc:
     dw gdt_fim - gdt_inicio - 1
@@ -543,6 +661,10 @@ k_restantes    dd 0
 iso_lba        dd 0
 iso_setores    dd 0
 iso_atual      dd 0
+iso_lote       dd 0
+iso_destino    dd 0
+iso_endereco   dd 0
+iso_tamanho    dd 0
 
 nome_boot      db "NUCLEO", 0
 nome_kernel    db "MAILOS.KRN", 0

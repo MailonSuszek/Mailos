@@ -151,6 +151,21 @@ void syscall_despachar(registros_t *r)
                 r->eax = (u32)-1;
             break;
         }
+        case SYS_LISTAR_DIRETORIO: {
+            /* ebx = caminho, ecx = vfs_info_t[], edx = maximo de entradas */
+            char caminho[VFS_MAX_CAMINHO];
+            u32 maximo = r->edx > 128 ? 128 : r->edx;
+            if (!maximo ||
+                !usuario_memoria_valida(r->ecx, maximo * sizeof(vfs_info_t))) {
+                r->eax = (u32)-1;
+            } else if (syscall_texto(caminho, r->ebx, sizeof(caminho)) < 0) {
+                r->eax = (u32)-1;
+            } else {
+                r->eax = (u32)vfs_listar_diretorio(
+                             caminho, (vfs_info_t *)r->ecx, maximo);
+            }
+            break;
+        }
         case SYS_MUDAR_DIRETORIO: {
             char caminho[VFS_MAX_CAMINHO];
             if (syscall_texto(caminho, r->ebx, sizeof(caminho)) >= 0)
