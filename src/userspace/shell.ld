@@ -22,6 +22,11 @@ SECTIONS
         build/userspace/ult_ultra.o(.text .text.* .rodata .rodata.* .data .data.* .bss .bss.*)
         build/userspace/ult_interface.o(.text .text.* .rodata .rodata.* .data .data.* .bss .bss.*)
         build/userspace/ult_discos.o(.text .text.* .rodata .rodata.* .data .data.* .bss .bss.*)
+        build/userspace/cfg_configuracoes.o(.text .text.* .rodata .rodata.* .data .data.* .bss .bss.*)
+        build/userspace/cfg_interface.o(.text .text.* .rodata .rodata.* .data .data.* .bss .bss.*)
+        build/userspace/cfg_atualizar.o(.text .text.* .rodata .rodata.* .data .data.* .bss .bss.*)
+        build/userspace/cfg_rede.o(.text .text.* .rodata .rodata.* .data .data.* .bss .bss.*)
+        build/userspace/cfg_sobre.o(.text .text.* .rodata .rodata.* .data .data.* .bss .bss.*)
     }
     ASSERT(. <= 0x41000000, "aplicativo passou da reserva da imagem")
 

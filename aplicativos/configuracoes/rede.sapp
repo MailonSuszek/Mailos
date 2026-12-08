@@ -1,0 +1,16 @@
+/* Mailos Beta v0.1 - Configuracoes: Rede
+ *
+ * Le os dados da placa de rede pelo SYS_REDE_INFO (info_rede_t): MAC, IP,
+ * mascara, gateway, DNS e contadores. Mesmos dados do antigo comando
+ * "rede" do shell, agora exibidos na janela.
+ */
+#include "configuracoes.h"
+#include "texto.str"
+
+void cfg_rede_consultar(void)
+{
+    cfg.rede_ok = 0;
+    mem_definir(&cfg.rede, 0, sizeof(cfg.rede));
+    if (cfg_syscall(SYS_REDE_INFO, (u32)&cfg.rede, 0, 0) != 0) return;
+    cfg.rede_ok = 1;
+}

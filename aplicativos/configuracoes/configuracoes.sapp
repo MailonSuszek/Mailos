@@ -1,0 +1,412 @@
+/* Mailos Beta v0.1 - Configuracoes: entrada e laco de eventos
+ *
+ * Abre a janela do app, trata cliques, movimento e roda do mouse que o
+ * servidor grafico entrega pela fila de eventos e executa as acoes:
+ * atualizar o sistema, consultar a rede e ver as informacoes do sistema.
+ * Desenho em interface.sapp; operacoes em atualizar.sapp, rede.sapp e
+ * sobre.sapp.
+ *
+ * Modo cooperativo igual ao Ultra/Gerenciador de Arquivos: cada instancia
+ * tem seu proprio estado e fila; a cada passo o estado da instancia e
+ * carregado no global "cfg", processado e guardado de volta.
+ */
+#include "configuracoes.h"
+#include "grafico_protocolo.h"
+#include "janela.jan"
+#include "texto.str"
+
+cfg_estado_t cfg;
+
+void cfg_definir_mensagem(const char *texto, int erro)
+{
+    texto_copiar(cfg.mensagem, texto, sizeof(cfg.mensagem));
+    cfg.mensagem_erro = erro;
+    cfg.precisa_redesenhar = 1;
+}
+
+static int cfg_dentro(int x, int y, int bx, int by, int bl, int ba)
+{
+    return x >= bx && x < bx + bl && y >= by && y < by + ba;
+}
+
+void cfg_abrir_secao(int secao)
+{
+    if (secao < 0 || secao >= CFG_SECAO_TOTAL) return;
+    if (secao == cfg.secao) return;
+    cfg.secao = secao;
+    cfg.hover_secao = -1;
+    cfg.pacote_hover = -1;
+    cfg.botao_hover = -1;
+    cfg.dialogo = CFG_DIALOGO_NENHUM;
+    cfg.mensagem[0] = 0;
+    cfg.mensagem_erro = 0;
+    cfg.precisa_redesenhar = 1;
+    if (secao == CFG_SECAO_REDE) cfg_rede_consultar();
+    else if (secao == CFG_SECAO_SOBRE) cfg_sobre_consultar();
+    else if (secao == CFG_SECAO_ATUALIZAR) cfg_sobre_consultar();
+}
+
+/* ------------------------------------------------------------------------- */
+/* Acoes                                                                     */
+/* ------------------------------------------------------------------------- */
+static void cfg_acao_verificar(void)
+{
+    if (cfg.origem == CFG_ORIGEM_ISO) {
+        cfg_definir_mensagem(
+            "Atualizações só estão disponíveis no sistema instalado.", 1);
+        return;
+    }
+    cfg_definir_mensagem("Consultando atualizações no GitHub...", 0);
+    cfg_desenhar();   /* mostra o aviso antes da chamada demorada */
+    cfg_atualizar_consultar();
+    cfg.precisa_redesenhar = 1;
+}
+
+static void cfg_acao_instalar(void)
+{
+    if (cfg.pacote_selecionado < 0 ||
+        cfg.pacote_selecionado >= cfg.total_pacotes) {
+        cfg_definir_mensagem("Selecione um pacote na lista.", 1);
+        return;
+    }
+    cfg.dialogo = CFG_DIALOGO_INSTALAR;
+    cfg.dialogo_hover = 0;
+    cfg.precisa_redesenhar = 1;
+}
+
+static void cfg_acao_reiniciar(void)
+{
+    if (!cfg.instalado) {
+        cfg_definir_mensagem("Nenhuma atualização instalada para aplicar.", 1);
+        return;
+    }
+    cfg.dialogo = CFG_DIALOGO_REINICIAR;
+    cfg.dialogo_hover = 0;
+    cfg.precisa_redesenhar = 1;
+}
+
+static void cfg_acao_rede(void)
+{
+    cfg_definir_mensagem("Consultando a rede...", 0);
+    cfg_desenhar();
+    cfg_rede_consultar();
+    if (!cfg.rede_ok)
+        cfg_definir_mensagem("Rede indisponível.", 1);
+    else if (!cfg.rede.presente)
+        cfg_definir_mensagem("Nenhuma placa de rede encontrada.", 1);
+    else
+        cfg_definir_mensagem("Informações da rede atualizadas.", 0);
+    cfg.precisa_redesenhar = 1;
+}
+
+static void cfg_acao_sobre(void)
+{
+    cfg_sobre_consultar();
+    cfg_definir_mensagem("Informações do sistema atualizadas.", 0);
+}
+
+static void cfg_executar_acao(int acao)
+{
+    if (acao == CFG_ACAO_VERIFICAR) cfg_acao_verificar();
+    else if (acao == CFG_ACAO_INSTALAR) cfg_acao_instalar();
+    else if (acao == CFG_ACAO_REINICIAR) cfg_acao_reiniciar();
+    else if (acao == CFG_ACAO_REDE) cfg_acao_rede();
+    else if (acao == CFG_ACAO_SOBRE) cfg_acao_sobre();
+}
+
+static void cfg_confirmar_dialogo(void)
+{
+    int dialogo = cfg.dialogo;
+    cfg.dialogo = CFG_DIALOGO_NENHUM;
+    cfg.dialogo_hover = 0;
+
+    if (dialogo == CFG_DIALOGO_INSTALAR) {
+        cfg_definir_mensagem("Baixando e instalando o pacote...", 0);
+        cfg_desenhar();   /* mostra o aviso antes da chamada demorada */
+        cfg_atualizar_aplicar();
+    } else if (dialogo == CFG_DIALOGO_REINICIAR) {
+        cfg_syscall(SYS_REINICIAR, 0, 0, 0);
+        cfg_definir_mensagem("Não foi possível reiniciar.", 1);
+    }
+    cfg.precisa_redesenhar = 1;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Eventos                                                                   */
+/* ------------------------------------------------------------------------- */
+static void cfg_clique(int x, int y)
+{
+    if (cfg.dialogo != CFG_DIALOGO_NENHUM) {
+        if (cfg_dentro(x, y, cfg.dlg_cancelar_x, cfg.dlg_cancelar_y,
+                       cfg.dlg_cancelar_largura, cfg.dlg_cancelar_altura)) {
+            cfg.dialogo = CFG_DIALOGO_NENHUM;
+            cfg.dialogo_hover = 0;
+            cfg.precisa_redesenhar = 1;
+        } else if (cfg_dentro(x, y, cfg.dlg_confirmar_x, cfg.dlg_confirmar_y,
+                              cfg.dlg_confirmar_largura,
+                              cfg.dlg_confirmar_altura)) {
+            cfg_confirmar_dialogo();
+        }
+        return;
+    }
+
+    for (int i = 0; i < CFG_SECAO_TOTAL; i++) {
+        if (x < cfg.barra_lateral &&
+            y >= cfg.secao_y[i] && y < cfg.secao_y[i] + cfg.secao_altura) {
+            cfg_abrir_secao(i);
+            return;
+        }
+    }
+
+    for (int i = 0; i < cfg.botoes_visiveis; i++) {
+        if (cfg_dentro(x, y, cfg.botao_x[i], cfg.botao_y,
+                       cfg.botao_largura[i], cfg.botao_altura)) {
+            cfg_executar_acao(cfg.botao_acao[i]);
+            return;
+        }
+    }
+
+    if (cfg.secao == CFG_SECAO_ATUALIZAR && cfg.total_pacotes > 0 &&
+        x >= cfg.conteudo_x && x < cfg.conteudo_x + cfg.conteudo_largura &&
+        y >= cfg.lista_y && y < cfg.lista_y + cfg.lista_altura) {
+        int linha = (y - cfg.lista_y) / cfg.linha_altura;
+        int indice = cfg.rolagem_pacotes + linha;
+        if (linha >= 0 && linha < cfg.itens_visiveis &&
+            indice < cfg.total_pacotes) {
+            cfg.pacote_selecionado = indice;
+            cfg.precisa_redesenhar = 1;
+        }
+    }
+}
+
+static void cfg_atualizar_hover(int x, int y)
+{
+    int nova_secao = -1;
+    int novo_pacote = -1;
+    int novo_botao = -1;
+
+    if (cfg.dialogo != CFG_DIALOGO_NENHUM) {
+        int dialogo = 0;
+        if (cfg_dentro(x, y, cfg.dlg_cancelar_x, cfg.dlg_cancelar_y,
+                       cfg.dlg_cancelar_largura, cfg.dlg_cancelar_altura))
+            dialogo = 1;
+        else if (cfg_dentro(x, y, cfg.dlg_confirmar_x, cfg.dlg_confirmar_y,
+                            cfg.dlg_confirmar_largura, cfg.dlg_confirmar_altura))
+            dialogo = 2;
+        if (dialogo != cfg.dialogo_hover) {
+            cfg.dialogo_hover = dialogo;
+            cfg.precisa_redesenhar = 1;
+        }
+        return;
+    }
+
+    for (int i = 0; i < CFG_SECAO_TOTAL; i++)
+        if (x < cfg.barra_lateral &&
+            y >= cfg.secao_y[i] && y < cfg.secao_y[i] + cfg.secao_altura)
+            nova_secao = i;
+
+    for (int i = 0; i < cfg.botoes_visiveis; i++)
+        if (cfg_dentro(x, y, cfg.botao_x[i], cfg.botao_y,
+                       cfg.botao_largura[i], cfg.botao_altura))
+            novo_botao = i;
+
+    if (cfg.secao == CFG_SECAO_ATUALIZAR && cfg.total_pacotes > 0 &&
+        x >= cfg.conteudo_x && x < cfg.conteudo_x + cfg.conteudo_largura &&
+        y >= cfg.lista_y && y < cfg.lista_y + cfg.lista_altura) {
+        int linha = (y - cfg.lista_y) / cfg.linha_altura;
+        int indice = cfg.rolagem_pacotes + linha;
+        if (linha >= 0 && linha < cfg.itens_visiveis &&
+            indice < cfg.total_pacotes)
+            novo_pacote = indice;
+    }
+
+    if (nova_secao != cfg.hover_secao || novo_pacote != cfg.pacote_hover ||
+        novo_botao != cfg.botao_hover) {
+        cfg.hover_secao = nova_secao;
+        cfg.pacote_hover = novo_pacote;
+        cfg.botao_hover = novo_botao;
+        cfg.precisa_redesenhar = 1;
+    }
+}
+
+static void cfg_roda(int passos)
+{
+    int maximo;
+    if (cfg.secao != CFG_SECAO_ATUALIZAR || cfg.total_pacotes <= 0) return;
+    maximo = cfg.total_pacotes - cfg.itens_visiveis;
+    if (maximo < 0) maximo = 0;
+    cfg.rolagem_pacotes += passos;
+    if (cfg.rolagem_pacotes < 0) cfg.rolagem_pacotes = 0;
+    if (cfg.rolagem_pacotes > maximo) cfg.rolagem_pacotes = maximo;
+    cfg.precisa_redesenhar = 1;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Instancias                                                                */
+/* ------------------------------------------------------------------------- */
+typedef struct {
+    int usado;
+    int janela;
+    int fila_total;
+    grafico_evento_t fila[CFG_FILA_EVENTOS];
+    cfg_estado_t estado;
+} cfg_instancia_t;
+
+static cfg_instancia_t instancias[CFG_MAX_INSTANCIAS];
+
+/* copia por bytes (o espaco de usuario freestanding nao tem memcpy) */
+static void cfg_bytes_copiar(void *destino, const void *origem, unsigned int n)
+{
+    unsigned char *d = (unsigned char *)destino;
+    const unsigned char *o = (const unsigned char *)origem;
+    while (n--) *d++ = *o++;
+}
+
+static void cfg_usar(int id)
+{
+    cfg_bytes_copiar(&cfg, &instancias[id].estado, sizeof(cfg));
+}
+static void cfg_guardar(int id)
+{
+    cfg_bytes_copiar(&instancias[id].estado, &cfg, sizeof(cfg));
+}
+
+/* Descarta os eventos ainda na fila da janela que acabou de fechar. */
+static void cfg_descartar_eventos(int janela)
+{
+    grafico_evento_t descarte;
+    while (janela_evento_janela(janela, &descarte)) { }
+}
+
+/* Geometria inicial da janela: cabe na tela com folga nos dois sentidos. */
+static void cfg_geometria_inicial(int id, int *x, int *y,
+                                  int *largura, int *altura)
+{
+    int tela_largura = 1024;
+    int tela_altura = 768;
+    fer_modo_t modo;
+    if (fer_iniciar(&modo) && modo.largura && modo.altura) {
+        tela_largura = (int)modo.largura;
+        tela_altura = (int)modo.altura;
+    }
+
+    int l = tela_largura - 120;
+    int a = tela_altura - 120;
+    if (l > 760) l = 760;
+    if (a > 540) a = 540;
+    if (l < 320) l = 320;
+    if (a < 240) a = 240;
+
+    *largura = l;
+    *altura = a;
+    *x = (tela_largura - l) / 2 + id * 24;
+    *y = (tela_altura - a) / 2 + id * 24;
+}
+
+/* Abre uma nova instancia de Configuracoes (janela propria).
+ * Retorno: id da instancia (>= 0) ou -1 se nao ha vaga/janela. */
+int cfg_iniciar(void)
+{
+    int id = -1;
+    for (int i = 0; i < CFG_MAX_INSTANCIAS; i++)
+        if (!instancias[i].usado) { id = i; break; }
+    if (id < 0) return -1;
+
+    mem_definir(&cfg, 0, sizeof(cfg));
+    cfg.secao = CFG_SECAO_ATUALIZAR;
+    cfg.hover_secao = -1;
+    cfg.botao_hover = -1;
+    cfg.pacote_selecionado = -1;
+    cfg.pacote_hover = -1;
+    cfg.dialogo = CFG_DIALOGO_NENHUM;
+    cfg.origem = CFG_ORIGEM_DISCO;
+    if (cfg_syscall(SYS_SOBRE, (u32)&cfg.sistema, 0, 0) == 0) {
+        cfg.sistema_ok = 1;
+        if (cfg.sistema.origem) cfg.origem = cfg.sistema.origem;
+    }
+
+    char titulo[GRAF_TITULO_MAX];
+    int x, y, largura, altura;
+    texto_copiar(titulo, "CONFIGURACOES", sizeof(titulo));
+    if (id > 0) texto_concatenar(titulo, " 2", sizeof(titulo));
+    cfg_geometria_inicial(id, &x, &y, &largura, &altura);
+    cfg.janela = janela_abrir(titulo, x, y, largura, altura);
+    if (cfg.janela < 0) return -1;
+
+    cfg_fonte_carregar();
+    cfg.precisa_redesenhar = 1;
+
+    instancias[id].usado = 1;
+    instancias[id].janela = cfg.janela;
+    instancias[id].fila_total = 0;
+    cfg_guardar(id);
+    return id;
+}
+
+/* Um passo da instancia: processa os eventos que chegaram para ela e
+ * redesenha se preciso. Nao bloqueia - o shell continua rodando.
+ * Entrada pelo mouse: as secoes e os botoes da janela fazem as acoes. */
+static void cfg_passo(int id)
+{
+    cfg_usar(id);
+
+    if (!janela_ativa(cfg.janela)) {
+        cfg_descartar_eventos(cfg.janela);
+        instancias[id].usado = 0;
+        return;
+    }
+
+    {
+        janela_superficie_t superficie;
+        if (janela_superficie(cfg.janela, &superficie) == 0 &&
+            (superficie.largura != cfg.largura ||
+             superficie.altura != cfg.altura))
+            cfg.precisa_redesenhar = 1;
+    }
+
+    for (int e = 0; e < instancias[id].fila_total; e++) {
+        grafico_evento_t *evento = &instancias[id].fila[e];
+        if (evento->tipo == GRAF_EVENTO_MOVER) {
+            if (!cfg.botao_pressionado)
+                cfg_atualizar_hover(evento->x, evento->y);
+        } else if (evento->tipo == GRAF_EVENTO_BOTAO_BAIXO) {
+            cfg.botao_pressionado = 1;
+            cfg_clique(evento->x, evento->y);
+        } else if (evento->tipo == GRAF_EVENTO_BOTAO_CIMA) {
+            cfg.botao_pressionado = 0;
+        } else if (evento->tipo == GRAF_EVENTO_RODA) {
+            cfg_roda(evento->codigo);
+        }
+    }
+    instancias[id].fila_total = 0;
+
+    if (cfg.precisa_redesenhar) {
+        cfg_desenhar();
+        cfg.precisa_redesenhar = 0;
+    }
+    cfg_guardar(id);
+}
+
+/* Distribui os eventos do servidor grafico para a instancia dona da janela
+ * e roda um passo de cada uma. Chamado pelo shell no laco ocioso. */
+void cfg_bombear(void)
+{
+    for (int i = 0; i < CFG_MAX_INSTANCIAS; i++) {
+        grafico_evento_t evento;
+        if (!instancias[i].usado) continue;
+        while (instancias[i].fila_total < CFG_FILA_EVENTOS &&
+               janela_evento_janela(instancias[i].janela, &evento)) {
+            cfg_bytes_copiar(&instancias[i].fila[instancias[i].fila_total++],
+                             &evento, sizeof(evento));
+        }
+        cfg_passo(i);
+    }
+}
+
+int cfg_abertos(void)
+{
+    int total = 0;
+    for (int i = 0; i < CFG_MAX_INSTANCIAS; i++)
+        if (instancias[i].usado) total++;
+    return total;
+}

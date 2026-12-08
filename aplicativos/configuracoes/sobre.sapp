@@ -1,0 +1,16 @@
+/* Mailos Beta v0.1 - Configuracoes: Sobre
+ *
+ * Le os dados do sistema pelo SYS_SOBRE (info_sistema_t): versao,
+ * construcao, ultima atualizacao e origem do boot. Mesmos dados do antigo
+ * comando "sobre" do shell, agora exibidos na janela.
+ */
+#include "configuracoes.h"
+#include "texto.str"
+
+void cfg_sobre_consultar(void)
+{
+    cfg.sistema_ok = 0;
+    mem_definir(&cfg.sistema, 0, sizeof(cfg.sistema));
+    if (cfg_syscall(SYS_SOBRE, (u32)&cfg.sistema, 0, 0) == 0)
+        cfg.sistema_ok = 1;
+}

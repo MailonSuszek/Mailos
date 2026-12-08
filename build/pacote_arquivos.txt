@@ -6,6 +6,7 @@ inicio/disco/inimin.disk
 manifesto.txt
 nucleo/mailos.krn
 sapp/arquivos.sapp
+sapp/configuracoes.sapp
 sapp/ultra.sapp
 usr/console.con
 usr/eventos.evt

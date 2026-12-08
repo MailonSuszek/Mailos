@@ -1,19 +1,17 @@
-# Mailos Beta v0.1 — Construção 0.19.2026
+# Mailos Beta v0.1 — Construção 0.20.2026
 
-Sistema operacional experimental escrito do zero para **x86 de 32 bits**:
+Sistema operacional escrito do zero para **x86 de 32 bits**:
 bootloader próprio, kernel monolítico, sistema de arquivos **UltraFS**, pilha
-TCP/IP, interface gráfica e shell interativo. Todo o código, os nomes de
-arquivos, as mensagens e a interface estão em português.
+TCP/IP, interface gráfica e shell interativo.
 
-> Sistema em construção, feito para estudar e experimentar conceitos de
-> sistemas operacionais. Roda principalmente no QEMU.
+> Sistema em construção, testado no QEMU, Limbo e VirtualBox.
 
 ---
 
 ## O que o sistema tem
 
 - **Boot próprio** em dois estágios para CD (El Torito sem emulação) e para
-  disco, sem GRUB.
+  disco.
 - **Kernel monolítico** com paginação, heap do kernel e heap de usuário,
   tarefas preemptivas (round-robin), filas de espera, IPC por mensagens e
   chamadas de sistema por `int 0x80`.
@@ -44,8 +42,8 @@ arquivos, as mensagens e a interface estão em português.
   - `libmemoria` (`.mem`) — alocação via syscalls
   - `libeventos` (`.evt`) — eventos de teclado e mouse
   - `libjanela` (`.jan`) — janelas como superfície de conteúdo
-- **Atualização pela internet** (`atualizar`): baixa os pacotes `.auto` dos
-  Releases do GitHub e aplica no sistema instalado no disco.
+- **Atualização pela internet** (app Configurações): baixa os pacotes `.auto`
+  dos Releases do GitHub e aplica no sistema instalado no disco.
 
 ---
 
@@ -56,21 +54,15 @@ O shell inicia sozinho, com o prompt fixo `Mailos:/>`. Digite `ajuda`:
 | Comando | Efeito |
 |---|---|
 | `ultra` | abre o Ultra, o gerenciador de discos em janela gráfica: lista os discos, formata o selecionado e instala o sistema (formatar/instalar só pela ISO; no sistema instalado é só leitura) |
-| `rede` | mostra MAC, IP, máscara, gateway, DNS e contadores da rede |
 | `arquivos` | abre uma janela do Gerenciador de Arquivos (o shell continua funcionando; dá para abrir duas janelas; a roda do mouse rola a lista) |
-| `atualizar` | lista os pacotes `.auto` do GitHub e instala o escolhido |
-| `sobre` | mostra o sistema, a versão, a construção e a última atualização |
+| `configuracoes` | abre a janela de Configurações: atualizar o sistema (só no sistema do disco), ver a rede e ver as informações do sistema |
 | `ajuda` | mostra os comandos |
-
-O Ultra aberto pela ISO oferece listar, formatar e instalar; aberto pelo
-sistema instalado no disco, oferece apenas a lista de discos (somente
-leitura). `atualizar` só existe quando o sistema foi iniciado pelo disco.
 
 ---
 
 ## Como compilar e executar
 
-Requisitos (Debian/Ubuntu):
+Requisitos (Debian):
 
 ```bash
 sudo apt install build-essential nasm genisoimage qemu-system-x86
@@ -79,46 +71,25 @@ sudo apt install build-essential nasm genisoimage qemu-system-x86
 ```bash
 ./compilar.sh                     # compila, gera a ISO e abre o QEMU
 ./compilar.sh --somente-compilar  # apenas compila
-./compilar.sh --teste             # compila e executa sem janela
 ```
 
 A ISO fica em `build/mailos.iso` (e uma copia em `mailos.iso` na raiz do
 projeto - a compilacao sempre atualiza as duas):
 
-```bash
-qemu-system-i386 -m 256M -boot d -cdrom build/mailos.iso \
-    -drive file=disco.img,format=raw,if=ide -serial stdio
-```
-
-No VS Code, **Ctrl+Shift+B** executa o build.
-
-O `disco.img` (16 MB) é criado vazio apenas se não existir; nada é formatado
-automaticamente. Formatar é ato explícito, feito na janela do `ultra`.
-
-Depois de instalar pelo `ultra`, o disco inicia sozinho:
-
-```bash
-qemu-system-i386 -m 256M -boot c \
-    -drive file=disco.img,format=raw,if=ide -serial stdio
-```
-
 ---
 
 ## Atualização
 
-Cada compilação gera um pacote `<versão>_<construção>_<ano>_<letra>.auto` em `atualização/`
-(a letra avança: `_a`, `_b`, ..., `_z`, `_aa`...). **Vale a última letra**:
-os pacotes antigos são histórico e podem ser ignorados.
+Cada compilação gera um pacote `<versão>_<construção>_<ano>_<letra>.auto` em `atualização/
 
 - O pacote leva tudo o que a ISO tem, exceto `inicio/iso/` (bootloader do CD,
   que não serve no disco), mais o manifesto e o gerenciador.
 - O pacote **nunca** é gravado no disco pela instalação do Ultra: ele é baixado
-  **exclusivamente da internet** pelo comando `atualizar`.
+  **exclusivamente da internet** pelo app Configurações.
 - Aplicar um pacote substitui os arquivos e a área de boot no disco, de modo
   que o que mudou na ISO muda igual no disco - inclusive arquivos novos em
   caminhos novos.
 - A atualização só funciona no sistema iniciado pelo disco; a ISO nunca é
   atualizada.
 
-Publique o `.auto` mais recente nos Releases do GitHub
-(`MailonSuszek/Mailos`) para que `atualizar` o encontre.
+Os 3 realeses `.auto` mais recente estão sempre publicado no GitHub para que o app Configurações o encontre.

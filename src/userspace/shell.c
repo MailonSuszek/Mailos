@@ -6,12 +6,10 @@
  *   ultra                   abre o Ultra (janela grafica de discos): na ISO
  *                           lista, formata e instala; instalado no disco,
  *                           apenas lista os discos (somente leitura)
- *   rede                    mostra MAC, IP, gateway e contadores da rede
  *   arquivos                abre o Gerenciador de Arquivos (janela grafica;
  *                           navega pelas pastas com o mouse ou as setas)
- *   atualizar               lista os pacotes disponiveis e instala o escolhido
- *                           (so existe quando o sistema foi iniciado pelo disco)
- *   sobre                   mostra informacoes do sistema e a ultima atualizacao
+ *   configuracoes           abre as Configuracoes (janela grafica: atualizar,
+ *                           rede e sobre; atualizar so no sistema do disco)
  *   ajuda                   mostra estes comandos
  */
 
@@ -46,6 +44,9 @@ extern int  arquivos_abertos(void);
 extern int  ultra_iniciar(void);
 extern void ultra_bombear(void);
 extern int  ultra_abertos(void);
+extern int  cfg_iniciar(void);
+extern void cfg_bombear(void);
+extern int  cfg_abertos(void);
 static int app_carregado;
 
 /* Estado compartilhado com o servidor grafico: os dois processos rodam na
@@ -101,26 +102,6 @@ static void print(const char *s)
     }
 }
 
-static void print_numero(u32 valor)
-{
-    char texto[16];
-    int pos = 0;
-    if (!valor) {
-        print("0");
-        return;
-    }
-    while (valor && pos < (int)sizeof(texto) - 1) {
-        texto[pos++] = (char)('0' + (valor % 10));
-        valor /= 10;
-    }
-    while (pos > 0) {
-        char s[2];
-        s[0] = texto[--pos];
-        s[1] = 0;
-        print(s);
-    }
-}
-
 static int texto_igual(const char *a, const char *b)
 {
     while (*a && *b) {
@@ -163,7 +144,9 @@ static int ler_linha(char *buf, int max, const char *prompt)
             if (app_carregado) {            /* mantem as janelas dos apps vivas */
                 arquivos_bombear();
                 ultra_bombear();
-                if (!arquivos_abertos() && !ultra_abertos()) app_carregado = 0;
+                cfg_bombear();
+                if (!arquivos_abertos() && !ultra_abertos() && !cfg_abertos())
+                    app_carregado = 0;
             }
             syscall(SYS_CEDER, 0, 0, 0);
             continue;
@@ -189,8 +172,9 @@ static int ler_linha(char *buf, int max, const char *prompt)
  * do meio de boot na primeira abertura e chama a entrada do app pedido. Os
  * apps rodam em passos cooperativos (bombear) enquanto o shell continua
  * funcionando. O shell.usr nao leva a secao .app.
- * Os dois executaveis (/sapp/arquivos.sapp e /sapp/ultra.sapp) saem da mesma
- * secao .app da imagem: um unico carregamento habilita os dois aplicativos. */
+ * Os executaveis (/sapp/arquivos.sapp, /sapp/ultra.sapp e
+ * /sapp/configuracoes.sapp) saem da mesma secao .app da imagem: um unico
+ * carregamento habilita todos os aplicativos. */
 #define APPS_ENDERECO       0x40F00000u
 #define APPS_TAMANHO_MAXIMO  0x00100000u
 
@@ -247,7 +231,8 @@ static int garantir_apps(int origem_iso)
 {
     if (app_carregado) return 1;
     if (!carregar_app(origem_iso, "arquivos.sapp") &&
-        !carregar_app(origem_iso, "ultra.sapp"))
+        !carregar_app(origem_iso, "ultra.sapp") &&
+        !carregar_app(origem_iso, "configuracoes.sapp"))
         return 0;
     app_carregado = 1;
     return 1;
@@ -273,210 +258,25 @@ static void comando_ultra(int origem_iso)
         print("Nao foi possivel abrir a janela do Ultra.\n");
 }
 
-static void imprimir_ip(u32 ip)
+static void comando_configuracoes(int origem_iso)
 {
-    print_numero((ip >> 24) & 0xFF); print(".");
-    print_numero((ip >> 16) & 0xFF); print(".");
-    print_numero((ip >> 8) & 0xFF); print(".");
-    print_numero(ip & 0xFF);
+    if (!garantir_apps(origem_iso)) {
+        print("Aplicativo nao encontrado: /sapp/configuracoes.sapp\n");
+        return;
+    }
+    if (cfg_iniciar() < 0)
+        print("Nao foi possivel abrir outra janela das Configuracoes.\n");
 }
 
-static void imprimir_mac(const u8 *mac)
+static void comando_ajuda(int origem_iso)
 {
-    static const char hex[] = "0123456789abcdef";
-    int i;
-    for (i = 0; i < 6; i++) {
-        char s[3];
-        s[0] = hex[(mac[i] >> 4) & 0xF];
-        s[1] = hex[mac[i] & 0xF];
-        s[2] = 0;
-        if (i) print(":");
-        print(s);
-    }
-}
-
-static void comando_rede(void)
-{
-    info_rede_t info;
-    if (syscall(SYS_REDE_INFO, (u32)&info, 0, 0) != 0) {
-        print("Rede indisponivel.\n");
-        return;
-    }
-    if (!info.presente) {
-        print("Rede: nenhuma placa e1000 encontrada.\n");
-        return;
-    }
-    print("Rede (e1000):\n  MAC: ");
-    imprimir_mac(info.mac);
-    print("\n  IP: ");
-    imprimir_ip(info.ip);
-    print("  Mascara: ");
-    imprimir_ip(info.mascara);
-    print("\n  Gateway: ");
-    imprimir_ip(info.gateway);
-    print("\n  DNS: ");
-    if (info.dns) imprimir_ip(info.dns);
-    else print("(nenhum)");
-    print("\n  Pacotes RX: ");
-    print_numero(info.rx_pacotes);
-    print(" (");
-    print_numero(info.rx_bytes);
-    print(" bytes)  TX: ");
-    print_numero(info.tx_pacotes);
-    print(" (");
-    print_numero(info.tx_bytes);
-    print(" bytes)\n  Falhas de TX: ");
-    print_numero(info.falhas_tx);
-    print("\n  ARP/ICMP/UDP/TCP: ");
-    print_numero(info.arp);
-    print("/");
-    print_numero(info.icmp);
-    print("/");
-    print_numero(info.udp);
-    print("/");
-    print_numero(info.tcp);
-    print("\n");
-}
-
-/* Converte decimal simples; retorna -1 se nao for so digitos. */
-static int analisar_numero(const char *texto)
-{
-    int valor = 0;
-    if (!*texto) return -1;
-    for (; *texto; texto++) {
-        if (*texto < '0' || *texto > '9') return -1;
-        valor = valor * 10 + (*texto - '0');
-        if (valor > 100000) return -1;
-    }
-    return valor;
-}
-
-static void comando_atualizar(void)
-{
-    pacote_atualizacao_t pacotes[ATUALIZACOES_MAXIMO];
-
-    print("Buscando atualizacoes no GitHub (MailonSuszek/Mailos)...\n");
-    int total = syscall(SYS_GITHUB_LISTAR_ATUALIZACOES, 0, (u32)pacotes,
-                        ATUALIZACOES_MAXIMO);
-    if (total < 0) {
-        print("Nao foi possivel buscar atualizacoes no GitHub (erro ");
-        if (total < 0) { print("-"); print_numero((u32)(-total)); }
-        else print_numero((u32)total);
-        print(").\n");
-        print("Verifique: rede/DNS, internet do host (QEMU slirp) e se existe release .auto.\n");
-        return;
-    }
-    if (!total) {
-        print("Nenhum pacote de atualizacao encontrado nos Releases do GitHub.\n");
-        return;
-    }
-
-    print("Pacotes de atualizacao disponiveis (GitHub Releases):\n");
-    int i;
-    for (i = 0; i < total; i++) {
-        print_numero((u32)(i + 1));
-        print(" - ");
-        print(pacotes[i].nome);
-        print(" (");
-        print_numero(pacotes[i].tamanho);
-        print(" bytes)");
-        print("\n");
-    }
-
-    char resposta[32];
-    print("Qual pacote deseja instalar? (numero + Enter, ou Enter para cancelar): ");
-    ler_linha(resposta, sizeof(resposta), 0);
-    if (!resposta[0]) {
-        print("Atualizacao cancelada.\n");
-        return;
-    }
-    int numero = analisar_numero(resposta);
-    if (numero < 1 || numero > total) {
-        print("Numero invalido. Atualizacao cancelada.\n");
-        return;
-    }
-
-    char nome_salvo[64];
-    for (i = 0; i < 64; i++) nome_salvo[i] = 0;
-    print("Baixando ");
-    print(pacotes[numero - 1].nome);
-    print(" ...\n");
-    int rb = syscall(SYS_GITHUB_BAIXAR_ATUALIZACAO, 0,
-                     (u32)pacotes[numero - 1].nome, (u32)nome_salvo);
-    if (rb != 0) {
-        print("Falha ao baixar o pacote (erro ");
-        if (rb < 0) { print("-"); print_numero((u32)(-rb)); }
-        else print_numero((u32)rb);
-        print(").\n");
-        return;
-    }
-    if (!nome_salvo[0]) {
-        /* usa o nome escolhido se o kernel nao preencheu */
-        int k;
-        for (k = 0; pacotes[numero - 1].nome[k] && k < 63; k++)
-            nome_salvo[k] = pacotes[numero - 1].nome[k];
-        nome_salvo[k] = 0;
-    }
-
-    print("Instalando ");
-    print(nome_salvo);
-    print(" ...\n");
-    int r = syscall(SYS_APLICAR_ATUALIZACAO, (u32)nome_salvo, 0, 0);
-    if (r != 0) {
-        print("Falha ao instalar o pacote (erro ");
-        if (r < 0) { print("-"); print_numero((u32)(-r)); }
-        else print_numero((u32)r);
-        print(").\n");
-        return;
-    }
-    print("Pacote instalado com sucesso.\n");
-    print("Reiniciar agora? Digite s e aperte Enter para reiniciar, ou Enter para sair sem reiniciar: ");
-    ler_linha(resposta, sizeof(resposta), 0);
-    if (texto_igual(resposta, "s") || texto_igual(resposta, "S")) {
-        print("Reiniciando...\n");
-        syscall(SYS_REINICIAR, 0, 0, 0);
-        return;
-    }
-    print("Atualizacao instalada. Reinicie manualmente quando quiser para usar a nova versao.\n");
-}
-
-static void comando_sobre(int origem_iso)
-{
-    info_sistema_t info;
-    info.versao[0] = 0;
-    info.construcao[0] = 0;
-    info.ultima_atualizacao[0] = 0;
-    syscall(SYS_SOBRE, (u32)&info, 0, 0);
-
-    print("Mailos Beta - sistema operacional x86 (32 bits)\n");
-    print("Sistema de arquivos: Ultra\n");
-    print("Versão: ");
-    print(info.versao[0] ? info.versao : "desconhecida");
-    print("\nConstrução: ");
-    print(info.construcao[0] ? info.construcao : "desconhecida");
-    /* a ISO nunca recebe atualizacao: a linha so aparece no sistema do disco */
-    if (!origem_iso) {
-        print("\nÚltima atualização: ");
-        if (info.ultima_atualizacao[0]) print(info.ultima_atualizacao);
-        else print("nunca recebeu atualização");
-    }
-    print("\n");
-}
-
-static void comando_ajuda(int mostrar_atualizar)
-{
-    /* mostrar_atualizar == 1 quando iniciado pelo disco */
     print("Comandos disponiveis:\n");
-    if (!mostrar_atualizar) {
+    if (origem_iso)
         print("  ultra                   abre o Ultra: discos, formatar e instalar (janela grafica)\n");
-    } else {
+    else
         print("  ultra                   abre o Ultra: discos (somente leitura; janela grafica)\n");
-    }
-    print("  rede                    mostra MAC, IP, gateway e contadores da rede\n");
     print("  arquivos                abre o Gerenciador de Arquivos (janela grafica)\n");
-    if (mostrar_atualizar)
-        print("  atualizar               lista os pacotes no GitHub Releases e instala o escolhido\n");
-    print("  sobre                   mostra informacoes do sistema e a ultima atualizacao\n");
+    print("  configuracoes           abre as Configuracoes (atualizar, rede e sobre)\n");
     print("  ajuda                   mostra esta lista\n");
 }
 
@@ -486,7 +286,7 @@ void _start(void)
     char linha[256];
     char palavra1[32];
     info_sistema_t sistema;
-    /* origem do boot: pela ISO o comando atualizar nem existe */
+    /* origem do boot: pela ISO nao ha atualizacao do sistema */
     sistema.origem = 0;
     syscall(SYS_SOBRE, (u32)&sistema, 0, 0);
     int origem_iso = sistema.origem == 1;
@@ -499,14 +299,10 @@ void _start(void)
             comando_ultra(origem_iso);
         } else if (texto_igual(palavra1, "arquivos")) {
             comando_arquivos(origem_iso);
-        } else if (texto_igual(palavra1, "rede")) {
-            comando_rede();
-        } else if (!origem_iso && texto_igual(palavra1, "atualizar")) {
-            comando_atualizar();
-        } else if (texto_igual(palavra1, "sobre")) {
-            comando_sobre(origem_iso);
+        } else if (texto_igual(palavra1, "configuracoes")) {
+            comando_configuracoes(origem_iso);
         } else if (texto_igual(palavra1, "ajuda")) {
-            comando_ajuda(!origem_iso);
+            comando_ajuda(origem_iso);
         } else {
             print("Comando desconhecido: ");
             print(palavra1);
