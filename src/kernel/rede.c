@@ -1178,13 +1178,11 @@ void rede_obter_info(info_rede_t *info)
 }
 
 /* Resolve um nome (registro A) pelo servidor DNS aprendido no DHCP. */
-int rede_resolver(const char *nome, u32 *saida, u32 timeout_ms)
+/* Consulta um servidor DNS. Retorno: 1 = nome resolvido; 0 = servidor nao
+ * respondeu; -3 = nome sem registro A. */
+static int dns_consultar(u32 servidor, const char *nome, u32 *saida,
+                         u32 timeout_ms)
 {
-    if (!nome || !*nome || !saida) return -1;
-    if (!presente) return -1;
-    if (!servidor_dns_local) return -2;
-    if (!timeout_ms) timeout_ms = 3000;
-
     u8 consulta[512];
     u32 pos = 0;
     u16 id = dns_proximo_id++;
@@ -1216,7 +1214,7 @@ int rede_resolver(const char *nome, u32 *saida, u32 timeout_ms)
     dns_ip_resolvido = 0;
     dns_resposta_pronta = 0;
     dns_em_andamento = 1;
-    u32 alvo_arp = endereco_arp_para(servidor_dns_local);
+    u32 alvo_arp = endereco_arp_para(servidor);
     u32 limite = timer_ticks() + (timeout_ms + 9) / 10;
     u32 ultima_acao = 0;
     int primeira = 1;
@@ -1229,7 +1227,7 @@ int rede_resolver(const char *nome, u32 *saida, u32 timeout_ms)
             primeira = 0;
             ultima_acao = agora;
             if (arp_resolver(alvo_arp, mac))
-                enviar_udp(servidor_dns_local, PORTA_DNS_LOCAL, 53, consulta, pos);
+                enviar_udp(servidor, PORTA_DNS_LOCAL, 53, consulta, pos);
             else
                 arp_solicitar(alvo_arp);
         }
@@ -1240,6 +1238,48 @@ int rede_resolver(const char *nome, u32 *saida, u32 timeout_ms)
     if (!dns_ip_resolvido) return -3;    /* nome nao encontrado / sem registro A */
     *saida = dns_ip_resolvido;
     return 1;
+}
+
+/* Acrescenta um servidor a lista de candidatos (sem repetir). */
+static int dns_candidato(u32 *lista, int total, u32 servidor)
+{
+    if (!servidor) return total;
+    for (int i = 0; i < total; i++)
+        if (lista[i] == servidor) return total;
+    if (total < 3) lista[total++] = servidor;
+    return total;
+}
+
+int rede_resolver(const char *nome, u32 *saida, u32 timeout_ms)
+{
+    u32 candidatos[3];
+    int total = 0;
+    int resultado = 0;
+
+    if (!nome || !*nome || !saida) return -1;
+    if (!presente) return -1;
+    if (!timeout_ms) timeout_ms = 3000;
+
+    /* Ordem: DNS do DHCP; gateway (roteadores costumam ser DNS); 10.0.2.3
+     * (proxy DNS convencional do NAT do QEMU e do VirtualBox - cobre redes
+     * em que o DHCP nao entrega a opcao 6). */
+    total = dns_candidato(candidatos, total, servidor_dns_local);
+    total = dns_candidato(candidatos, total, gateway_local);
+    total = dns_candidato(candidatos, total, 0x0A000203u);
+    if (!total) return -2;
+
+    for (int i = 0; i < total; i++) {
+        u32 fatia = timeout_ms / (u32)(total - i);
+        if (fatia > 2000) fatia = 2000;
+        if (fatia < 600) fatia = 600;
+        resultado = dns_consultar(candidatos[i], nome, saida, fatia);
+        if (resultado == 1) {
+            servidor_dns_local = candidatos[i]; /* memoriza o que respondeu */
+            return 1;
+        }
+        if (resultado == -3) return -3;         /* nome nao existe */
+    }
+    return resultado;
 }
 /* ------------------------------------------------------------------ */
 /* cliente TCP do nucleo                                               */

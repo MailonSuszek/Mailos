@@ -1,0 +1,87 @@
+/* Mailos Beta v0.1 - Ultra: discos
+ *
+ * Lista os discos do sistema (SYS_LISTAR_DISCOS) e executa as operacoes
+ * escolhidas na janela, sempre depois da confirmacao:
+ *   formatar  - apaga o disco e cria um UltraFS vazio (ISO apenas)
+ *   instalar  - grava o Mailos no disco Ultra montado (ISO apenas)
+ * Na versao instalada no disco nenhuma das duas e chamada.
+ */
+#include "ultra.h"
+#include "texto.str"
+
+void ultra_listar_discos(void)
+{
+    int total = ultra_syscall(SYS_LISTAR_DISCOS, (u32)ultra.discos,
+                              ULTRA_MAX_DISCOS, 0);
+    if (total < 0) total = 0;
+    if (total > ULTRA_MAX_DISCOS) total = ULTRA_MAX_DISCOS;
+    ultra.total_discos = total;
+    if (ultra.selecionado >= total) ultra.selecionado = total - 1;
+    if (ultra.selecionado < 0 && total > 0) ultra.selecionado = 0;
+    ultra.hover = -1;
+    ultra.precisa_redesenhar = 1;
+}
+
+static void ultra_mensagem_disco(const char *inicio, const char *nome,
+                                 const char *fim, int erro)
+{
+    char mensagem[96];
+    texto_copiar(mensagem, inicio, sizeof(mensagem));
+    texto_concatenar(mensagem, nome, sizeof(mensagem));
+    texto_concatenar(mensagem, fim, sizeof(mensagem));
+    ultra_definir_mensagem(mensagem, erro);
+}
+
+void ultra_formatar_selecionado(void)
+{
+    char nome[16];
+    int r;
+
+    if (ultra.selecionado < 0 || ultra.selecionado >= ultra.total_discos) {
+        ultra_definir_mensagem("Nenhum disco selecionado.", 1);
+        return;
+    }
+    texto_copiar(nome, ultra.discos[ultra.selecionado].nome, sizeof(nome));
+
+    r = ultra_syscall(SYS_FORMATAR_DISCO, (u32)nome, 0, 0);
+    if (r == 0)
+        ultra_mensagem_disco("Disco ", nome, " formatado em Ultra (vazio).", 0);
+    else if (r == -1)
+        ultra_mensagem_disco("Disco nao encontrado: ", nome, ".", 1);
+    else
+        ultra_mensagem_disco("Falha ao formatar ", nome,
+                             " (somente leitura?).", 1);
+
+    ultra_listar_discos();
+}
+
+void ultra_instalar_selecionado(void)
+{
+    char montado[16];
+    int r;
+
+    montado[0] = 0;
+    if (ultra.selecionado < 0 || ultra.selecionado >= ultra.total_discos) {
+        ultra_definir_mensagem("Nenhum disco selecionado.", 1);
+        return;
+    }
+
+    if (ultra_syscall(SYS_DISCO_ULTRA_MONTADO, (u32)montado, 0, 0) != 1) {
+        ultra_definir_mensagem("Nenhum disco montado em Ultra.", 1);
+        return;
+    }
+    if (!texto_igual(montado, ultra.discos[ultra.selecionado].nome)) {
+        ultra_definir_mensagem("O disco selecionado nao esta montado.", 1);
+        return;
+    }
+
+    r = ultra_syscall(SYS_INSTALAR_SISTEMA, (u32)montado, 0, 0);
+    if (r == 0)
+        ultra_mensagem_disco("Mailos instalado no disco ", montado, ".", 0);
+    else if (r == -1)
+        ultra_definir_mensagem("O disco nao esta formatado em Ultra.", 1);
+    else
+        ultra_mensagem_disco("Erro ao instalar no disco ", montado, ".", 1);
+
+    ultra_listar_discos();
+}

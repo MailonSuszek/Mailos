@@ -635,7 +635,7 @@ int ultra_iniciar(dispositivo_bloco_t *dispositivo)
 {
     /* Apenas monta se ja houver UltraFS valido. Um disco vazio ou sem
      * Ultra apenas nao monta: nada e formatado automaticamente no boot.
-     * Formatar e uma acao explicita do usuario (comando "formatar disco x"). */
+     * Formatar e uma acao explicita do usuario (aplicativo Ultra). */
     if (!dispositivo) return 0;
     return ultra_montar(dispositivo);
 }

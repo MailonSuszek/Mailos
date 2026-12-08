@@ -3,10 +3,9 @@
  * Fala com o kernel SOMENTE por int 0x80. Sem libc de kernel, sem hardware.
  *
  * Comandos:
- *   discos                  lista os discos disponiveis, com nome
- *   formatar disco <nome>   formata o disco em Ultra, vazio, sem arquivos
- *   instalar                instala o sistema no disco Ultra montado,
- *                           pedindo confirmacao ("s" + Enter)
+ *   ultra                   abre o Ultra (janela grafica de discos): na ISO
+ *                           lista, formata e instala; instalado no disco,
+ *                           apenas lista os discos (somente leitura)
  *   rede                    mostra MAC, IP, gateway e contadores da rede
  *   arquivos                abre o Gerenciador de Arquivos (janela grafica;
  *                           navega pelas pastas com o mouse ou as setas)
@@ -39,13 +38,15 @@ const cabecalho_imagem_usuario_t entradas_programas = {
 /* numeros SYS_*, info_*_t e mensagem_ipc_t vem de mailos_abi.h; o protocolo
  * da fila "grafico" vem de grafico_protocolo.h. */
 
-/* Gerenciador de Arquivos carregado em /sapp/arquivos.sapp (area reservada
- * da imagem). Roda em passos cooperativos: o shell continua funcionando. */
+/* Aplicativos de sistema carregados de /sapp/*.sapp (area reservada da
+ * imagem). Rodam em passos cooperativos: o shell continua funcionando. */
 extern int  arquivos_iniciar(void);
 extern void arquivos_bombear(void);
 extern int  arquivos_abertos(void);
+extern int  ultra_iniciar(void);
+extern void ultra_bombear(void);
+extern int  ultra_abertos(void);
 static int app_carregado;
-#define DISCOS_MAXIMO MAILOS_MAX_DISCOS
 
 /* Estado compartilhado com o servidor grafico: os dois processos rodam na
  * mesma imagem mapeada. O shell pede (grafico_pedido) para esconder ou
@@ -159,9 +160,10 @@ static int ler_linha(char *buf, int max, const char *prompt)
     for (;;) {
         int c = syscall(SYS_LER_TECLA, 0, 0, 0);
         if (c < 0) {                        /* nada na fila: cede a CPU */
-            if (app_carregado) {            /* mantem as janelas do app vivas */
+            if (app_carregado) {            /* mantem as janelas dos apps vivas */
                 arquivos_bombear();
-                if (!arquivos_abertos()) app_carregado = 0;
+                ultra_bombear();
+                if (!arquivos_abertos() && !ultra_abertos()) app_carregado = 0;
             }
             syscall(SYS_CEDER, 0, 0, 0);
             continue;
@@ -182,131 +184,56 @@ static int ler_linha(char *buf, int max, const char *prompt)
     }
 }
 
-static void comando_discos(void)
+/* Aplicativos de sistema: cada um e um .sapp carregado na area reservada da
+ * imagem (0x40F00000; ver src/userspace/shell.ld). O shell carrega o binario
+ * do meio de boot na primeira abertura e chama a entrada do app pedido. Os
+ * apps rodam em passos cooperativos (bombear) enquanto o shell continua
+ * funcionando. O shell.usr nao leva a secao .app.
+ * Os dois executaveis (/sapp/arquivos.sapp e /sapp/ultra.sapp) saem da mesma
+ * secao .app da imagem: um unico carregamento habilita os dois aplicativos. */
+#define APPS_ENDERECO       0x40F00000u
+#define APPS_TAMANHO_MAXIMO  0x00100000u
+
+/* destino = base + parte (sem snprintf no espaco de usuario freestanding) */
+static void juntar_texto(char *destino, const char *base, const char *parte,
+                         int maximo)
 {
-    info_disco_t lista[DISCOS_MAXIMO];
-    int total = syscall(SYS_LISTAR_DISCOS, (u32)lista, DISCOS_MAXIMO, 0);
-    if (total <= 0) {
-        print("Nenhum disco encontrado.\n");
-        return;
-    }
-    print("Discos disponiveis:\n");
-    for (int i = 0; i < total; i++) {
-        print("  ");
-        print(lista[i].nome);
-        print("  ");
-        if (lista[i].modelo[0]) {
-            print(lista[i].modelo);
-            print("  ");
-        }
-        print_numero(lista[i].setores * lista[i].tamanho_setor / (1024 * 1024));
-        print(" MB  ");
-        if (lista[i].montado && lista[i].instalado) print("Ultra (instalado, montado)");
-        else if (lista[i].instalado) print("Ultra (instalado)");
-        else if (lista[i].montado) print("Ultra (montado)");
-        else if (lista[i].ultra) print("Ultra");
-        else print("vazio (sem Ultra)");
-        print("\n");
-    }
-    print("Para formatar, use: formatar disco <nome>\n");
+    int n = 0;
+    while (base[n] && n < maximo - 1) { destino[n] = base[n]; n++; }
+    while (*parte && n < maximo - 1) destino[n++] = *parte++;
+    destino[n] = 0;
 }
 
-static void comando_formatar(const char *nome)
+static int carregar_app(int origem_iso, const char *nome)
 {
-    if (!nome[0]) {
-        print("Uso: formatar disco <nome>  (veja a lista com 'discos')\n");
-        return;
-    }
-    int r = syscall(SYS_FORMATAR_DISCO, (u32)nome, 0, 0);
-    if (r == 0) {
-        char montado[16];
-        montado[0] = 0;
-        syscall(SYS_DISCO_ULTRA_MONTADO, (u32)montado, 0, 0);
-        print("Disco ");
-        print(montado[0] ? montado : nome);
-        print(" formatado em Ultra (vazio, sem nenhum arquivo).\n");
-    } else if (r == -1) {
-        print("Disco nao encontrado: ");
-        print(nome);
-        print("\nUse 'discos' para ver os nomes disponiveis.\n");
-    } else {
-        print("Erro ao formatar o disco ");
-        print(nome);
-        print(".\n");
-    }
-}
-
-static void comando_instalar(void)
-{
-    char nome[16];
-    nome[0] = 0;
-    if (syscall(SYS_DISCO_ULTRA_MONTADO, (u32)nome, 0, 0) != 1) {
-        print("Nenhum disco formatado em Ultra.\n");
-        print("Use 'discos' e depois 'formatar disco <nome>' antes de instalar.\n");
-        return;
-    }
-
-    print("Instalar o sistema no disco ");
-    print(nome);
-    print(" (Ultra)?\n");
-    print("Digite s e aperte Enter para confirmar, ou Enter para cancelar: ");
-
-    char resposta[16];
-    ler_linha(resposta, sizeof(resposta), 0);
-    if (!texto_igual(resposta, "s") && !texto_igual(resposta, "S")) {
-        print("Instalacao cancelada.\n");
-        return;
-    }
-
-    int r = syscall(SYS_INSTALAR_SISTEMA, (u32)nome, 0, 0);
-    if (r == 0) {
-        print("Sistema instalado no disco ");
-        print(nome);
-        print(".\n");
-    } else if (r == -1) {
-        print("O disco ");
-        print(nome);
-        print(" nao esta formatado em Ultra.\n");
-    } else {
-        print("Erro ao instalar o sistema no disco ");
-        print(nome);
-        print(".\n");
-    }
-}
-
-/* Gerenciador de Arquivos: aplicativo de sistema (.sapp) como executavel
- * SEPARADO (/sapp/arquivos.sapp). O shell carrega o binario do meio de boot
- * na area reservada da imagem (0x40F00000; ver src/userspace/shell.ld) e
- * inicia uma instancia. O app roda em passos cooperativos (arquivos_bombear)
- * enquanto o shell continua funcionando - da para ter duas janelas abertas.
- * O shell.usr nao leva a secao .app. */
-#define ARQUIVOS_ENDERECO       0x40F00000u
-#define ARQUIVOS_TAMANHO_MAXIMO  0x00100000u
-
-static int carregar_arquivos(int origem_iso)
-{
+    char caminho_iso[64];
+    char caminho_disco[64];
     const char *caminhos[2];
+
+    juntar_texto(caminho_iso, "/iso/sapp/", nome, sizeof(caminho_iso));
+    juntar_texto(caminho_disco, "/sapp/", nome, sizeof(caminho_disco));
     if (origem_iso) {
-        caminhos[0] = "/iso/sapp/arquivos.sapp";
-        caminhos[1] = "/sapp/arquivos.sapp";
+        caminhos[0] = caminho_iso;
+        caminhos[1] = caminho_disco;
     } else {
-        caminhos[0] = "/sapp/arquivos.sapp";
-        caminhos[1] = "/iso/sapp/arquivos.sapp";
+        caminhos[0] = caminho_disco;
+        caminhos[1] = caminho_iso;
     }
+
     for (int i = 0; i < 2; i++) {
         int fd = syscall(SYS_ABRIR, (u32)caminhos[i], 1, 0);
         int total = 0;
         if (fd < 0) continue;
-        /* zera a area reservada antes de carregar (secao .bss do app) */
-        for (u32 p = 0; p < ARQUIVOS_TAMANHO_MAXIMO; p += 4)
-            *(volatile u32 *)(ARQUIVOS_ENDERECO + p) = 0;
+        /* zera a area reservada antes de carregar (secao .bss dos apps) */
+        for (u32 p = 0; p < APPS_TAMANHO_MAXIMO; p += 4)
+            *(volatile u32 *)(APPS_ENDERECO + p) = 0;
         for (;;) {
             int lido = syscall(SYS_LER_ARQUIVO, (u32)fd,
-                               ARQUIVOS_ENDERECO + (u32)total,
-                               ARQUIVOS_TAMANHO_MAXIMO - (u32)total);
+                               APPS_ENDERECO + (u32)total,
+                               APPS_TAMANHO_MAXIMO - (u32)total);
             if (lido <= 0) break;
             total += lido;
-            if ((u32)total >= ARQUIVOS_TAMANHO_MAXIMO) break;
+            if ((u32)total >= APPS_TAMANHO_MAXIMO) break;
         }
         syscall(SYS_FECHAR, (u32)fd, 0, 0);
         if (total > 0) return 1;
@@ -314,19 +241,36 @@ static int carregar_arquivos(int origem_iso)
     return 0;
 }
 
+/* Carrega o binario dos apps uma unica vez (recarregar zeraria a BSS e
+ * apagaria o estado das janelas ja abertas). */
+static int garantir_apps(int origem_iso)
+{
+    if (app_carregado) return 1;
+    if (!carregar_app(origem_iso, "arquivos.sapp") &&
+        !carregar_app(origem_iso, "ultra.sapp"))
+        return 0;
+    app_carregado = 1;
+    return 1;
+}
+
 static void comando_arquivos(int origem_iso)
 {
-    /* a imagem so e (re)carregada sem nenhuma instancia viva: recarregar
-     * zeraria a BSS e apagaria o estado das janelas ja abertas. */
-    if (!app_carregado) {
-        if (!carregar_arquivos(origem_iso)) {
-            print("Aplicativo nao encontrado: /sapp/arquivos.sapp\n");
-            return;
-        }
-        app_carregado = 1;
+    if (!garantir_apps(origem_iso)) {
+        print("Aplicativo nao encontrado: /sapp/arquivos.sapp\n");
+        return;
     }
     if (arquivos_iniciar() < 0)
         print("Nao foi possivel abrir outra janela do Gerenciador de Arquivos.\n");
+}
+
+static void comando_ultra(int origem_iso)
+{
+    if (!garantir_apps(origem_iso)) {
+        print("Aplicativo nao encontrado: /sapp/ultra.sapp\n");
+        return;
+    }
+    if (ultra_iniciar() < 0)
+        print("Nao foi possivel abrir a janela do Ultra.\n");
 }
 
 static void imprimir_ip(u32 ip)
@@ -524,9 +468,9 @@ static void comando_ajuda(int mostrar_atualizar)
     /* mostrar_atualizar == 1 quando iniciado pelo disco */
     print("Comandos disponiveis:\n");
     if (!mostrar_atualizar) {
-        print("  discos                  lista os discos disponiveis, com nome\n");
-        print("  formatar disco <nome>   formata o disco em Ultra (vazio, sem arquivos)\n");
-        print("  instalar                instala o sistema no disco Ultra (pede confirmacao)\n");
+        print("  ultra                   abre o Ultra: discos, formatar e instalar (janela grafica)\n");
+    } else {
+        print("  ultra                   abre o Ultra: discos (somente leitura; janela grafica)\n");
     }
     print("  rede                    mostra MAC, IP, gateway e contadores da rede\n");
     print("  arquivos                abre o Gerenciador de Arquivos (janela grafica)\n");
@@ -541,8 +485,6 @@ void _start(void)
 {
     char linha[256];
     char palavra1[32];
-    char palavra2[32];
-    char palavra3[32];
     info_sistema_t sistema;
     /* origem do boot: pela ISO o comando atualizar nem existe */
     sistema.origem = 0;
@@ -551,21 +493,10 @@ void _start(void)
     for (;;) {
         ler_linha(linha, sizeof(linha), "Mailos:/> ");
         extrair_palavra(linha, 0, palavra1, sizeof(palavra1));
-        extrair_palavra(linha, 1, palavra2, sizeof(palavra2));
         if (!palavra1[0]) continue;
 
-        if (origem_iso && texto_igual(palavra1, "discos")) {
-            comando_discos();
-        } else if (origem_iso && texto_igual(palavra1, "formatar")) {
-            extrair_palavra(linha, 1, palavra2, sizeof(palavra2));
-            if (texto_igual(palavra2, "disco")) {
-                extrair_palavra(linha, 2, palavra3, sizeof(palavra3));
-                comando_formatar(palavra3);
-            } else {
-                comando_formatar(palavra2);
-            }
-        } else if (origem_iso && texto_igual(palavra1, "instalar")) {
-            comando_instalar();
+        if (texto_igual(palavra1, "ultra")) {
+            comando_ultra(origem_iso);
         } else if (texto_igual(palavra1, "arquivos")) {
             comando_arquivos(origem_iso);
         } else if (texto_igual(palavra1, "rede")) {

@@ -19,6 +19,9 @@ SECTIONS
         build/userspace/arq_navegacao.o(.text .text.* .rodata .rodata.* .data .data.* .bss .bss.*)
         build/userspace/arq_interface.o(.text .text.* .rodata .rodata.* .data .data.* .bss .bss.*)
         build/userspace/arq_icones.o(.text .text.* .rodata .rodata.* .data .data.* .bss .bss.*)
+        build/userspace/ult_ultra.o(.text .text.* .rodata .rodata.* .data .data.* .bss .bss.*)
+        build/userspace/ult_interface.o(.text .text.* .rodata .rodata.* .data .data.* .bss .bss.*)
+        build/userspace/ult_discos.o(.text .text.* .rodata .rodata.* .data .data.* .bss .bss.*)
     }
     ASSERT(. <= 0x41000000, "aplicativo passou da reserva da imagem")
 

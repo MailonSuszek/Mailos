@@ -100,7 +100,7 @@ void kmain(void)
         registro_escrever(LOG_INFO, "UltraFS montado com sucesso");
     } else {
         registro_escrever(LOG_AVISO,
-            "nenhum disco com UltraFS; use 'discos' e 'formatar disco <nome>' no shell");
+            "nenhum disco com UltraFS; use o aplicativo 'ultra' no shell");
     }
 
     ipc_iniciar();

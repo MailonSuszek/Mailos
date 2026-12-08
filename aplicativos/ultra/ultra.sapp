@@ -1,0 +1,328 @@
+/* Mailos Beta v0.1 - Ultra: entrada e laco de eventos
+ *
+ * Abre a janela do app, carrega a lista de discos e trata cliques e
+ * movimento do mouse que o servidor grafico entrega pela fila de eventos.
+ * Desenho em interface.sapp e operacoes de disco em discos.sapp.
+ *
+ * Modo cooperativo igual ao Gerenciador de Arquivos: cada instancia tem seu
+ * proprio estado e fila; a cada passo o estado da instancia e carregado no
+ * global "ultra", processado e guardado de volta.
+ */
+#include "ultra.h"
+#include "grafico_protocolo.h"
+#include "janela.jan"
+#include "texto.str"
+
+ultra_estado_t ultra;
+
+void ultra_definir_mensagem(const char *texto, int erro)
+{
+    texto_copiar(ultra.mensagem, texto, sizeof(ultra.mensagem));
+    ultra.mensagem_erro = erro;
+    ultra.precisa_redesenhar = 1;
+}
+
+static void ultra_selecionar(int indice)
+{
+    if (indice < 0 || indice >= ultra.total_discos) return;
+    ultra.selecionado = indice;
+    ultra.precisa_redesenhar = 1;
+}
+
+/* Abre o dialogo de confirmacao (formatar/instalar). Na versao instalada
+ * (origem disco) as duas acoes nem existem: so a lista e oferecida. */
+static void ultra_abrir_dialogo(int modo)
+{
+    if (ultra.origem != ULTRA_ORIGEM_ISO) {
+        ultra_definir_mensagem("Somente leitura na versao instalada.", 1);
+        return;
+    }
+    if (ultra.selecionado < 0 || ultra.selecionado >= ultra.total_discos) {
+        ultra_definir_mensagem("Nenhum disco selecionado.", 1);
+        return;
+    }
+    if (modo == ULTRA_MODO_FORMATAR && ultra.discos[ultra.selecionado].somente_leitura) {
+        ultra_definir_mensagem("Este disco e somente leitura.", 1);
+        return;
+    }
+    if (modo == ULTRA_MODO_INSTALAR && !ultra.discos[ultra.selecionado].montado) {
+        ultra_definir_mensagem("Formate o disco em Ultra antes de instalar.", 1);
+        return;
+    }
+    ultra.mensagem[0] = 0;
+    ultra.modo = modo;
+    ultra.dialogo_hover = 0;
+    ultra.precisa_redesenhar = 1;
+}
+
+static void ultra_confirmar(void)
+{
+    int modo = ultra.modo;
+    ultra.modo = ULTRA_MODO_LISTA;
+    ultra.dialogo_hover = 0;
+    if (modo == ULTRA_MODO_FORMATAR) ultra_formatar_selecionado();
+    else if (modo == ULTRA_MODO_INSTALAR) ultra_instalar_selecionado();
+    ultra.precisa_redesenhar = 1;
+}
+
+static int ultra_dentro(int x, int y, int bx, int by, int bl, int ba)
+{
+    return x >= bx && x < bx + bl && y >= by && y < by + ba;
+}
+
+static void ultra_clique(int x, int y)
+{
+    if (ultra.modo != ULTRA_MODO_LISTA) {
+        if (ultra_dentro(x, y, ultra.dlg_cancelar_x, ultra.dlg_cancelar_y,
+                         ultra.dlg_cancelar_largura, ultra.dlg_cancelar_altura)) {
+            ultra.modo = ULTRA_MODO_LISTA;
+            ultra.precisa_redesenhar = 1;
+        } else if (ultra_dentro(x, y, ultra.dlg_confirmar_x, ultra.dlg_confirmar_y,
+                                ultra.dlg_confirmar_largura, ultra.dlg_confirmar_altura)) {
+            ultra_confirmar();
+        }
+        return;
+    }
+
+    if (y < ultra.barra_altura) {
+        if (y >= ultra.botao_y && y < ultra.botao_y + ultra.botao_altura) {
+            for (int i = 0; i < ultra.botoes_visiveis; i++) {
+                if (!ultra_dentro(x, y, ultra.botao_x[i], ultra.botao_y,
+                                  ultra.botao_largura[i], ultra.botao_altura))
+                    continue;
+                if (i == 0) {
+                    ultra_listar_discos();
+                    ultra_definir_mensagem("Lista de discos atualizada.", 0);
+                } else if (i == 1) {
+                    ultra_abrir_dialogo(ULTRA_MODO_FORMATAR);
+                } else if (i == 2) {
+                    ultra_abrir_dialogo(ULTRA_MODO_INSTALAR);
+                }
+                return;
+            }
+        }
+        return;
+    }
+
+    if (y >= ultra.altura - ultra.rodape_altura) return;
+
+    {
+        int linha = (y - ultra.topo_lista) / ultra.linha_altura;
+        if (linha >= 0 && linha < ultra.itens_visiveis && linha < ultra.total_discos)
+            ultra_selecionar(linha);
+    }
+}
+
+static void ultra_atualizar_hover(int x, int y)
+{
+    int novo = -1;
+    int botao = -1;
+
+    if (ultra.modo != ULTRA_MODO_LISTA) {
+        int dialogo = 0;
+        if (ultra_dentro(x, y, ultra.dlg_cancelar_x, ultra.dlg_cancelar_y,
+                         ultra.dlg_cancelar_largura, ultra.dlg_cancelar_altura))
+            dialogo = 1;
+        else if (ultra_dentro(x, y, ultra.dlg_confirmar_x, ultra.dlg_confirmar_y,
+                              ultra.dlg_confirmar_largura, ultra.dlg_confirmar_altura))
+            dialogo = 2;
+        if (dialogo != ultra.dialogo_hover) {
+            ultra.dialogo_hover = dialogo;
+            ultra.precisa_redesenhar = 1;
+        }
+        return;
+    }
+
+    if (y < ultra.barra_altura) {
+        if (y >= ultra.botao_y && y < ultra.botao_y + ultra.botao_altura)
+            for (int i = 0; i < ultra.botoes_visiveis; i++)
+                if (ultra_dentro(x, y, ultra.botao_x[i], ultra.botao_y,
+                                 ultra.botao_largura[i], ultra.botao_altura))
+                    botao = i;
+    } else if (y < ultra.altura - ultra.rodape_altura) {
+        int linha = (y - ultra.topo_lista) / ultra.linha_altura;
+        if (linha >= 0 && linha < ultra.itens_visiveis && linha < ultra.total_discos)
+            novo = linha;
+    }
+
+    if (novo != ultra.hover || botao != ultra.botao_hover) {
+        ultra.hover = novo;
+        ultra.botao_hover = botao;
+        ultra.precisa_redesenhar = 1;
+    }
+}
+
+#define ULTRA_FILA_EVENTOS 16
+
+typedef struct {
+    int usado;
+    int janela;
+    int fila_total;
+    grafico_evento_t fila[ULTRA_FILA_EVENTOS];
+    ultra_estado_t estado;
+} ultra_instancia_t;
+
+static ultra_instancia_t instancias[ULTRA_MAX_INSTANCIAS];
+
+/* copia por bytes (o espaco de usuario freestanding nao tem memcpy) */
+static void ultra_bytes_copiar(void *destino, const void *origem, unsigned int n)
+{
+    unsigned char *d = (unsigned char *)destino;
+    const unsigned char *o = (const unsigned char *)origem;
+    while (n--) *d++ = *o++;
+}
+
+static void ultra_usar(int id)
+{
+    ultra_bytes_copiar(&ultra, &instancias[id].estado, sizeof(ultra));
+}
+static void ultra_guardar(int id)
+{
+    ultra_bytes_copiar(&instancias[id].estado, &ultra, sizeof(ultra));
+}
+
+/* Descarta os eventos ainda na fila da janela que acabou de fechar: sem
+ * isso eles ficariam presos na fila compartilhada para sempre. */
+static void ultra_descartar_eventos(int janela)
+{
+    grafico_evento_t descarte;
+    while (janela_evento_janela(janela, &descarte)) { }
+}
+
+/* Geometria inicial da janela: cabe na tela com folga nos dois sentidos,
+ * para a alca de redimensionamento poder aumentar E diminuir. Telas menores
+ * que o tamanho preferido recebem uma janela menor. */
+static void ultra_geometria_inicial(int id, int *x, int *y,
+                                    int *largura, int *altura)
+{
+    int tela_largura = 1024;
+    int tela_altura = 768;
+    fer_modo_t modo;
+    if (fer_iniciar(&modo) && modo.largura && modo.altura) {
+        tela_largura = (int)modo.largura;
+        tela_altura = (int)modo.altura;
+    }
+
+    int l = tela_largura - 120;
+    int a = tela_altura - 120;
+    if (l > 720) l = 720;
+    if (a > 520) a = 520;
+    if (l < 320) l = 320;
+    if (a < 240) a = 240;
+
+    *largura = l;
+    *altura = a;
+    *x = (tela_largura - l) / 2 + id * 24;
+    *y = (tela_altura - a) / 2 + id * 24;
+}
+
+/* Abre uma nova instancia do Ultra (janela propria).
+ * Retorno: id da instancia (>= 0) ou -1 se nao ha vaga/janela. */
+int ultra_iniciar(void)
+{
+    int id = -1;
+    for (int i = 0; i < ULTRA_MAX_INSTANCIAS; i++)
+        if (!instancias[i].usado) { id = i; break; }
+    if (id < 0) return -1;
+
+    /* estado zerado desta instancia */
+    mem_definir(&ultra, 0, sizeof(ultra));
+    ultra.selecionado = -1;
+    ultra.hover = -1;
+    ultra.botao_hover = -1;
+    ultra.origem = ULTRA_ORIGEM_DISCO;
+    {
+        info_sistema_t sistema;
+        sistema.origem = 0;
+        ultra_syscall(SYS_SOBRE, (u32)&sistema, 0, 0);
+        if (sistema.origem) ultra.origem = sistema.origem;
+    }
+
+    char titulo[GRAF_TITULO_MAX];
+    int x, y, largura, altura;
+    texto_copiar(titulo, "ULTRA", sizeof(titulo));
+    if (id > 0) texto_concatenar(titulo, " 2", sizeof(titulo));
+    ultra_geometria_inicial(id, &x, &y, &largura, &altura);
+    ultra.janela = janela_abrir(titulo, x, y, largura, altura);
+    if (ultra.janela < 0) return -1;
+
+    ultra_fonte_carregar();
+    ultra_listar_discos();
+    if (ultra.total_discos > 0) ultra.selecionado = 0;
+    ultra.precisa_redesenhar = 1;
+
+    instancias[id].usado = 1;
+    instancias[id].janela = ultra.janela;
+    instancias[id].fila_total = 0;
+    ultra_guardar(id);
+    return id;
+}
+
+/* Um passo da instancia: processa os eventos que chegaram para ela e
+ * redesenha se preciso. Nao bloqueia - o shell continua rodando.
+ * Entrada so pelo mouse: os botoes da janela fazem todas as acoes. */
+static void ultra_passo(int id)
+{
+    ultra_usar(id);
+
+    if (!janela_ativa(ultra.janela)) {
+        ultra_descartar_eventos(ultra.janela);
+        instancias[id].usado = 0;
+        return;
+    }
+
+    {
+        janela_superficie_t superficie;
+        if (janela_superficie(ultra.janela, &superficie) == 0 &&
+            (superficie.largura != ultra.largura ||
+             superficie.altura != ultra.altura))
+            ultra.precisa_redesenhar = 1;
+    }
+
+    for (int e = 0; e < instancias[id].fila_total; e++) {
+        grafico_evento_t *evento = &instancias[id].fila[e];
+        if (evento->tipo == GRAF_EVENTO_MOVER) {
+            if (!ultra.botao_pressionado)
+                ultra_atualizar_hover(evento->x, evento->y);
+        } else if (evento->tipo == GRAF_EVENTO_BOTAO_BAIXO) {
+            ultra.botao_pressionado = 1;
+            ultra_clique(evento->x, evento->y);
+        } else if (evento->tipo == GRAF_EVENTO_BOTAO_CIMA) {
+            ultra.botao_pressionado = 0;
+        }
+        /* teclas sao ignoradas: o Ultra e operado pelo mouse */
+    }
+    instancias[id].fila_total = 0;
+
+    if (ultra.precisa_redesenhar) {
+        ultra_desenhar();
+        ultra.precisa_redesenhar = 0;
+    }
+    ultra_guardar(id);
+}
+
+/* Distribui os eventos do servidor grafico para a instancia dona da janela
+ * e roda um passo de cada uma. Chamado pelo shell no laco ocioso.
+ * Cada instancia retira so os eventos da SUA janela (janela_evento_janela):
+ * os eventos das janelas dos outros aplicativos ficam na fila. */
+void ultra_bombear(void)
+{
+    for (int i = 0; i < ULTRA_MAX_INSTANCIAS; i++) {
+        grafico_evento_t evento;
+        if (!instancias[i].usado) continue;
+        while (instancias[i].fila_total < ULTRA_FILA_EVENTOS &&
+               janela_evento_janela(instancias[i].janela, &evento)) {
+            ultra_bytes_copiar(&instancias[i].fila[instancias[i].fila_total++],
+                               &evento, sizeof(evento));
+        }
+        ultra_passo(i);
+    }
+}
+
+int ultra_abertos(void)
+{
+    int total = 0;
+    for (int i = 0; i < ULTRA_MAX_INSTANCIAS; i++)
+        if (instancias[i].usado) total++;
+    return total;
+}

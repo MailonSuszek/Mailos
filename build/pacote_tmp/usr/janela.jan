@@ -36,8 +36,10 @@ int janela_fechar(int janela);
 int janela_ativa(int janela);
 
 /* Le um evento da fila compartilhada (mouse/teclado entregues pelo servidor
- * grafico a esta janela). Retorno: 1 = evento lido, 0 = fila vazia. */
-int janela_evento(grafico_evento_t *saida);
+ * grafico a esta janela), retirando so os eventos da janela pedida - os
+ * eventos das outras janelas ficam intactos para os outros aplicativos.
+ * Retorno: 1 = evento lido, 0 = nenhum evento desta janela. */
+int janela_evento_janela(int janela, grafico_evento_t *saida);
 
 /* Copia o estado da area interna da janela (0 .. JANELA_MAXIMO-1).
  * Retorno: 0 = janela aberta; -1 = fechada/indice invalido (saida zerada). */

@@ -92,12 +92,10 @@ int janela_ativa(int janela)
     return janela_superficie(janela, &superficie) == 0;
 }
 
-int janela_evento(grafico_evento_t *saida)
+/* Copia campo a campo (a fila e volatile) do slot para o evento local. */
+static void jan_copiar_evento(grafico_evento_t *saida,
+                              const volatile grafico_evento_t *origem)
 {
-    volatile grafico_evento_t *origem;
-
-    if (!saida || grafico_eventos_inicio == grafico_eventos_fim) return 0;
-    origem = &grafico_eventos[grafico_eventos_inicio % GRAF_EVENTOS_MAXIMO];
     saida->janela = origem->janela;
     saida->tipo = origem->tipo;
     saida->x = origem->x;
@@ -106,8 +104,48 @@ int janela_evento(grafico_evento_t *saida)
     saida->caractere = origem->caractere;
     saida->modificadores = origem->modificadores;
     saida->ticks = origem->ticks;
-    grafico_eventos_inicio = grafico_eventos_inicio + 1;
-    return 1;
+}
+
+/* Move o conteudo de um slot para outro (os dois sao volatile). */
+static void jan_mover_evento(unsigned int destino, unsigned int origem)
+{
+    volatile grafico_evento_t *d = &grafico_eventos[destino];
+    volatile grafico_evento_t *o = &grafico_eventos[origem];
+    d->janela = o->janela;
+    d->tipo = o->tipo;
+    d->x = o->x;
+    d->y = o->y;
+    d->codigo = o->codigo;
+    d->caractere = o->caractere;
+    d->modificadores = o->modificadores;
+    d->ticks = o->ticks;
+}
+
+/* Retira da fila o primeiro evento da janela pedida; os demais eventos sao
+ * deslocados uma posicao para tras (a fila continua contigua e nenhum evento
+ * das outras janelas se perde). */
+int janela_evento_janela(int janela, grafico_evento_t *saida)
+{
+    unsigned int total;
+    unsigned int posicao;
+
+    if (!saida) return 0;
+    total = grafico_eventos_fim - grafico_eventos_inicio;
+    for (posicao = 0; posicao < total; posicao++) {
+        unsigned int indice =
+            (grafico_eventos_inicio + posicao) % GRAF_EVENTOS_MAXIMO;
+        unsigned int j;
+        if (grafico_eventos[indice].janela != janela) continue;
+        jan_copiar_evento(saida, &grafico_eventos[indice]);
+        for (j = posicao; j + 1 < total; j++) {
+            unsigned int de = (grafico_eventos_inicio + j + 1) % GRAF_EVENTOS_MAXIMO;
+            unsigned int para = (grafico_eventos_inicio + j) % GRAF_EVENTOS_MAXIMO;
+            jan_mover_evento(para, de);
+        }
+        grafico_eventos_fim = grafico_eventos_fim - 1;
+        return 1;
+    }
+    return 0;
 }
 
 int janela_superficie(int janela, janela_superficie_t *saida)

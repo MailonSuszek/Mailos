@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================================
-# Mailos Beta v0.1 - Construcao 0.18.2026
+# Mailos Beta v0.1 - Construcao 0.19.2026
 # Compila o nucleo, cria a imagem de disquete, gera a ISO com genisoimage e
 # executa o QEMU com a ISO.
 #
@@ -37,7 +37,7 @@ for ferramenta in gcc ld nasm objcopy genisoimage qemu-system-i386 tar ar; do
 done
 
 echo "=============================================================="
-echo " Mailos Beta v0.1 - Construcao 0.18.2026"
+echo " Mailos Beta v0.1 - Construcao 0.19.2026"
 echo "=============================================================="
 
 # TUDO que o nucleo embute (incbin) e regenerado nesta compilacao: apaga os
@@ -47,7 +47,8 @@ echo "=============================================================="
 rm -rf build/obj build/iso build/pacote_tmp build/userspace
 rm -f build/*.gfx build/*.fer build/*.jan build/*.img build/*.str build/*.con \
       build/*.mem build/*.evt build/*.disk build/*.iso build/*.usr build/*.sapp \
-      build/*.krn build/*.elf build/gere.atua build/leiame.txt build/pacote_*.txt
+      build/*.krn build/*.elf build/gere.atua build/leiame.txt build/pacote_*.txt \
+      mailos.iso
 mkdir -p build/obj build/iso/inicio/iso build/iso/inicio/disco build/iso/nucleo build/iso/usr build/iso/docs
 
 # --- pacote de atualizacao: a letra do sufixo avanca a cada compilacao ---
@@ -57,7 +58,7 @@ mkdir -p build/obj build/iso/inicio/iso build/iso/inicio/disco build/iso/nucleo 
 # Mailos, tambem no disco Ultra. A iso carrega o pacote apenas como
 # distribuicao: o comando "atualizar" so funciona no sistema do disco.
 # A construcao vem SEMPRE de src/include/versao.h (fonte unica da verdade):
-# "0.18.2026" vira "0_18_2026". Quando a construcao muda, a letra volta para
+# "0.19.2026" vira "0_19_2026". Quando a construcao muda, a letra volta para
 # _a: o ultimo valor usado fica em atualização/construcao.txt e, se for
 # outro, o contador e zerado automaticamente.
 mkdir -p "atualização"
@@ -118,7 +119,7 @@ mkdir -p build build/pacote_tmp
 {
     echo "MAILOS BETA v0.1 - PACOTE DE ATUALIZACAO"
     echo "pacote: $PACOTE"
-    echo "versao: 0.18.2026"
+    echo "versao: 0.19.2026"
     echo "data da compilacao: $(date +%Y-%m-%d)"
     echo "conteudo:"
     echo "  manifesto.txt"
@@ -128,6 +129,7 @@ mkdir -p build build/pacote_tmp
     done
     echo "  imagem/logo.img"
     echo "  sapp/arquivos.sapp"
+    echo "  sapp/ultra.sapp"
     echo "  docs/LEIAME.TXT"
     echo "  atualização/gere.atua"
     echo "  inicio/disco/inimin.disk"
@@ -140,7 +142,7 @@ mkdir -p build build/pacote_tmp
 # entao o "instalar" grava no disco exatamente o texto da ISO - nunca um
 # texto antigo ou diferente.
 cat > build/leiame.txt <<'EOF'
-MAILOS BETA v0.1 - CONSTRUCAO 0.18.2026
+MAILOS BETA v0.1 - CONSTRUCAO 0.19.2026
 Sistema operacional independente para arquitetura x86 (32 bits).
 ISO inicializavel (El Torito sem emulacao) lendo arquivos do CD-ROM.
 Layout (cada arquivo separado, sem imagem de disquete dentro):
@@ -166,6 +168,7 @@ Layout (cada arquivo separado, sem imagem de disquete dentro):
   usr/eventos.evt          cabecalho da biblioteca de eventos (espaco de usuario)
   usr/libeventos.evt       biblioteca de eventos compilada (teclado e mouse)
   sapp/arquivos.sapp       Gerenciador de Arquivos (app de sistema, executavel)
+  sapp/ultra.sapp          Ultra (gerenciador de discos: listar/formatar/instalar)
   usr/imagem.img           cabecalho do decodificador de imagens MIMG
   usr/libimagem.img        decodificador de imagens MIMG compilado
   imagem/logo.img          logo do boot (exibida 3 s antes do shell)
@@ -244,6 +247,16 @@ for fonte in aplicativos/arquivos/*.sapp; do
         -msoft-float -nostdlib \
         -Isrc/include -Iaplicativos/arquivos -I bibliotecas -I grafico \
         -x c -c "$fonte" -o "build/userspace/arq_${nome}.o"
+done
+
+echo "      gcc aplicativos/ultra/*.sapp (Ultra - Gerenciador de Discos)"
+for fonte in aplicativos/ultra/*.sapp; do
+    nome="$(basename "$fonte" .sapp)"
+    gcc -m32 -std=gnu11 -O2 -ffreestanding -fno-pie -fno-pic -fno-stack-protector \
+        -fno-builtin -fno-zero-initialized-in-bss -mno-sse -mno-mmx -mno-80387 \
+        -msoft-float -nostdlib \
+        -Isrc/include -Iaplicativos/ultra -I bibliotecas -I grafico \
+        -x c -c "$fonte" -o "build/userspace/ult_${nome}.o"
 done
 
 echo "      gcc atualização/gerenciador.c (espaco de usuario ring 3)"
@@ -330,11 +343,14 @@ ld -m elf_i386 -T src/userspace/shell.ld -o build/userspace/shell.elf \
     build/userspace/shell.o build/userspace/servidor_grafico.o \
     build/userspace/arq_arquivos.o build/userspace/arq_navegacao.o \
     build/userspace/arq_interface.o build/userspace/arq_icones.o \
+    build/userspace/ult_ultra.o build/userspace/ult_interface.o \
+    build/userspace/ult_discos.o \
     build/libeventos.evt build/libfer.fer build/libjanela.jan \
     build/libtexto.str
 # shell.usr sem a .app: o Gerenciador de Arquivos vira um executavel separado
 objcopy -R .app -O binary build/userspace/shell.elf build/shell.usr
 objcopy --only-section=.app -O binary build/userspace/shell.elf build/arquivos.sapp
+objcopy --only-section=.app -O binary build/userspace/shell.elf build/ultra.sapp
 
 echo "[2/6] Montando assembly..."
 for asm in src/boot/entrada.asm src/kernel/*.asm; do
@@ -369,14 +385,18 @@ cp imagem/logo.img build/iso/imagem/logo.img
 # aplicativo de sistema: executavel separado em /sapp/arquivos.sapp
 mkdir -p build/iso/sapp
 cp build/arquivos.sapp build/iso/sapp/arquivos.sapp
+cp build/ultra.sapp build/iso/sapp/ultra.sapp
 # na ISO: apenas a pasta atualização/ vazia, para passar ao disco - e ali que
 # o comando "atualizar" baixa do GitHub e instala os pacotes .auto
 mkdir -p build/iso/atualização
 cp build/leiame.txt build/iso/docs/LEIAME.TXT
-genisoimage -quiet -R -J -V "MAILOS_BETA_0_18_2026" \
+genisoimage -quiet -R -J -V "MAILOS_BETA_${CONSTRUCAO_PACOTE}" \
     -b inicio/iso/inimin.iso -no-emul-boot -boot-load-size 1 \
     -o build/mailos.iso build/iso
 echo "      ISO: build/mailos.iso ($(stat -c %s build/mailos.iso) bytes)"
+# copia da ISO final na raiz do projeto, sempre (a ISO pronta para usar/distribuir)
+cp build/mailos.iso mailos.iso
+echo "      copia: mailos.iso"
 
 # REGRA: o que muda na ISO muda no disco pela atualizacao. O pacote (.auto) e
 # um tar ustar com TUDO que a ISO tem, EXCETO inicio/iso/ (bootloader do CD:

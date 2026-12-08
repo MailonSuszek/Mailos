@@ -764,6 +764,12 @@ static const char *const copiar_iso_disco[][2] = {
     { "usr/libeventos.evt", "/usr/libeventos.evt" },
     { "imagem/logo.img", "/imagem/logo.img" },
     { "sapp/arquivos.sapp", "/sapp/arquivos.sapp" },
+    { "sapp/ultra.sapp", "/sapp/ultra.sapp" },
+    /* copias dos bootloaders de disco: o "instalar" tambem os grava nos
+     * setores de boot; aqui ficam como arquivos visiveis em /disco (mesmo
+     * destino que o pacote de atualizacao usa) */
+    { "inicio/disco/inimin.disk", "/disco/inimin.disk" },
+    { "inicio/disco/inicio.disk", "/disco/inicio.disk" },
 };
 
 /* copia um arquivo da ISO montada (/iso) para o disco Ultra */

@@ -123,6 +123,14 @@ static void arq_guardar(int id)
     arq_bytes_copiar(&instancias[id].estado, &arq, sizeof(arq));
 }
 
+/* Descarta os eventos ainda na fila da janela que acabou de fechar: sem
+ * isso eles ficariam presos na fila compartilhada para sempre. */
+static void arq_descartar_eventos(int janela)
+{
+    grafico_evento_t descarte;
+    while (janela_evento_janela(janela, &descarte)) { }
+}
+
 /* Retorno: 1 = sair do aplicativo. */
 static int arq_tecla(const grafico_evento_t *evento)
 {
@@ -162,6 +170,33 @@ static void arq_atualizar_hover(int x, int y)
     }
 }
 
+/* Geometria inicial da janela: cabe na tela com folga nos dois sentidos,
+ * para a alca de redimensionamento poder aumentar E diminuir. Telas menores
+ * que o tamanho preferido recebem uma janela menor. */
+static void arq_geometria_inicial(int id, int *x, int *y,
+                                  int *largura, int *altura)
+{
+    int tela_largura = 1024;
+    int tela_altura = 768;
+    fer_modo_t modo;
+    if (fer_iniciar(&modo) && modo.largura && modo.altura) {
+        tela_largura = (int)modo.largura;
+        tela_altura = (int)modo.altura;
+    }
+
+    int l = tela_largura - 120;
+    int a = tela_altura - 120;
+    if (l > 720) l = 720;
+    if (a > 520) a = 520;
+    if (l < 320) l = 320;
+    if (a < 240) a = 240;
+
+    *largura = l;
+    *altura = a;
+    *x = (tela_largura - l) / 2 + id * 24;
+    *y = (tela_altura - a) / 2 + id * 24;
+}
+
 /* Abre uma nova instancia do Gerenciador de Arquivos (janela propria).
  * Retorno: id da instancia (>= 0) ou -1 se nao ha vaga/janela. */
 int arquivos_iniciar(void)
@@ -175,9 +210,11 @@ int arquivos_iniciar(void)
     mem_definir(&arq, 0, sizeof(arq));
     arq.entradas[0].nome[0] = 0;
     char titulo[GRAF_TITULO_MAX];
+    int x, y, largura, altura;
     texto_copiar(titulo, "ARQUIVOS", sizeof(titulo));
     if (id > 0) texto_concatenar(titulo, " 2", sizeof(titulo));
-    arq.janela = janela_abrir(titulo, 140 + id * 48, 90 + id * 48, 720, 520);
+    arq_geometria_inicial(id, &x, &y, &largura, &altura);
+    arq.janela = janela_abrir(titulo, x, y, largura, altura);
     if (arq.janela < 0) return -1;
 
     /* mostra o meio de boot: iniciado pela ISO lista o CD (/iso); pelo disco
@@ -213,6 +250,7 @@ static void arq_passo(int id)
     arq_usar(id);
 
     if (!janela_ativa(arq.janela)) {
+        arq_descartar_eventos(arq.janela);
         instancias[id].usado = 0;
         return;
     }
@@ -251,6 +289,7 @@ static void arq_passo(int id)
 
     if (sair) {
         janela_fechar(arq.janela);
+        arq_descartar_eventos(arq.janela);
         instancias[id].usado = 0;
         return;
     }
@@ -266,23 +305,20 @@ static void arq_passo(int id)
 }
 
 /* Distribui os eventos do servidor grafico para a instancia dona da janela
- * e roda um passo de cada uma. Chamado pelo shell no laco ocioso. */
+ * e roda um passo de cada uma. Chamado pelo shell no laco ocioso.
+ * Cada instancia retira so os eventos da SUA janela (janela_evento_janela):
+ * os eventos das janelas dos outros aplicativos ficam na fila. */
 void arquivos_bombear(void)
 {
-    grafico_evento_t evento;
-
-    while (janela_evento(&evento)) {
-        for (int i = 0; i < ARQ_MAX_INSTANCIAS; i++) {
-            if (!instancias[i].usado || instancias[i].janela != evento.janela)
-                continue;
-            if (instancias[i].fila_total < ARQ_FILA_EVENTOS)
-                arq_bytes_copiar(&instancias[i].fila[instancias[i].fila_total++],
-                                 &evento, sizeof(evento));
-            break;
-        }
-    }
     for (int i = 0; i < ARQ_MAX_INSTANCIAS; i++) {
-        if (instancias[i].usado) arq_passo(i);
+        grafico_evento_t evento;
+        if (!instancias[i].usado) continue;
+        while (instancias[i].fila_total < ARQ_FILA_EVENTOS &&
+               janela_evento_janela(instancias[i].janela, &evento)) {
+            arq_bytes_copiar(&instancias[i].fila[instancias[i].fila_total++],
+                             &evento, sizeof(evento));
+        }
+        arq_passo(i);
     }
 }
 
