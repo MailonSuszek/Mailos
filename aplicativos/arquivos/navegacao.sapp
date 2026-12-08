@@ -52,6 +52,7 @@ void arq_listar(void)
                             (u32)arq.entradas, ARQ_ENTRADAS_MAXIMO);
     arq.total_entradas = 0;
     arq.mensagem_erro[0] = 0;
+    arq.aviso[0] = 0;
     if (total < 0) {
         texto_copiar(arq.mensagem_erro,
                      total == -2 ? "Nao e um diretorio" : "Disco nao disponivel",
@@ -63,6 +64,7 @@ void arq_listar(void)
     arq.selecionado = -1;
     arq.hover = -1;
     arq.rolagem = 0;
+    arq.ultimo_clique_indice = -1;
     arq.precisa_redesenhar = 1;
 }
 

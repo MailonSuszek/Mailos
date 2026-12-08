@@ -41,6 +41,8 @@ typedef struct {
     int selecionado;
     int rolagem;
     int hover;
+    unsigned int ultimo_clique_ticks;     /* duplo clique: instante do ultimo */
+    int ultimo_clique_indice;            /* e o item clicado */
     int botao_pressionado;               /* 1 entre BOTAO_BAIXO e BOTAO_CIMA */
     int precisa_redesenhar;
     char caminho[ARQ_CAMINHO_MAXIMO];
@@ -49,6 +51,15 @@ typedef struct {
     int historico_pos;
     int historico_total;
     char mensagem_erro[64];
+    /* exclusao: somente pacotes .auto em /atualização no disco */
+    char aviso[80];                      /* mensagem do rodape */
+    int aviso_erro;
+    int dialogo_exclusao;                /* 1 = confirmacao aberta */
+    int dialogo_hover;                   /* 0 nenhum; 1 cancelar; 2 excluir */
+    int dlg_x, dlg_y, dlg_largura, dlg_altura;
+    int dlg_cancelar_x, dlg_cancelar_y, dlg_cancelar_largura, dlg_cancelar_altura;
+    int dlg_excluir_x, dlg_excluir_y, dlg_excluir_largura, dlg_excluir_altura;
+    int botao_excluir_x, botao_excluir_y, botao_excluir_largura, botao_excluir_altura;
     /* metricas do layout, recalculadas a cada desenho */
     int barra_altura;
     int linha_altura;
@@ -75,6 +86,7 @@ void arq_linha(fer_buffer_t *b, int x0, int y0, int x1, int y1, u32 cor);
 void arq_circulo(fer_buffer_t *b, int centro_x, int centro_y, int raio, u32 cor);
 void arq_contorno(fer_buffer_t *b, int x, int y, int largura, int altura, u32 cor);
 void arq_metricas(void);
+int  arq_tamanho_botao_barra(void);
 int  arq_tamanho_icone(void);
 int  arq_thumb_altura(void);
 int  arq_thumb_y(void);
@@ -96,6 +108,7 @@ void arq_juntar_caminho(const char *base, const char *nome, char *saida,
 void arq_formatar_tamanho(u32 bytes, char *saida, int maximo);
 
 /* arquivos.sapp */
+int  arq_pode_excluir(int indice);  /* 1 = pacote .auto de /atualização no disco */
 #define ARQ_MAX_INSTANCIAS 2
 int  arquivos_iniciar(void);   /* abre uma instancia; retorna o id ou -1 */
 void arquivos_bombear(void);   /* um passo de cada instancia aberta */

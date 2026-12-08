@@ -38,6 +38,9 @@
 static unsigned char cfg_fonte_arquivo[CFG_FONTE_TAMANHO];
 cfg_fonte_t cfg_fonte;
 
+/* Janela pequena: usa a fonte 5x7 em escala 1 no lugar da 12x24. */
+static int cfg_compacto;
+
 /* Carrega /usr/mailos-12x24.fnt (disco/ISO), /fontes/mailos-12x24.fnt
  * (disco instalado) ou /iso/usr/mailos-12x24.fnt (boot pelo CD).
  * Sem a fonte do sistema, usa a 5x7 em escala 2. */
@@ -74,8 +77,15 @@ void cfg_fonte_carregar(void)
     }
 }
 
-int cfg_texto_altura(void) { return cfg_fonte.altura * cfg_fonte.escala; }
-int cfg_texto_avanco(void) { return (cfg_fonte.largura + 1) * cfg_fonte.escala; }
+int cfg_texto_altura(void)
+{
+    return cfg_compacto ? 7 : cfg_fonte.altura * cfg_fonte.escala;
+}
+
+int cfg_texto_avanco(void)
+{
+    return cfg_compacto ? 6 : (cfg_fonte.largura + 1) * cfg_fonte.escala;
+}
 
 /* Decodifica um caractere UTF-8 e avanca o ponteiro. */
 static u32 cfg_utf8_cp(const char **texto)
@@ -139,10 +149,11 @@ int cfg_texto_largura(const char *texto)
 void cfg_texto(fer_buffer_t *b, int x, int y, const char *texto, u32 cor)
 {
     int cursor = x;
+    int escala = cfg_compacto ? 1 : cfg_fonte.escala;
     if (!texto) return;
     while (*texto) {
         unsigned int c = (unsigned int)cfg_glifo(cfg_utf8_cp(&texto));
-        if (cfg_fonte.dados) {
+        if (!cfg_compacto && cfg_fonte.dados) {
             const unsigned char *glifo =
                 cfg_fonte.dados + (u32)c * cfg_fonte.altura * 2;
             for (int linha = 0; linha < cfg_fonte.altura; linha++) {
@@ -158,8 +169,8 @@ void cfg_texto(fer_buffer_t *b, int x, int y, const char *texto, u32 cor)
                 for (int linha = 0; linha < 7; linha++)
                     for (int coluna = 0; coluna < 5; coluna++)
                         if (linhas[linha] & (0x10 >> coluna))
-                            fer_ponto(b, cursor + coluna * cfg_fonte.escala,
-                                      y + linha * cfg_fonte.escala, cor);
+                            fer_ponto(b, cursor + coluna * escala,
+                                      y + linha * escala, cor);
             }
         }
         cursor += cfg_texto_avanco();
@@ -191,6 +202,68 @@ void cfg_texto_limite(fer_buffer_t *b, int x, int y, const char *texto,
     if (truncar) { parte[n++] = '.'; parte[n++] = '.'; parte[n++] = '.'; }
     parte[n] = 0;
     cfg_texto(b, x, y, parte, cor);
+}
+
+/* Forma a proxima linha do texto quebrado na largura: copia em "parte" e
+ * avanca *texto. Retorno: 1 = linha formada; 0 = texto acabou (ou sem espaco). */
+static int cfg_proxima_linha(const char **texto, int largura, char *parte,
+                             int tamanho_parte)
+{
+    int avanco = cfg_texto_avanco();
+    int maximo = largura / avanco;
+    const char *inicio = *texto;
+    const char *t = inicio;
+    int n = 0;               /* caracteres copiados */
+    int bytes = 0;           /* bytes copiados */
+    int ultimo_espaco = -1;  /* posicao (bytes) do ultimo espaco */
+
+    if (!*t || maximo < 1) return 0;
+    if (maximo > tamanho_parte - 1) maximo = tamanho_parte - 1;
+    while (*t && n < maximo) {
+        const char *antes = t;
+        cfg_utf8_cp(&t);
+        /* multibyte nao pode estourar "parte" (1 caractere = ate 4 bytes) */
+        if ((int)(t - inicio) > tamanho_parte - 1) {
+            t = antes;
+            break;
+        }
+        if (*antes == ' ') ultimo_espaco = bytes;
+        bytes = (int)(t - inicio);
+        n++;
+    }
+    if (*t && ultimo_espaco > 0) {
+        /* ainda ha texto: quebra no espaco para nao cortar a palavra */
+        bytes = ultimo_espaco;
+        t = inicio + bytes;
+    }
+    for (int i = 0; i < bytes; i++) parte[i] = inicio[i];
+    parte[bytes] = 0;
+    while (*t == ' ') t++;
+    *texto = t;
+    return 1;
+}
+
+/* Quantas linhas o texto ocupa quebrado na largura. */
+static int cfg_texto_linhas(const char *texto, int largura)
+{
+    char parte[96];
+    int linhas = 0;
+    while (cfg_proxima_linha(&texto, largura, parte, sizeof(parte))) linhas++;
+    return linhas;
+}
+
+/* Texto quebrado em varias linhas dentro da largura, quebrando nos espacos.
+ * Para no limite vertical. Retorno: y depois da ultima linha desenhada. */
+static int cfg_texto_quebrado(fer_buffer_t *b, int x, int y, const char *texto,
+                             u32 cor, int largura, int limite_y)
+{
+    char parte[96];
+    while (y + cfg_texto_altura() <= limite_y &&
+           cfg_proxima_linha(&texto, largura, parte, sizeof(parte))) {
+        cfg_texto(b, x, y, parte, cor);
+        y += cfg_texto_altura() + 2;
+    }
+    return y;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -264,40 +337,114 @@ static void cfg_rotulo_valor(char *linha, int maximo, const char *rotulo,
 /* ------------------------------------------------------------------------- */
 /* Layout                                                                    */
 /* ------------------------------------------------------------------------- */
+
+/* Recalcula a area da lista de pacotes a partir de cfg.lista_y (que pode
+ * mudar conforme o cabecalho ocupa mais linhas). */
+static void cfg_lista_recalcular(void)
+{
+    cfg.lista_altura = cfg.botao_y - 10 - cfg.lista_y;
+    if (cfg.lista_altura < 0) cfg.lista_altura = 0;
+    cfg.itens_visiveis = cfg.linha_altura > 0
+                             ? cfg.lista_altura / cfg.linha_altura
+                             : 0;
+    if (cfg.itens_visiveis < 1) {
+        cfg.itens_visiveis = 0;
+        cfg.rolagem_pacotes = 0;
+    } else if (cfg.rolagem_pacotes >
+               cfg.total_pacotes - cfg.itens_visiveis) {
+        cfg.rolagem_pacotes = cfg.total_pacotes - cfg.itens_visiveis;
+        if (cfg.rolagem_pacotes < 0) cfg.rolagem_pacotes = 0;
+    }
+}
+
 static void cfg_adicionar_botao(int *x, const char *rotulo, int acao)
 {
     int i = cfg.botoes_visiveis;
+    int largura;
     if (i >= 4) return;
+    largura = cfg_texto_largura(rotulo) + 24;
+    /* nao deixa o botao passar da borda direita: encolhe ou nem entra */
+    if (*x + largura > cfg.largura - 8)
+        largura = cfg.largura - 8 - *x;
+    if (largura < 24) return;
     cfg.botao_x[i] = *x;
-    cfg.botao_largura[i] = cfg_texto_largura(rotulo) + 24;
+    cfg.botao_largura[i] = largura;
     cfg.botao_acao[i] = acao;
     cfg.botoes_visiveis++;
-    *x += cfg.botao_largura[i] + 8;
+    *x += largura + 8;
 }
 
 void cfg_metricas(void)
 {
-    int th = cfg_texto_altura();
+    int th;
+    int topo;
+    int precisa;
 
+    if (cfg.largura < 1) cfg.largura = 1;
+    if (cfg.altura < 1) cfg.altura = 1;
+    /* janela pequena: fonte compacta (5x7) para o conteudo caber */
+    cfg_compacto = cfg.largura < 380 || cfg.altura < 280;
+
+    th = cfg_texto_altura();
     cfg.linha_altura = th + 8;
     cfg.rodape_altura = th + 10;
+    if (cfg.altura < 4 * (th + 8)) {
+        cfg.rodape_altura = th + 2;
+    } else {
+        /* o rodape cresce com a mensagem quebrada em linhas (no maximo 3) */
+        const char *texto = cfg.mensagem[0]
+                                ? cfg.mensagem
+                                : "Use o mouse para navegar pelas seções.";
+        int linhas = cfg_texto_linhas(texto, cfg.largura - 32);
+        if (linhas < 1) linhas = 1;
+        if (linhas > 3) linhas = 3;
+        if (linhas * (th + 2) + 6 > cfg.rodape_altura)
+            cfg.rodape_altura = linhas * (th + 2) + 6;
+        if (cfg.rodape_altura > cfg.altura / 3)
+            cfg.rodape_altura = cfg.altura / 3;
+        if (cfg.rodape_altura < th + 2) cfg.rodape_altura = th + 2;
+    }
 
-    cfg.barra_lateral = 210;
-    if (cfg.barra_lateral > cfg.largura / 2) cfg.barra_lateral = cfg.largura / 2;
-    if (cfg.barra_lateral < 120) cfg.barra_lateral = 120;
+    /* barra lateral: nunca come a area de conteudo inteira */
+    cfg.barra_lateral = cfg.largura * 2 / 5;
+    if (cfg.barra_lateral > 210) cfg.barra_lateral = 210;
+    if (cfg.barra_lateral < 96) cfg.barra_lateral = 96;
+    if (cfg.barra_lateral > cfg.largura - 80)
+        cfg.barra_lateral = cfg.largura - 80;
+    if (cfg.barra_lateral < 40) cfg.barra_lateral = 40;
+    if (cfg.barra_lateral > cfg.largura) cfg.barra_lateral = cfg.largura;
 
-    cfg.conteudo_x = cfg.barra_lateral + 20;
-    cfg.conteudo_y = 16;
-    cfg.conteudo_largura = cfg.largura - cfg.conteudo_x - 16;
-    if (cfg.conteudo_largura < 40) cfg.conteudo_largura = 40;
+    cfg.conteudo_x = cfg.barra_lateral + 16;
+    if (cfg.conteudo_x > cfg.largura - 20) cfg.conteudo_x = cfg.largura - 20;
+    if (cfg.conteudo_x < 0) cfg.conteudo_x = 0;
+    cfg.conteudo_y = 12;
+    cfg.conteudo_largura = cfg.largura - cfg.conteudo_x - 12;
+    if (cfg.conteudo_largura < 20) cfg.conteudo_largura = 20;
     cfg.conteudo_altura = cfg.altura - cfg.rodape_altura - 8;
+    if (cfg.conteudo_altura < 0) cfg.conteudo_altura = 0;
 
+    /* secoes da barra lateral: todas continuam visiveis; encolhem juntas e,
+     * no extremo, dispensam o rodape e o titulo para nao sair da janela */
     cfg.secao_altura = th + 14;
+    topo = th + 40;
+    precisa = topo + CFG_SECAO_TOTAL * (cfg.secao_altura + 6);
+    if (precisa > cfg.altura - cfg.rodape_altura) {
+        cfg.secao_altura = th + 4;
+        topo = 10;
+        precisa = topo + CFG_SECAO_TOTAL * (cfg.secao_altura + 6);
+    }
+    if (precisa > cfg.altura - cfg.rodape_altura)
+        cfg.rodape_altura = 0;
+    if (precisa > cfg.altura) {
+        cfg.secao_altura = (cfg.altura - topo - 2 * 6) / CFG_SECAO_TOTAL;
+        if (cfg.secao_altura < 10) cfg.secao_altura = 10;
+    }
     for (int i = 0; i < CFG_SECAO_TOTAL; i++)
-        cfg.secao_y[i] = th + 40 + i * (cfg.secao_altura + 6);
+        cfg.secao_y[i] = topo + i * (cfg.secao_altura + 6);
 
     cfg.botao_altura = th + 8;
     cfg.botao_y = cfg.altura - cfg.rodape_altura - cfg.botao_altura - 10;
+    if (cfg.botao_y < 0) cfg.botao_y = 0;
     cfg.botoes_visiveis = 0;
     {
         int x = cfg.conteudo_x;
@@ -320,32 +467,47 @@ void cfg_metricas(void)
     /* area da lista de pacotes (Atualizar) */
     cfg.lista_y = cfg.conteudo_y + (th + 6) + (th + 10) + 12 +
                   (th + 4) + (th + 8) + (th + 6);
-    cfg.lista_altura = cfg.botao_y - 10 - cfg.lista_y;
-    if (cfg.lista_altura < cfg.linha_altura) cfg.lista_altura = cfg.linha_altura;
-    cfg.itens_visiveis = cfg.lista_altura / cfg.linha_altura;
-    if (cfg.itens_visiveis < 1) cfg.itens_visiveis = 1;
+    cfg_lista_recalcular();
 
-    /* dialogo centralizado de confirmacao */
+    /* dialogo centralizado de confirmacao (sempre dentro da janela) */
     cfg.dlg_largura = cfg.largura * 3 / 5;
-    if (cfg.dlg_largura < 320) cfg.dlg_largura = 320;
-    if (cfg.dlg_largura > cfg.largura - 40) cfg.dlg_largura = cfg.largura - 40;
-    cfg.dlg_altura = th * 4 + 120;
-    if (cfg.dlg_altura < 180) cfg.dlg_altura = 180;
-    if (cfg.dlg_altura > cfg.altura - 40) cfg.dlg_altura = cfg.altura - 40;
+    if (cfg.dlg_largura < 200) cfg.dlg_largura = 200;
+    if (cfg.dlg_largura > cfg.largura - 20) cfg.dlg_largura = cfg.largura - 20;
+    if (cfg.dlg_largura < 40) cfg.dlg_largura = 40;
+    cfg.dlg_altura = th * 4 + 100;
+    if (cfg.dlg_altura < 120) cfg.dlg_altura = 120;
+    if (cfg.dlg_altura > cfg.altura - 20) cfg.dlg_altura = cfg.altura - 20;
+    if (cfg.dlg_altura < 40) cfg.dlg_altura = 40;
     cfg.dlg_x = (cfg.largura - cfg.dlg_largura) / 2;
+    if (cfg.dlg_x < 0) cfg.dlg_x = 0;
     cfg.dlg_y = (cfg.altura - cfg.dlg_altura) / 2;
+    if (cfg.dlg_y < 0) cfg.dlg_y = 0;
     {
         int bw = (cfg.dlg_largura - 3 * 12) / 2;
-        int bh = th + 12;
-        if (bw > 150) bw = 150;
-        if (bw < 60) bw = 60;
+        int bh = th + 8;
+        if (bw > 140) bw = 140;
+        if (bw < 24) bw = 24;
+        if (bh > cfg.dlg_altura - 16) bh = cfg.dlg_altura - 16;
+        if (bh < 8) bh = 8;
         cfg.dlg_confirmar_largura = bw;
         cfg.dlg_confirmar_altura = bh;
         cfg.dlg_confirmar_x = cfg.dlg_x + cfg.dlg_largura - 12 - bw;
-        cfg.dlg_confirmar_y = cfg.dlg_y + cfg.dlg_altura - 12 - bh;
+        if (cfg.dlg_confirmar_x < cfg.dlg_x + 6)
+            cfg.dlg_confirmar_x = cfg.dlg_x + 6;
+        cfg.dlg_confirmar_y = cfg.dlg_y + cfg.dlg_altura - 10 - bh;
+        if (cfg.dlg_confirmar_y < cfg.dlg_y + 6)
+            cfg.dlg_confirmar_y = cfg.dlg_y + 6;
         cfg.dlg_cancelar_largura = bw;
         cfg.dlg_cancelar_altura = bh;
         cfg.dlg_cancelar_x = cfg.dlg_confirmar_x - 8 - bw;
+        if (cfg.dlg_cancelar_x < cfg.dlg_x + 6) {
+            cfg.dlg_cancelar_x = cfg.dlg_x + 6;
+            cfg.dlg_confirmar_x = cfg.dlg_cancelar_x + bw + 8;
+            if (cfg.dlg_confirmar_x + bw >
+                cfg.dlg_x + cfg.dlg_largura - 6)
+                cfg.dlg_confirmar_x =
+                    cfg.dlg_x + cfg.dlg_largura - 6 - bw;
+        }
         cfg.dlg_cancelar_y = cfg.dlg_confirmar_y;
     }
 }
@@ -353,6 +515,26 @@ void cfg_metricas(void)
 /* ------------------------------------------------------------------------- */
 /* Desenho                                                                   */
 /* ------------------------------------------------------------------------- */
+
+/* Limite vertical do conteudo: nao escreve sobre os botoes nem o rodape. */
+static int cfg_limite_conteudo(void)
+{
+    int limite = cfg.altura - cfg.rodape_altura;
+    if (cfg.botoes_visiveis > 0 && cfg.botao_y < limite) limite = cfg.botao_y;
+    return limite;
+}
+
+/* Desenha uma linha do conteudo cortada na largura e sem passar do limite
+ * vertical; y avanca pelo passo mesmo quando a linha nao coube. */
+static void cfg_linha(fer_buffer_t *b, int x, int *y, int limite,
+                      const char *texto, u32 cor, int passo)
+{
+    int maximo = cfg.largura - x - 12;
+    if (*y + cfg_texto_altura() <= limite && maximo > 0)
+        cfg_texto_limite(b, x, *y, texto, cor, maximo);
+    *y += passo;
+}
+
 static void cfg_desenhar_botao(fer_buffer_t *b, int x, int y, int largura,
                                int altura, const char *texto, int ativo,
                                int hover)
@@ -360,10 +542,19 @@ static void cfg_desenhar_botao(fer_buffer_t *b, int x, int y, int largura,
     u32 fundo = ativo ? (hover ? COR_AZUL_CLARO : COR_BOTAO) : COR_BOTAO_OFF;
     u32 borda = ativo ? COR_BOTAO_BORDA : COR_BOTAO_BORDA_OFF;
     u32 cor_texto = ativo ? COR_TEXTO : COR_DESATIVADO;
+    int tx, ty;
+
+    if (largura <= 0 || altura <= 0) return;
     fer_retangulo(b, x, y, largura, altura, borda);
-    fer_retangulo(b, x + 1, y + 1, largura - 2, altura - 2, fundo);
-    cfg_texto(b, x + (largura - cfg_texto_largura(texto)) / 2,
-              y + (altura - cfg_texto_altura()) / 2, texto, cor_texto);
+    if (largura > 2 && altura > 2)
+        fer_retangulo(b, x + 1, y + 1, largura - 2, altura - 2, fundo);
+    tx = x + (largura - cfg_texto_largura(texto)) / 2;
+    if (tx < x + 2) tx = x + 2;
+    ty = y + (altura - cfg_texto_altura()) / 2;
+    if (ty < y) ty = y;
+    if (tx < x + largura)
+        cfg_texto_limite(b, tx, ty, texto, cor_texto,
+                         x + largura - tx - 1);
 }
 
 static const char *cfg_rotulo_botao(int acao)
@@ -386,24 +577,35 @@ static void cfg_desenhar_lateral(fer_buffer_t *b)
     };
 
     fer_retangulo(b, 0, 0, cfg.barra_lateral, cfg.altura, COR_BARRA);
-    fer_retangulo(b, cfg.barra_lateral - 1, 0, 1, cfg.altura, COR_BARRA_BORDA);
+    if (cfg.barra_lateral > 0)
+        fer_retangulo(b, cfg.barra_lateral - 1, 0, 1, cfg.altura,
+                      COR_BARRA_BORDA);
 
-    cfg_texto(b, 16, 16, "Configurações", COR_TEXTO);
+    /* titulo so quando nao encosta na primeira secao */
+    if (12 + th <= cfg.secao_y[0] - 6)
+        cfg_texto_limite(b, 16, 12, "Configurações", COR_TEXTO,
+                         cfg.barra_lateral - 24);
 
     for (int i = 0; i < CFG_SECAO_TOTAL; i++) {
         int y = cfg.secao_y[i];
         int selecionada = i == cfg.secao;
         int hover = i == cfg.hover_secao;
+        int x_texto = cfg.barra_lateral > 120 ? 24 : 12;
+        int ty;
+        if (y >= cfg.altura) break;
         if (selecionada) {
-            fer_retangulo(b, 10, y, cfg.barra_lateral - 20, cfg.secao_altura,
+            fer_retangulo(b, 6, y, cfg.barra_lateral - 12, cfg.secao_altura,
                           COR_AZUL_CLARO);
-            fer_retangulo(b, 10, y, 3, cfg.secao_altura, COR_AZUL);
+            fer_retangulo(b, 6, y, 3, cfg.secao_altura, COR_AZUL);
         } else if (hover) {
-            fer_retangulo(b, 10, y, cfg.barra_lateral - 20, cfg.secao_altura,
+            fer_retangulo(b, 6, y, cfg.barra_lateral - 12, cfg.secao_altura,
                           COR_HOVER);
         }
-        cfg_texto(b, 24, y + (cfg.secao_altura - th) / 2, nomes[i],
-                  selecionada ? COR_AZUL : COR_TEXTO);
+        ty = y + (cfg.secao_altura - th) / 2;
+        if (ty < y) ty = y;
+        cfg_texto_limite(b, x_texto, ty, nomes[i],
+                         selecionada ? COR_AZUL : COR_TEXTO,
+                         cfg.barra_lateral - x_texto - 6);
     }
 }
 
@@ -415,44 +617,60 @@ static int cfg_desenhar_cabecalho(fer_buffer_t *b, const char *titulo,
     int th = cfg_texto_altura();
     int x = cfg.conteudo_x;
     int y = cfg.conteudo_y;
+    int limite = cfg_limite_conteudo();
 
-    cfg_texto(b, x, y, titulo, COR_TEXTO);
+    if (y + th <= limite)
+        cfg_texto_limite(b, x, y, titulo, COR_TEXTO, cfg.conteudo_largura);
     y += th + 6;
-    cfg_texto(b, x, y, subtitulo, COR_TEXTO_FRACO);
-    y += th + 10;
-    fer_retangulo(b, x, y, cfg.conteudo_largura, 1, COR_LINHA);
-    return y + 12;
+    /* subtitulo em quantas linhas forem necessarias (nunca vaza da janela) */
+    y = cfg_texto_quebrado(b, x, y, subtitulo, COR_TEXTO_FRACO,
+                           cfg.conteudo_largura, limite);
+    y += 8;
+    if (y < limite)
+        fer_retangulo(b, x, y, cfg.conteudo_largura, 1, COR_LINHA);
+    return y + 10;
 }
 
 static void cfg_desenhar_pacote(fer_buffer_t *b, int indice, int y)
 {
     int th = cfg_texto_altura();
+    int avanco = cfg_texto_avanco();
     pacote_atualizacao_t *p = &cfg.pacotes[indice];
     int x = cfg.conteudo_x;
     int largura = cfg.conteudo_largura;
     int selecionado = indice == cfg.pacote_selecionado;
     int hover = indice == cfg.pacote_hover;
+    int max_nome = largura - 24;
     char tamanho[24];
+    int largura_tamanho;
 
+    if (y + cfg.linha_altura > cfg.altura - cfg.rodape_altura) return;
     if (selecionado)
         fer_retangulo(b, x, y, largura, cfg.linha_altura, COR_AZUL_CLARO);
     else if (hover)
         fer_retangulo(b, x, y, largura, cfg.linha_altura, COR_HOVER);
-    fer_retangulo(b, x + 8, y + cfg.linha_altura - 1, largura - 16, 1,
-                  COR_LINHA);
+    if (largura > 16)
+        fer_retangulo(b, x + 8, y + cfg.linha_altura - 1, largura - 16, 1,
+                      COR_LINHA);
 
-    cfg_texto_limite(b, x + 12, y + (cfg.linha_altura - th) / 2, p->nome,
-                     selecionado ? COR_AZUL : COR_TEXTO,
-                     largura - 24 - 90);
+    /* o tamanho so aparece se sobrar espaco para o nome */
     cfg_tamanho_texto(p->tamanho, tamanho, sizeof(tamanho));
-    cfg_texto(b, x + largura - 12 - cfg_texto_largura(tamanho),
-              y + (cfg.linha_altura - th) / 2, tamanho, COR_TEXTO_FRACO);
+    largura_tamanho = cfg_texto_largura(tamanho);
+    if (largura_tamanho > 0 && max_nome > largura_tamanho + 3 * avanco) {
+        cfg_texto(b, x + largura - 12 - largura_tamanho,
+                  y + (cfg.linha_altura - th) / 2, tamanho, COR_TEXTO_FRACO);
+        max_nome -= largura_tamanho + 8;
+    }
+    if (max_nome > 0)
+        cfg_texto_limite(b, x + 12, y + (cfg.linha_altura - th) / 2, p->nome,
+                         selecionado ? COR_AZUL : COR_TEXTO, max_nome);
 }
 
 static void cfg_desenhar_atualizar(fer_buffer_t *b)
 {
     int th = cfg_texto_altura();
     int x = cfg.conteudo_x;
+    int limite = cfg_limite_conteudo();
     char linha[192];
     int y = cfg_desenhar_cabecalho(b, "Atualizar",
         "Verifique novas versões e instale pacotes do GitHub Releases.");
@@ -463,32 +681,54 @@ static void cfg_desenhar_atualizar(fer_buffer_t *b)
     texto_concatenar(linha,
                      cfg.sistema.construcao[0] ? cfg.sistema.construcao : "desconhecida",
                      sizeof(linha));
-    cfg_texto(b, x, y, linha, COR_TEXTO);
-    y += th + 4;
+    cfg_linha(b, x, &y, limite, linha, COR_TEXTO, th + 4);
 
     cfg_rotulo_valor(linha, sizeof(linha), "Última atualização: ",
                      cfg.sistema.ultima_atualizacao[0]
                          ? cfg.sistema.ultima_atualizacao : "nenhuma");
-    cfg_texto(b, x, y, linha, COR_TEXTO_FRACO);
-    y += th + 8;
+    cfg_linha(b, x, &y, limite, linha, COR_TEXTO_FRACO, th + 8);
 
     if (cfg.origem == CFG_ORIGEM_ISO) {
-        fer_retangulo(b, x, y, cfg.conteudo_largura, th + 16, COR_AMARELO_CLARO);
-        cfg_texto(b, x + 10, y + 8,
-                  "Atualizações disponíveis apenas no sistema", COR_AMARELO);
-        cfg_texto(b, x + 10, y + 8 + th + 2,
-                  "instalado no disco (esta ISO não é atualizada).", COR_AMARELO);
+        const char *aviso1 = "Atualizações disponíveis apenas no sistema";
+        const char *aviso2 = "instalado no disco (esta ISO não é atualizada).";
+        int texto_largura = cfg.conteudo_largura - 20;
+        int linhas1 = cfg_texto_linhas(aviso1, texto_largura);
+        int linhas2 = cfg_texto_linhas(aviso2, texto_largura);
+        int caixa_altura = 8 + linhas1 * (th + 2) + 2 +
+                           linhas2 * (th + 2) + 4;
+        int y_texto;
+        if (y + caixa_altura > limite) caixa_altura = limite - y;
+        if (caixa_altura > 0) {
+            fer_retangulo(b, x, y, cfg.conteudo_largura, caixa_altura,
+                          COR_AMARELO_CLARO);
+            y_texto = y + 8;
+            y_texto = cfg_texto_quebrado(b, x + 10, y_texto, aviso1,
+                                         COR_AMARELO, texto_largura,
+                                         y + caixa_altura - 4);
+            y_texto += 2;
+            cfg_texto_quebrado(b, x + 10, y_texto, aviso2, COR_AMARELO,
+                               texto_largura, y + caixa_altura - 4);
+        }
         return;
     }
 
-    cfg_texto(b, x, y, "Pacotes disponíveis (GitHub Releases):", COR_TEXTO);
+    if (y + th <= limite)
+        cfg_texto_limite(b, x, y, "Pacotes disponíveis (GitHub Releases):",
+                         COR_TEXTO, cfg.conteudo_largura);
+    y += th + 6;
+
+    /* a lista comeca logo abaixo do que o cabecalho realmente ocupou */
+    cfg.lista_y = y;
+    cfg_lista_recalcular();
 
     if (cfg.total_pacotes == 0) {
         const char *vazio = cfg.listou
             ? "Nenhum pacote de atualização encontrado."
             : "Nenhuma consulta feita ainda. Clique em Verificar.";
-        cfg_texto(b, x + 12, cfg.lista_y + 6, vazio, COR_TEXTO_FRACO);
-    } else {
+        if (cfg.lista_y + 6 + th <= limite)
+            cfg_texto_limite(b, x + 12, cfg.lista_y + 6, vazio,
+                             COR_TEXTO_FRACO, cfg.conteudo_largura - 12);
+    } else if (cfg.itens_visiveis > 0) {
         for (int i = 0; i < cfg.itens_visiveis; i++) {
             int indice = cfg.rolagem_pacotes + i;
             if (indice >= cfg.total_pacotes) break;
@@ -498,9 +738,13 @@ static void cfg_desenhar_atualizar(fer_buffer_t *b)
     }
 
     if (cfg.instalado) {
-        cfg_texto(b, x, cfg.botao_y - th - 10,
-                  "Atualização instalada. Reinicie para aplicar.",
-                  COR_VERDE);
+        int yi = cfg.botao_y - th - 10;
+        int fim_linhas = cfg.lista_y + cfg.itens_visiveis * cfg.linha_altura;
+        /* so abaixo das linhas desenhadas, para nao cobrir nenhuma */
+        if (yi >= fim_linhas && yi + th <= limite)
+            cfg_texto_limite(b, x, yi,
+                             "Atualização instalada. Reinicie para aplicar.",
+                             COR_VERDE, cfg.conteudo_largura);
     }
 }
 
@@ -508,33 +752,33 @@ static void cfg_desenhar_rede(fer_buffer_t *b)
 {
     int th = cfg_texto_altura();
     int x = cfg.conteudo_x;
+    int limite = cfg_limite_conteudo();
     char linha[192];
     char valor[64];
     int y = cfg_desenhar_cabecalho(b, "Rede",
                                   "Informações da conexão de rede.");
 
     if (!cfg.rede_ok) {
-        cfg_texto(b, x, y, "Rede indisponível.", COR_VERMELHO);
+        cfg_linha(b, x, &y, limite, "Rede indisponível.", COR_VERMELHO,
+                  th + 6);
         return;
     }
     if (!cfg.rede.presente) {
-        cfg_texto(b, x, y, "Nenhuma placa de rede e1000 encontrada.",
-                  COR_AMARELO);
+        cfg_linha(b, x, &y, limite, "Nenhuma placa de rede e1000 encontrada.",
+                  COR_AMARELO, th + 6);
         return;
     }
 
     cfg_mac_texto(cfg.rede.mac, valor, sizeof(valor));
     cfg_rotulo_valor(linha, sizeof(linha), "MAC: ", valor);
-    cfg_texto(b, x, y, linha, COR_TEXTO);
-    y += th + 6;
+    cfg_linha(b, x, &y, limite, linha, COR_TEXTO, th + 6);
 
     cfg_ip_texto(cfg.rede.ip, valor, sizeof(valor));
     cfg_rotulo_valor(linha, sizeof(linha), "IP: ", valor);
     cfg_ip_texto(cfg.rede.mascara, valor, sizeof(valor));
     texto_concatenar(linha, "    Máscara: ", sizeof(linha));
     texto_concatenar(linha, valor, sizeof(linha));
-    cfg_texto(b, x, y, linha, COR_TEXTO);
-    y += th + 6;
+    cfg_linha(b, x, &y, limite, linha, COR_TEXTO, th + 6);
 
     cfg_ip_texto(cfg.rede.gateway, valor, sizeof(valor));
     cfg_rotulo_valor(linha, sizeof(linha), "Gateway: ", valor);
@@ -542,10 +786,9 @@ static void cfg_desenhar_rede(fer_buffer_t *b)
     else texto_copiar(valor, "(nenhum)", sizeof(valor));
     texto_concatenar(linha, "    DNS: ", sizeof(linha));
     texto_concatenar(linha, valor, sizeof(linha));
-    cfg_texto(b, x, y, linha, COR_TEXTO);
-    y += th + 6;
+    cfg_linha(b, x, &y, limite, linha, COR_TEXTO, th + 6);
 
-    fer_retangulo(b, x, y, cfg.conteudo_largura, 1, COR_LINHA);
+    if (y < limite) fer_retangulo(b, x, y, cfg.conteudo_largura, 1, COR_LINHA);
     y += 10;
 
     cfg_numero_texto(cfg.rede.rx_pacotes, valor, sizeof(valor));
@@ -554,8 +797,7 @@ static void cfg_desenhar_rede(fer_buffer_t *b)
     texto_concatenar(linha, " pacotes (", sizeof(linha));
     texto_concatenar(linha, valor, sizeof(linha));
     texto_concatenar(linha, " bytes)", sizeof(linha));
-    cfg_texto(b, x, y, linha, COR_TEXTO);
-    y += th + 6;
+    cfg_linha(b, x, &y, limite, linha, COR_TEXTO, th + 6);
 
     cfg_numero_texto(cfg.rede.tx_pacotes, valor, sizeof(valor));
     cfg_rotulo_valor(linha, sizeof(linha), "TX: ", valor);
@@ -563,13 +805,11 @@ static void cfg_desenhar_rede(fer_buffer_t *b)
     texto_concatenar(linha, " pacotes (", sizeof(linha));
     texto_concatenar(linha, valor, sizeof(linha));
     texto_concatenar(linha, " bytes)", sizeof(linha));
-    cfg_texto(b, x, y, linha, COR_TEXTO);
-    y += th + 6;
+    cfg_linha(b, x, &y, limite, linha, COR_TEXTO, th + 6);
 
     cfg_numero_texto(cfg.rede.falhas_tx, valor, sizeof(valor));
     cfg_rotulo_valor(linha, sizeof(linha), "Falhas de TX: ", valor);
-    cfg_texto(b, x, y, linha, COR_TEXTO_FRACO);
-    y += th + 6;
+    cfg_linha(b, x, &y, limite, linha, COR_TEXTO_FRACO, th + 6);
 
     cfg_numero_texto(cfg.rede.arp, valor, sizeof(valor));
     cfg_rotulo_valor(linha, sizeof(linha), "ARP/ICMP/UDP/TCP: ", valor);
@@ -582,57 +822,56 @@ static void cfg_desenhar_rede(fer_buffer_t *b)
     cfg_numero_texto(cfg.rede.tcp, valor, sizeof(valor));
     texto_concatenar(linha, "/", sizeof(linha));
     texto_concatenar(linha, valor, sizeof(linha));
-    cfg_texto(b, x, y, linha, COR_TEXTO_FRACO);
+    cfg_linha(b, x, &y, limite, linha, COR_TEXTO_FRACO, th + 6);
 }
 
 static void cfg_desenhar_sobre(fer_buffer_t *b)
 {
     int th = cfg_texto_altura();
     int x = cfg.conteudo_x;
+    int limite = cfg_limite_conteudo();
     char linha[192];
     int y = cfg_desenhar_cabecalho(b, "Sobre",
                                   "Informações do sistema Mailos.");
 
-    cfg_texto(b, x, y, "Mailos Beta v0.1", COR_AZUL);
-    y += th + 6;
-    cfg_texto(b, x, y, "Sistema operacional x86 (32 bits)", COR_TEXTO);
-    y += th + 6;
-    cfg_texto(b, x, y, "Sistema de arquivos: Ultra", COR_TEXTO);
-    y += th + 6;
+    cfg_linha(b, x, &y, limite, "Mailos Beta v0.1", COR_AZUL, th + 6);
+    cfg_linha(b, x, &y, limite, "Sistema operacional x86 (32 bits)",
+              COR_TEXTO, th + 6);
+    cfg_linha(b, x, &y, limite, "Sistema de arquivos: Ultra", COR_TEXTO,
+              th + 6);
 
-    fer_retangulo(b, x, y, cfg.conteudo_largura, 1, COR_LINHA);
+    if (y < limite) fer_retangulo(b, x, y, cfg.conteudo_largura, 1, COR_LINHA);
     y += 12;
 
     cfg_rotulo_valor(linha, sizeof(linha), "Versão: ",
                      cfg.sistema.versao[0] ? cfg.sistema.versao : "desconhecida");
-    cfg_texto(b, x, y, linha, COR_TEXTO);
-    y += th + 6;
+    cfg_linha(b, x, &y, limite, linha, COR_TEXTO, th + 6);
 
     cfg_rotulo_valor(linha, sizeof(linha), "Construção: ",
                      cfg.sistema.construcao[0] ? cfg.sistema.construcao : "desconhecida");
-    cfg_texto(b, x, y, linha, COR_TEXTO);
-    y += th + 6;
+    cfg_linha(b, x, &y, limite, linha, COR_TEXTO, th + 6);
 
     cfg_rotulo_valor(linha, sizeof(linha), "Origem: ",
                      cfg.origem == CFG_ORIGEM_ISO ? "ISO (CD-ROM)"
                                                  : "disco instalado");
-    cfg_texto(b, x, y, linha, COR_TEXTO);
-    y += th + 6;
+    cfg_linha(b, x, &y, limite, linha, COR_TEXTO, th + 6);
 
     cfg_rotulo_valor(linha, sizeof(linha), "Última atualização: ",
                      cfg.sistema.ultima_atualizacao[0]
                          ? cfg.sistema.ultima_atualizacao : "nenhuma");
-    cfg_texto(b, x, y, linha, COR_TEXTO_FRACO);
+    cfg_linha(b, x, &y, limite, linha, COR_TEXTO_FRACO, th + 6);
 }
 
 static void cfg_desenhar_dialogo(fer_buffer_t *b)
 {
     int th = cfg_texto_altura();
-    int x = cfg.dlg_x + 22;
-    int y = cfg.dlg_y + 20;
-    int limite = cfg.dlg_largura - 44;
+    int x = cfg.dlg_x + 12;
+    int y = cfg.dlg_y + 8;
+    int limite = cfg.dlg_largura - 24;
+    int y_limite = cfg.dlg_confirmar_y - 6;   /* nao escreve sobre os botoes */
     int instalar = cfg.dialogo == CFG_DIALOGO_INSTALAR;
 
+    if (cfg.dlg_largura < 4 || cfg.dlg_altura < 4 || limite < 1) return;
     fer_retangulo(b, cfg.dlg_x + 6, cfg.dlg_y + 6, cfg.dlg_largura,
                   cfg.dlg_altura, COR_SOMBRA);
     fer_retangulo(b, cfg.dlg_x, cfg.dlg_y, cfg.dlg_largura,
@@ -640,26 +879,42 @@ static void cfg_desenhar_dialogo(fer_buffer_t *b)
     fer_retangulo(b, cfg.dlg_x + 1, cfg.dlg_y + 1, cfg.dlg_largura - 2,
                   cfg.dlg_altura - 2, COR_BRANCO);
 
-    cfg_texto(b, x, y, instalar ? "Instalar atualização" : "Reiniciar",
-              instalar ? COR_AZUL : COR_VERMELHO);
-    y += th + 8;
-    fer_retangulo(b, x, y, limite, 1, COR_LINHA);
-    y += 12;
+    if (y + th <= y_limite) {
+        cfg_texto_limite(b, x, y,
+                         instalar ? "Instalar atualização" : "Reiniciar",
+                         instalar ? COR_AZUL : COR_VERMELHO, limite);
+        y += th + 6;
+    }
+    if (y < y_limite) {
+        fer_retangulo(b, x, y, limite, 1, COR_LINHA);
+        y += 8;
+    }
 
     if (instalar) {
         if (cfg.pacote_selecionado >= 0 &&
-            cfg.pacote_selecionado < cfg.total_pacotes) {
+            cfg.pacote_selecionado < cfg.total_pacotes &&
+            y + th <= y_limite) {
             cfg_texto_limite(b, x, y, cfg.pacotes[cfg.pacote_selecionado].nome,
                              COR_TEXTO, limite);
-            y += th + 10;
+            y += th + 6;
         }
-        cfg_texto(b, x, y, "O sistema será atualizado com este", COR_TEXTO_FRACO);
-        y += th + 2;
-        cfg_texto(b, x, y, "pacote e precisará ser reiniciado.", COR_TEXTO_FRACO);
+        if (y + th <= y_limite) {
+            cfg_texto_limite(b, x, y, "O sistema será atualizado com este",
+                             COR_TEXTO_FRACO, limite);
+            y += th + 2;
+        }
+        if (y + th <= y_limite)
+            cfg_texto_limite(b, x, y, "pacote e precisará ser reiniciado.",
+                             COR_TEXTO_FRACO, limite);
     } else {
-        cfg_texto(b, x, y, "Reiniciar agora para aplicar a", COR_TEXTO_FRACO);
-        y += th + 2;
-        cfg_texto(b, x, y, "atualização instalada?", COR_TEXTO_FRACO);
+        if (y + th <= y_limite) {
+            cfg_texto_limite(b, x, y, "Reiniciar agora para aplicar a",
+                             COR_TEXTO_FRACO, limite);
+            y += th + 2;
+        }
+        if (y + th <= y_limite)
+            cfg_texto_limite(b, x, y, "atualização instalada?",
+                             COR_TEXTO_FRACO, limite);
     }
 
     cfg_desenhar_botao(b, cfg.dlg_cancelar_x, cfg.dlg_cancelar_y,
@@ -673,19 +928,23 @@ static void cfg_desenhar_dialogo(fer_buffer_t *b)
 
 static void cfg_desenhar_rodape(fer_buffer_t *b)
 {
-    int y = cfg.altura - cfg.rodape_altura;
-    int y_texto = y + (cfg.rodape_altura - cfg_texto_altura()) / 2;
+    int y;
+
+    if (cfg.rodape_altura <= 0) return;
+    y = cfg.altura - cfg.rodape_altura;
 
     fer_retangulo(b, 0, y, cfg.largura, cfg.rodape_altura, COR_BARRA);
     fer_retangulo(b, 0, y, cfg.largura, 1, COR_BARRA_BORDA);
 
     if (cfg.mensagem[0])
-        cfg_texto_limite(b, 16, y_texto, cfg.mensagem,
-                         cfg.mensagem_erro ? COR_VERMELHO : COR_VERDE,
-                         cfg.largura - 32);
+        cfg_texto_quebrado(b, 16, y + 2, cfg.mensagem,
+                           cfg.mensagem_erro ? COR_VERMELHO : COR_VERDE,
+                           cfg.largura - 32, y + cfg.rodape_altura);
     else
-        cfg_texto(b, 16, y_texto, "Use o mouse para navegar pelas seções.",
-                  COR_TEXTO_FRACO);
+        cfg_texto_quebrado(b, 16, y + 2,
+                           "Use o mouse para navegar pelas seções.",
+                           COR_TEXTO_FRACO, cfg.largura - 32,
+                           y + cfg.rodape_altura);
 }
 
 /* Desenha tudo na area interna e pede a recomposicao ao servidor grafico.

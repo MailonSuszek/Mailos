@@ -9,12 +9,14 @@
 #include "grafico_protocolo.h"
 #include "janela.jan"
 #include "texto.str"
+#include "pedido_apps.h"
 
 arq_estado_t arq;
 
 static void arq_garantir_visivel(void)
 {
     if (arq.selecionado < 0) return;
+    if (arq.itens_visiveis < 1) { arq.rolagem = 0; return; }
     if (arq.selecionado < arq.rolagem) arq.rolagem = arq.selecionado;
     if (arq.selecionado >= arq.rolagem + arq.itens_visiveis)
         arq.rolagem = arq.selecionado - arq.itens_visiveis + 1;
@@ -24,6 +26,7 @@ static void arq_garantir_visivel(void)
 static void arq_mover_selecao(int passo)
 {
     if (arq.total_entradas == 0) return;
+    arq.aviso[0] = 0;
     if (arq.selecionado < 0) arq.selecionado = 0;
     else arq.selecionado += passo;
     if (arq.selecionado < 0) arq.selecionado = 0;
@@ -42,13 +45,126 @@ static void arq_abrir_selecionado(void)
     arq_navegar(novo, 1);
 }
 
-static void arq_clique(int x, int y)
-{
-    int tamanho = arq.barra_altura - 12;
+/* ------------------------------------------------------------------------- */
+/* Exclusao: somente pacotes de atualizacao (.auto) no disco                 */
+/* ------------------------------------------------------------------------- */
 
+static int arq_dentro(int x, int y, int bx, int by, int bl, int ba)
+{
+    return x >= bx && x < bx + bl && y >= by && y < by + ba;
+}
+
+static int arq_nome_eh_pacote(const char *nome)
+{
+    int n = texto_comprimento(nome);
+    if (n < 6) return 0;
+    return texto_igual(nome + n - 5, ".auto");
+}
+
+/* Regra atual: apenas arquivos .auto dentro de /atualização no disco.
+ * Pela ISO (raiz /iso) nada e excluivel: o CD e somente leitura. */
+int arq_pode_excluir(int indice)
+{
+    if (indice < 0 || indice >= arq.total_entradas) return 0;
+    if (arq.entradas[indice].tipo == MAILOS_TIPO_DIRETORIO) return 0;
+    if (!texto_igual(arq.raiz, "/")) return 0;
+    if (!texto_igual(arq.caminho, "/atualização") &&
+        !texto_comeca_com(arq.caminho, "/atualização/")) return 0;
+    return arq_nome_eh_pacote(arq.entradas[indice].nome);
+}
+
+static void arq_abrir_dialogo_exclusao(void)
+{
+    if (!arq_pode_excluir(arq.selecionado)) {
+        if (arq.selecionado >= 0 && arq.selecionado < arq.total_entradas) {
+            texto_copiar(arq.aviso,
+                         "Somente pacotes de atualizacao no disco podem ser excluidos.",
+                         sizeof(arq.aviso));
+            arq.aviso_erro = 1;
+            arq.precisa_redesenhar = 1;
+        }
+        return;
+    }
+    arq.aviso[0] = 0;
+    arq.dialogo_exclusao = 1;
+    arq.dialogo_hover = 0;
+    arq.precisa_redesenhar = 1;
+}
+
+static void arq_excluir_confirmado(void)
+{
+    char caminho[ARQ_CAMINHO_MAXIMO];
+    int resultado;
+
+    arq.dialogo_exclusao = 0;
+    arq.dialogo_hover = 0;
+    if (!arq_pode_excluir(arq.selecionado)) {
+        arq.precisa_redesenhar = 1;
+        return;
+    }
+    arq_juntar_caminho(arq.caminho, arq.entradas[arq.selecionado].nome,
+                       caminho, sizeof(caminho));
+    resultado = (int)arq_syscall(SYS_REMOVER_ARQUIVO, (u32)caminho, 0, 0);
+    if (resultado > 0) {
+        arq_listar();
+        texto_copiar(arq.aviso, "Pacote excluido do disco.",
+                     sizeof(arq.aviso));
+        arq.aviso_erro = 0;
+    } else {
+        texto_copiar(arq.aviso, "Nao foi possivel excluir o pacote.",
+                     sizeof(arq.aviso));
+        arq.aviso_erro = 1;
+    }
+    arq.precisa_redesenhar = 1;
+}
+
+/* extensao .img (aceita maiusculas/minusculas) */
+static int arq_nome_eh_imagem(const char *nome)
+{
+    int n = texto_comprimento(nome);
+    const char *ext;
+    if (n < 5) return 0;
+    ext = nome + n - 4;
+    return ext[0] == '.' &&
+           (ext[1] == 'i' || ext[1] == 'I') &&
+           (ext[2] == 'm' || ext[2] == 'M') &&
+           (ext[3] == 'g' || ext[3] == 'G');
+}
+
+/* Pede ao shell para abrir o arquivo .img no visualizador de fotos. */
+static void arq_pedir_foto(const char *nome)
+{
+    arq_juntar_caminho(arq.caminho, nome, pedido_apps.caminho,
+                       PEDIDO_CAMINHO_MAX);
+    pedido_apps.abrir_foto = 1;
+}
+
+static void arq_clique(int x, int y, unsigned int ticks)
+{
+    int tamanho;
+    int y_botoes;
+
+    /* dialogo de confirmacao de exclusao */
+    if (arq.dialogo_exclusao) {
+        if (arq_dentro(x, y, arq.dlg_cancelar_x, arq.dlg_cancelar_y,
+                       arq.dlg_cancelar_largura, arq.dlg_cancelar_altura)) {
+            arq.dialogo_exclusao = 0;
+            arq.dialogo_hover = 0;
+            arq.precisa_redesenhar = 1;
+        } else if (arq_dentro(x, y, arq.dlg_excluir_x, arq.dlg_excluir_y,
+                              arq.dlg_excluir_largura,
+                              arq.dlg_excluir_altura)) {
+            arq_excluir_confirmado();
+        }
+        return;
+    }
+
+    tamanho = arq_tamanho_botao_barra();
+    y_botoes = (arq.barra_altura - tamanho) / 2;
+    if (y_botoes < 0) y_botoes = 0;
     /* barra de ferramentas: voltar, avancar, subir */
     if (y < arq.barra_altura) {
-        if (y >= 6 && y < 6 + tamanho) {
+        if (y >= y_botoes && y < y_botoes + tamanho) {
             if (x >= 8 && x < 8 + tamanho) { arq_voltar(); return; }
             if (x >= 8 + tamanho + 6 && x < 8 + 2 * tamanho + 6) { arq_avancar(); return; }
             if (x >= 8 + 2 * (tamanho + 6) && x < 8 + 3 * tamanho + 12) { arq_subir(); return; }
@@ -56,11 +172,19 @@ static void arq_clique(int x, int y)
         return;
     }
 
-    /* rodape */
-    if (y >= arq.altura - arq.rodape_altura) return;
+    /* rodape: botao Excluir (quando o item selecionado permite) */
+    if (y >= arq.altura - arq.rodape_altura) {
+        if (arq.botao_excluir_largura > 0 &&
+            arq_dentro(x, y, arq.botao_excluir_x, arq.botao_excluir_y,
+                       arq.botao_excluir_largura,
+                       arq.botao_excluir_altura))
+            arq_abrir_dialogo_exclusao();
+        return;
+    }
 
     /* barra de rolagem: clicar acima/abaixo do polegar pagina */
-    if (x >= arq.largura - 14 && arq.total_entradas > arq.itens_visiveis) {
+    if (x >= arq.largura - 14 && arq.itens_visiveis > 0 &&
+        arq.total_entradas > arq.itens_visiveis) {
         int posicao = arq_thumb_y();
         int altura = arq_thumb_altura();
         if (y < posicao) arq.rolagem -= arq.itens_visiveis;
@@ -73,6 +197,7 @@ static void arq_clique(int x, int y)
     }
 
     /* lista: pasta entra, arquivo seleciona (ainda nao abre arquivos) */
+    if (y >= arq.topo_lista + arq.altura_lista || arq.itens_visiveis < 1) return;
     {
         int linha = (y - arq.topo_lista) / arq.linha_altura;
         int indice = arq.rolagem + linha;
@@ -83,7 +208,15 @@ static void arq_clique(int x, int y)
                                sizeof(novo));
             arq_navegar(novo, 1);
         } else {
+            /* duplo clique num .img abre o visualizador de fotos */
+            int duplo = arq.ultimo_clique_indice == indice &&
+                        ticks - arq.ultimo_clique_ticks <= 60u;
+            arq.ultimo_clique_indice = indice;
+            arq.ultimo_clique_ticks = ticks;
             arq.selecionado = indice;
+            arq.aviso[0] = 0;
+            if (duplo && arq_nome_eh_imagem(arq.entradas[indice].nome))
+                arq_pedir_foto(arq.entradas[indice].nome);
             arq.precisa_redesenhar = 1;
         }
     }
@@ -134,6 +267,17 @@ static void arq_descartar_eventos(int janela)
 /* Retorno: 1 = sair do aplicativo. */
 static int arq_tecla(const grafico_evento_t *evento)
 {
+    /* com o dialogo aberto, Enter confirma e Esc cancela (Esc nao sai) */
+    if (arq.dialogo_exclusao) {
+        if (evento->codigo == 0x1C) {                  /* Enter */
+            arq_excluir_confirmado();
+        } else if (evento->codigo == 0x01) {           /* Esc */
+            arq.dialogo_exclusao = 0;
+            arq.dialogo_hover = 0;
+            arq.precisa_redesenhar = 1;
+        }
+        return 0;
+    }
     if (evento->codigo == 0x01) return 1;              /* Esc */
     if (evento->codigo == EVENTO_CODIGO_ESQ) { arq_voltar(); return 0; }
     if (evento->codigo == EVENTO_CODIGO_DIR) { arq_avancar(); return 0; }
@@ -153,13 +297,35 @@ static int arq_tecla(const grafico_evento_t *evento)
         arq_abrir_selecionado();
         return 0;
     }
+    if (evento->codigo == EVENTO_CODIGO_DEL) {         /* Delete */
+        arq_abrir_dialogo_exclusao();
+        return 0;
+    }
     return 0;
 }
 
 static void arq_atualizar_hover(int x, int y)
 {
     int novo = -1;
-    if (y >= arq.topo_lista && y < arq.topo_lista + arq.altura_lista) {
+
+    if (arq.dialogo_exclusao) {
+        int dialogo = 0;
+        if (arq_dentro(x, y, arq.dlg_cancelar_x, arq.dlg_cancelar_y,
+                       arq.dlg_cancelar_largura, arq.dlg_cancelar_altura))
+            dialogo = 1;
+        else if (arq_dentro(x, y, arq.dlg_excluir_x, arq.dlg_excluir_y,
+                            arq.dlg_excluir_largura,
+                            arq.dlg_excluir_altura))
+            dialogo = 2;
+        if (dialogo != arq.dialogo_hover) {
+            arq.dialogo_hover = dialogo;
+            arq.precisa_redesenhar = 1;
+        }
+        return;
+    }
+
+    if (arq.itens_visiveis > 0 &&
+        y >= arq.topo_lista && y < arq.topo_lista + arq.altura_lista) {
         int linha = (y - arq.topo_lista) / arq.linha_altura;
         int indice = arq.rolagem + linha;
         if (indice >= 0 && indice < arq.total_entradas) novo = indice;
@@ -270,17 +436,19 @@ static void arq_passo(int id)
             if (!arq.botao_pressionado) arq_atualizar_hover(evento->x, evento->y);
         } else if (evento->tipo == GRAF_EVENTO_BOTAO_BAIXO) {
             arq.botao_pressionado = 1;
-            arq_clique(evento->x, evento->y);
+            arq_clique(evento->x, evento->y, evento->ticks);
         } else if (evento->tipo == GRAF_EVENTO_BOTAO_CIMA) {
             arq.botao_pressionado = 0;
         } else if (evento->tipo == GRAF_EVENTO_RODA) {
             /* roda do mouse: rola a lista (codigo = notches, + = para baixo) */
             int maximo = arq.total_entradas - arq.itens_visiveis;
             if (maximo < 0) maximo = 0;
-            arq.rolagem += evento->codigo * 3;
-            if (arq.rolagem < 0) arq.rolagem = 0;
-            if (arq.rolagem > maximo) arq.rolagem = maximo;
-            arq.precisa_redesenhar = 1;
+            if (arq.itens_visiveis > 0) {
+                arq.rolagem += evento->codigo * 3;
+                if (arq.rolagem < 0) arq.rolagem = 0;
+                if (arq.rolagem > maximo) arq.rolagem = maximo;
+                arq.precisa_redesenhar = 1;
+            }
         } else if (evento->tipo == GRAF_EVENTO_TECLA) {
             sair = arq_tecla(evento);
         }

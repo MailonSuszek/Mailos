@@ -1,4 +1,4 @@
-# Mailos Beta v0.1 — Construção 0.20.2026
+# Mailos Beta v0.1 — Construção 0.21.2026
 
 Sistema operacional escrito do zero para **x86 de 32 bits**:
 bootloader próprio, kernel monolítico, sistema de arquivos **UltraFS**, pilha
@@ -28,7 +28,12 @@ TCP/IP, interface gráfica e shell interativo.
   continua funcionando com janelas abertas (até duas do Gerenciador).
 - **Gerenciador de Arquivos** (`arquivos.sapp`): janela com navegação por
   pastas, ícones por tipo de arquivo e barra de status. Pela ISO mostra o CD
-  (`/iso`); pelo disco mostra o UltraFS.
+  (`/iso`); pelo disco mostra o UltraFS. No disco, permite excluir pacotes de
+  atualização (`.auto`) de `/atualização`, com confirmação (tecla `Del` ou
+  botão `Excluir`). Duplo clique num arquivo `.img` abre o visualizador.
+- **Fotos** (`fotos.sapp`): visualizador de imagens MIMG (`.img`) em janela,
+  somente leitura, com a imagem escalada para caber; aceita até duas janelas
+  abertas ao mesmo tempo.
 - **Ultra** (`ultra.sapp`): gerenciador de discos em janela, com confirmação
   antes das operações - lista os discos, formata o selecionado e instala o
   Mailos. Pela ISO oferece as três funções; no sistema instalado no disco,
@@ -55,7 +60,7 @@ O shell inicia sozinho, com o prompt fixo `Mailos:/>`. Digite `ajuda`:
 |---|---|
 | `ultra` | abre o Ultra, o gerenciador de discos em janela gráfica: lista os discos, formata o selecionado e instala o sistema (formatar/instalar só pela ISO; no sistema instalado é só leitura) |
 | `arquivos` | abre uma janela do Gerenciador de Arquivos (o shell continua funcionando; dá para abrir duas janelas; a roda do mouse rola a lista) |
-| `configuracoes` | abre a janela de Configurações: atualizar o sistema (só no sistema do disco), ver a rede e ver as informações do sistema |
+| `config` | abre a janela de Configurações: atualizar o sistema (só no sistema do disco), ver a rede e ver as informações do sistema |
 | `ajuda` | mostra os comandos |
 
 ---

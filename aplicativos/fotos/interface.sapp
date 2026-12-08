@@ -1,0 +1,303 @@
+/* Mailos Beta v0.1 - Fotos: interface
+ *
+ * Fonte e texto da area interna da janela, metricas do layout e desenho:
+ * a imagem MIMG e escalada para caber e centralizada; o rodape mostra o
+ * nome do arquivo e as dimensoes. Somente leitura.
+ */
+#include "fotos.h"
+#include "janela.jan"
+#include "fonte5x7.h"
+#include "texto.str"
+
+#define COR_FUNDO        FER_RGB(38, 42, 50)
+#define COR_BARRA        FER_RGB(238, 242, 248)
+#define COR_BARRA_BORDA  FER_RGB(212, 221, 233)
+#define COR_TEXTO        FER_RGB(43, 58, 85)
+#define COR_TEXTO_FRACO  FER_RGB(122, 136, 158)
+#define COR_ERRO         FER_RGB(190, 55, 55)
+#define COR_AVISO        FER_RGB(230, 230, 235)
+
+static unsigned char fotos_fonte_arquivo[FOTOS_FONTE_TAMANHO];
+fotos_fonte_t fotos_fonte;
+
+/* Carrega /usr/mailos-12x24.fnt (disco/ISO), /fontes/mailos-12x24.fnt
+ * (disco instalado) ou /iso/usr/mailos-12x24.fnt (boot pelo CD).
+ * Sem a fonte do sistema, usa a 5x7 em escala 2. */
+void fotos_fonte_carregar(void)
+{
+    static const char *const caminhos[] = {
+        "/usr/mailos-12x24.fnt",
+        "/fontes/mailos-12x24.fnt",
+        "/iso/usr/mailos-12x24.fnt",
+    };
+    fotos_fonte.dados = 0;
+    fotos_fonte.largura = 5;
+    fotos_fonte.altura = 7;
+    fotos_fonte.escala = 2;
+    for (u32 i = 0; i < sizeof(caminhos) / sizeof(caminhos[0]); i++) {
+        int fd = fotos_syscall(SYS_ABRIR, (u32)caminhos[i], 1, 0);
+        int total = 0;
+        if (fd < 0) continue;
+        while (total < FOTOS_FONTE_TAMANHO) {
+            int lido = fotos_syscall(SYS_LER_ARQUIVO, (u32)fd,
+                                    (u32)(fotos_fonte_arquivo + total),
+                                    (u32)(FOTOS_FONTE_TAMANHO - total));
+            if (lido <= 0) break;
+            total += lido;
+        }
+        fotos_syscall(SYS_FECHAR, (u32)fd, 0, 0);
+        if (total == FOTOS_FONTE_TAMANHO) {
+            fotos_fonte.dados = fotos_fonte_arquivo;
+            fotos_fonte.largura = 12;
+            fotos_fonte.altura = 24;
+            fotos_fonte.escala = 1;
+            return;
+        }
+    }
+}
+
+int fotos_texto_altura(void) { return fotos_fonte.altura * fotos_fonte.escala; }
+int fotos_texto_avanco(void) { return (fotos_fonte.largura + 1) * fotos_fonte.escala; }
+
+/* Decodifica um caractere UTF-8 e avanca o ponteiro. */
+static u32 fotos_utf8_cp(const char **texto)
+{
+    const unsigned char *t = (const unsigned char *)*texto;
+    unsigned char b = t[0];
+    u32 cp;
+    int extra;
+    if (b < 0x80) { cp = b; extra = 0; }
+    else if ((b & 0xE0) == 0xC0) { cp = b & 0x1F; extra = 1; }
+    else if ((b & 0xF0) == 0xE0) { cp = b & 0x0F; extra = 2; }
+    else if ((b & 0xF8) == 0xF0) { cp = b & 0x07; extra = 3; }
+    else { *texto += 1; return '?'; }
+    for (int i = 1; i <= extra; i++) {
+        if ((t[i] & 0xC0) != 0x80) { *texto += 1; return '?'; }
+        cp = (cp << 6) | (t[i] & 0x3F);
+    }
+    *texto += 1 + extra;
+    return cp;
+}
+
+/* Codigo Unicode -> glifo da fonte (a fonte so tem ASCII de verdade). */
+static u32 fotos_glifo(u32 cp)
+{
+    switch (cp) {
+        case 0xC1: case 0xC0: case 0xC2: case 0xC3: return 'A';
+        case 0xC7: return 'C';
+        case 0xC9: case 0xCA: return 'E';
+        case 0xCD: return 'I';
+        case 0xD3: case 0xD4: case 0xD5: return 'O';
+        case 0xDA: case 0xDC: return 'U';
+        case 0xE1: case 0xE0: case 0xE2: case 0xE3: return 'a';
+        case 0xE7: return 'c';
+        case 0xE9: case 0xEA: return 'e';
+        case 0xED: return 'i';
+        case 0xF3: case 0xF4: case 0xF5: return 'o';
+        case 0xFA: case 0xFC: return 'u';
+        case 0xA0: return ' ';
+        case 0xBA: return 'o';
+        case 0xAA: return 'a';
+        default: break;
+    }
+    return cp < 128 ? cp : '?';
+}
+
+/* Quantidade de caracteres (codigos), nao de bytes. */
+static int fotos_texto_caracteres(const char *texto)
+{
+    int n = 0;
+    if (!texto) return 0;
+    while (*texto) { fotos_utf8_cp(&texto); n++; }
+    return n;
+}
+
+int fotos_texto_largura(const char *texto)
+{
+    return fotos_texto_caracteres(texto) * fotos_texto_avanco();
+}
+
+/* Desenha um texto no buffer (pixels acesos do glifo; fundo preservado). */
+void fotos_texto(fer_buffer_t *b, int x, int y, const char *texto, u32 cor)
+{
+    int cursor = x;
+    if (!texto) return;
+    while (*texto) {
+        unsigned int c = (unsigned int)fotos_glifo(fotos_utf8_cp(&texto));
+        if (fotos_fonte.dados) {
+            const unsigned char *glifo =
+                fotos_fonte.dados + (u32)c * fotos_fonte.altura * 2;
+            for (int linha = 0; linha < fotos_fonte.altura; linha++) {
+                unsigned int bits =
+                    ((unsigned int)glifo[linha * 2] << 8) | glifo[linha * 2 + 1];
+                for (int coluna = 0; coluna < fotos_fonte.largura; coluna++)
+                    if (bits & (0x8000u >> coluna))
+                        fer_ponto(b, cursor + coluna, y + linha, cor);
+            }
+        } else {
+            const unsigned char *linhas = fonte5x7_glifo((char)c);
+            if (linhas) {
+                for (int linha = 0; linha < 7; linha++)
+                    for (int coluna = 0; coluna < 5; coluna++)
+                        if (linhas[linha] & (0x10 >> coluna))
+                            fer_ponto(b, cursor + coluna * fotos_fonte.escala,
+                                      y + linha * fotos_fonte.escala, cor);
+            }
+        }
+        cursor += fotos_texto_avanco();
+    }
+}
+
+/* Texto cortado no espaco maximo, terminando com "..." se nao couber. */
+void fotos_texto_limite(fer_buffer_t *b, int x, int y, const char *texto,
+                        u32 cor, int maximo)
+{
+    int avanco = fotos_texto_avanco();
+    char parte[80];
+    int n = 0;
+    int cabe;
+    if (maximo < avanco || !texto) return;
+    cabe = maximo / avanco;
+    if (cabe > (int)sizeof(parte) - 4) cabe = (int)sizeof(parte) - 4;
+    int truncar = fotos_texto_caracteres(texto) > cabe;
+    int alvo = truncar ? cabe - 3 : cabe;
+    const char *t = texto;
+    for (int i = 0; i < alvo && *t; i++) {
+        const char *ini = t;
+        fotos_utf8_cp(&t);
+        int tam = (int)(t - ini);
+        if (n + tam >= (int)sizeof(parte) - 3) break;
+        for (int k = 0; k < tam; k++) parte[n + k] = ini[k];
+        n += tam;
+    }
+    if (truncar) { parte[n++] = '.'; parte[n++] = '.'; parte[n++] = '.'; }
+    parte[n] = 0;
+    fotos_texto(b, x, y, parte, cor);
+}
+
+void fotos_metricas(void)
+{
+    int th = fotos_texto_altura();
+    fotos.rodape_altura = th + 8;
+    if (fotos.altura < 3 * th + 20) fotos.rodape_altura = 0;
+}
+
+/* Texto centralizado; se nao couber, comeca em 8 e e cortado. */
+static void fotos_texto_centro(fer_buffer_t *b, int y, const char *texto,
+                               u32 cor)
+{
+    int largura = fotos_texto_largura(texto);
+    int x = (fotos.largura - largura) / 2;
+    if (y < 0) y = 0;
+    if (x < 8) {
+        fotos_texto_limite(b, 8, y, texto, cor, fotos.largura - 16);
+        return;
+    }
+    fotos_texto(b, x, y, texto, cor);
+}
+
+/* Desenha a imagem escalada para caber na area acima do rodape. */
+static void fotos_desenhar_imagem(fer_buffer_t *b)
+{
+    int area_altura = fotos.altura - fotos.rodape_altura;
+    int iw = fotos.imagem_largura;
+    int ih = fotos.imagem_altura;
+    int w, h, ox, oy;
+    const u8 *base;
+
+    if (area_altura < 1) return;
+    if (!fotos.imagem_ok || !fotos.dados || iw < 1 || ih < 1) {
+        const char *msg = fotos.mensagem[0] ? fotos.mensagem
+                                            : "Nenhuma imagem.";
+        fotos_texto_centro(b, area_altura / 2 - fotos_texto_altura() / 2,
+                           msg, COR_AVISO);
+        return;
+    }
+
+    /* ajusta mantendo a proporcao (sem estourar 32 bits: 65535 * 768 cabe) */
+    w = iw;
+    h = ih;
+    if (w > fotos.largura || h > area_altura) {
+        if (w * area_altura > h * fotos.largura) {
+            h = h * fotos.largura / w;
+            w = fotos.largura;
+        } else {
+            w = w * area_altura / h;
+            h = area_altura;
+        }
+    }
+    if (w < 1) w = 1;
+    if (h < 1) h = 1;
+    ox = (fotos.largura - w) / 2;
+    oy = (area_altura - h) / 2;
+
+    base = fotos.dados + sizeof(cabecalho_mimg_t);
+    for (int dy = 0; dy < h; dy++) {
+        int sy = dy * ih / h;
+        const u8 *linha = base + (u32)sy * (u32)fotos.imagem_passo;
+        for (int dx = 0; dx < w; dx++) {
+            int sx = dx * iw / w;
+            const u8 *p = linha + sx * 4;
+            fer_ponto(b, ox + dx, oy + dy,
+                      (u32)p[0] | ((u32)p[1] << 8) | ((u32)p[2] << 16));
+        }
+    }
+}
+
+static void fotos_desenhar_rodape(fer_buffer_t *b)
+{
+    int y;
+    int y_texto;
+    int direita;
+    char dimensoes[32];
+    char numero[16];
+
+    if (fotos.rodape_altura <= 0) return;
+    y = fotos.altura - fotos.rodape_altura;
+    y_texto = y + (fotos.rodape_altura - fotos_texto_altura()) / 2;
+    if (y_texto < y) y_texto = y;
+    direita = fotos.largura - 10;
+
+    fer_retangulo(b, 0, y, fotos.largura, fotos.rodape_altura, COR_BARRA);
+    fer_retangulo(b, 0, y, fotos.largura, 1, COR_BARRA_BORDA);
+
+    if (fotos.imagem_ok) {
+        numero_para_texto((u32)fotos.imagem_largura, numero, sizeof(numero));
+        texto_copiar(dimensoes, numero, sizeof(dimensoes));
+        texto_concatenar(dimensoes, "x", sizeof(dimensoes));
+        numero_para_texto((u32)fotos.imagem_altura, numero, sizeof(numero));
+        texto_concatenar(dimensoes, numero, sizeof(dimensoes));
+        if (fotos_texto_largura(dimensoes) + 20 < fotos.largura) {
+            fotos_texto(b, direita - fotos_texto_largura(dimensoes), y_texto,
+                        dimensoes, COR_TEXTO_FRACO);
+            direita -= fotos_texto_largura(dimensoes) + 12;
+        }
+    }
+    if (fotos.mensagem[0] && !fotos.imagem_ok)
+        fotos_texto_limite(b, 10, y_texto, fotos.mensagem, COR_ERRO,
+                           direita - 10);
+    else
+        fotos_texto_limite(b, 10, y_texto, fotos.nome, COR_TEXTO,
+                           direita - 10);
+}
+
+/* Desenha tudo na area interna e pede a recomposicao ao servidor grafico.
+ * Retorno: 0 ok; -1 janela fechada. */
+int fotos_desenhar(void)
+{
+    janela_superficie_t superficie;
+    fer_buffer_t buffer;
+
+    if (!janela_ativa(fotos.janela)) return -1;
+    if (janela_superficie(fotos.janela, &superficie) != 0) return -1;
+    fotos.largura = superficie.largura;
+    fotos.altura = superficie.altura;
+    if (janela_buffer(fotos.janela, &buffer) != 0) return -1;
+
+    fotos_metricas();
+    fer_limpar(&buffer, COR_FUNDO);
+    fotos_desenhar_imagem(&buffer);
+    fotos_desenhar_rodape(&buffer);
+    janela_atualizar(fotos.janela, 0, 0, fotos.largura, fotos.altura);
+    return 0;
+}

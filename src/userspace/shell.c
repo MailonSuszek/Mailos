@@ -8,7 +8,7 @@
  *                           apenas lista os discos (somente leitura)
  *   arquivos                abre o Gerenciador de Arquivos (janela grafica;
  *                           navega pelas pastas com o mouse ou as setas)
- *   configuracoes           abre as Configuracoes (janela grafica: atualizar,
+ *   config                  abre as Configuracoes (janela grafica: atualizar,
  *                           rede e sobre; atualizar so no sistema do disco)
  *   ajuda                   mostra estes comandos
  */
@@ -16,6 +16,7 @@
 #include "mailos_abi.h"
 #include "mailos_syscall.h"
 #include "grafico_protocolo.h"
+#include "pedido_apps.h"
 
 typedef unsigned int u32;
 typedef unsigned char u8;
@@ -47,7 +48,38 @@ extern int  ultra_abertos(void);
 extern int  cfg_iniciar(void);
 extern void cfg_bombear(void);
 extern int  cfg_abertos(void);
-static int app_carregado;
+extern int  fotos_iniciar(const char *caminho);
+extern void fotos_bombear(void);
+extern int  fotos_abertos(void);
+static int app_arquivos_carregado;
+static int app_ultra_carregado;
+static int app_config_carregado;
+static int app_fotos_carregado;
+
+/* Aplicativos de sistema: cada um e um .sapp SEPARADO, carregado na sua
+ * propria area reservada da imagem (ver src/userspace/shell.ld). O shell
+ * carrega o binario do meio de boot na primeira abertura daquele app e chama
+ * a entrada pedida. Os apps rodam em passos cooperativos (bombear) enquanto
+ * o shell continua funcionando. O shell.usr nao leva as secoes .app_*.
+ * Os executaveis (/sapp/arquivos.sapp, /sapp/ultra.sapp,
+ * /sapp/configuracoes.sapp e /sapp/fotos.sapp) sao extraidos das secoes
+ * .app_arquivos, .app_ultra, .app_config e .app_fotos: cada arquivo tem so o
+ * seu aplicativo. */
+#define APP_ARQUIVOS_ENDERECO 0x40F00000u
+#define APP_ULTRA_ENDERECO    0x40F40000u
+#define APP_CONFIG_ENDERECO   0x40F80000u
+#define APP_FOTOS_ENDERECO    0x40FC0000u
+
+/* origem do boot (1 = ISO), guardada para os pedidos atendidos na ociosidade */
+static int shell_origem_iso;
+
+/* definida mais abaixo (carrega um .sapp na sua area quando preciso) */
+static int garantir_app(int origem_iso, const char *nome, u32 endereco,
+                        int *carregado);
+
+/* Pedidos de outros apps (ex.: Gerenciador de Arquivos abrindo uma foto).
+ * Fica na area do shell, sempre residente. */
+pedido_apps_t pedido_apps;
 
 /* Estado compartilhado com o servidor grafico: os dois processos rodam na
  * mesma imagem mapeada. O shell pede (grafico_pedido) para esconder ou
@@ -141,12 +173,30 @@ static int ler_linha(char *buf, int max, const char *prompt)
     for (;;) {
         int c = syscall(SYS_LER_TECLA, 0, 0, 0);
         if (c < 0) {                        /* nada na fila: cede a CPU */
-            if (app_carregado) {            /* mantem as janelas dos apps vivas */
+            /* pedido de outro app (ex.: duplo clique numa foto): carrega o
+             * .sapp necessario e abre */
+            if (pedido_apps.abrir_foto) {
+                pedido_apps.abrir_foto = 0;
+                if (garantir_app(shell_origem_iso, "fotos.sapp",
+                                 APP_FOTOS_ENDERECO, &app_fotos_carregado))
+                    fotos_iniciar(pedido_apps.caminho);
+            }
+            /* mantem as janelas dos apps vivas, cada um na sua area */
+            if (app_arquivos_carregado) {
                 arquivos_bombear();
+                if (!arquivos_abertos()) app_arquivos_carregado = 0;
+            }
+            if (app_ultra_carregado) {
                 ultra_bombear();
+                if (!ultra_abertos()) app_ultra_carregado = 0;
+            }
+            if (app_config_carregado) {
                 cfg_bombear();
-                if (!arquivos_abertos() && !ultra_abertos() && !cfg_abertos())
-                    app_carregado = 0;
+                if (!cfg_abertos()) app_config_carregado = 0;
+            }
+            if (app_fotos_carregado) {
+                fotos_bombear();
+                if (!fotos_abertos()) app_fotos_carregado = 0;
             }
             syscall(SYS_CEDER, 0, 0, 0);
             continue;
@@ -167,16 +217,7 @@ static int ler_linha(char *buf, int max, const char *prompt)
     }
 }
 
-/* Aplicativos de sistema: cada um e um .sapp carregado na area reservada da
- * imagem (0x40F00000; ver src/userspace/shell.ld). O shell carrega o binario
- * do meio de boot na primeira abertura e chama a entrada do app pedido. Os
- * apps rodam em passos cooperativos (bombear) enquanto o shell continua
- * funcionando. O shell.usr nao leva a secao .app.
- * Os executaveis (/sapp/arquivos.sapp, /sapp/ultra.sapp e
- * /sapp/configuracoes.sapp) saem da mesma secao .app da imagem: um unico
- * carregamento habilita todos os aplicativos. */
-#define APPS_ENDERECO       0x40F00000u
-#define APPS_TAMANHO_MAXIMO  0x00100000u
+#define APP_TAMANHO_MAXIMO    0x00040000u
 
 /* destino = base + parte (sem snprintf no espaco de usuario freestanding) */
 static void juntar_texto(char *destino, const char *base, const char *parte,
@@ -188,7 +229,7 @@ static void juntar_texto(char *destino, const char *base, const char *parte,
     destino[n] = 0;
 }
 
-static int carregar_app(int origem_iso, const char *nome)
+static int carregar_app(int origem_iso, const char *nome, u32 endereco)
 {
     char caminho_iso[64];
     char caminho_disco[64];
@@ -208,16 +249,16 @@ static int carregar_app(int origem_iso, const char *nome)
         int fd = syscall(SYS_ABRIR, (u32)caminhos[i], 1, 0);
         int total = 0;
         if (fd < 0) continue;
-        /* zera a area reservada antes de carregar (secao .bss dos apps) */
-        for (u32 p = 0; p < APPS_TAMANHO_MAXIMO; p += 4)
-            *(volatile u32 *)(APPS_ENDERECO + p) = 0;
+        /* zera so a area deste app antes de carregar (secao .bss dele) */
+        for (u32 p = 0; p < APP_TAMANHO_MAXIMO; p += 4)
+            *(volatile u32 *)(endereco + p) = 0;
         for (;;) {
             int lido = syscall(SYS_LER_ARQUIVO, (u32)fd,
-                               APPS_ENDERECO + (u32)total,
-                               APPS_TAMANHO_MAXIMO - (u32)total);
+                               endereco + (u32)total,
+                               APP_TAMANHO_MAXIMO - (u32)total);
             if (lido <= 0) break;
             total += lido;
-            if ((u32)total >= APPS_TAMANHO_MAXIMO) break;
+            if ((u32)total >= APP_TAMANHO_MAXIMO) break;
         }
         syscall(SYS_FECHAR, (u32)fd, 0, 0);
         if (total > 0) return 1;
@@ -225,22 +266,22 @@ static int carregar_app(int origem_iso, const char *nome)
     return 0;
 }
 
-/* Carrega o binario dos apps uma unica vez (recarregar zeraria a BSS e
- * apagaria o estado das janelas ja abertas). */
-static int garantir_apps(int origem_iso)
+/* Carrega o binario de um app uma unica vez (recarregar zeraria a BSS e
+ * apagaria o estado das janelas ja abertas daquele app). Cada app tem a sua
+ * area reservada: carregar um nao mexe no outro. */
+static int garantir_app(int origem_iso, const char *nome, u32 endereco,
+                        int *carregado)
 {
-    if (app_carregado) return 1;
-    if (!carregar_app(origem_iso, "arquivos.sapp") &&
-        !carregar_app(origem_iso, "ultra.sapp") &&
-        !carregar_app(origem_iso, "configuracoes.sapp"))
-        return 0;
-    app_carregado = 1;
+    if (*carregado) return 1;
+    if (!carregar_app(origem_iso, nome, endereco)) return 0;
+    *carregado = 1;
     return 1;
 }
 
 static void comando_arquivos(int origem_iso)
 {
-    if (!garantir_apps(origem_iso)) {
+    if (!garantir_app(origem_iso, "arquivos.sapp", APP_ARQUIVOS_ENDERECO,
+                      &app_arquivos_carregado)) {
         print("Aplicativo nao encontrado: /sapp/arquivos.sapp\n");
         return;
     }
@@ -250,7 +291,8 @@ static void comando_arquivos(int origem_iso)
 
 static void comando_ultra(int origem_iso)
 {
-    if (!garantir_apps(origem_iso)) {
+    if (!garantir_app(origem_iso, "ultra.sapp", APP_ULTRA_ENDERECO,
+                      &app_ultra_carregado)) {
         print("Aplicativo nao encontrado: /sapp/ultra.sapp\n");
         return;
     }
@@ -260,7 +302,8 @@ static void comando_ultra(int origem_iso)
 
 static void comando_configuracoes(int origem_iso)
 {
-    if (!garantir_apps(origem_iso)) {
+    if (!garantir_app(origem_iso, "configuracoes.sapp", APP_CONFIG_ENDERECO,
+                      &app_config_carregado)) {
         print("Aplicativo nao encontrado: /sapp/configuracoes.sapp\n");
         return;
     }
@@ -276,7 +319,7 @@ static void comando_ajuda(int origem_iso)
     else
         print("  ultra                   abre o Ultra: discos (somente leitura; janela grafica)\n");
     print("  arquivos                abre o Gerenciador de Arquivos (janela grafica)\n");
-    print("  configuracoes           abre as Configuracoes (atualizar, rede e sobre)\n");
+    print("  config                  abre as Configuracoes (atualizar, rede e sobre)\n");
     print("  ajuda                   mostra esta lista\n");
 }
 
@@ -290,6 +333,7 @@ void _start(void)
     sistema.origem = 0;
     syscall(SYS_SOBRE, (u32)&sistema, 0, 0);
     int origem_iso = sistema.origem == 1;
+    shell_origem_iso = origem_iso;
     for (;;) {
         ler_linha(linha, sizeof(linha), "Mailos:/> ");
         extrair_palavra(linha, 0, palavra1, sizeof(palavra1));
@@ -299,7 +343,7 @@ void _start(void)
             comando_ultra(origem_iso);
         } else if (texto_igual(palavra1, "arquivos")) {
             comando_arquivos(origem_iso);
-        } else if (texto_igual(palavra1, "configuracoes")) {
+        } else if (texto_igual(palavra1, "config")) {
             comando_configuracoes(origem_iso);
         } else if (texto_igual(palavra1, "ajuda")) {
             comando_ajuda(origem_iso);

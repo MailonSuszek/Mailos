@@ -233,6 +233,7 @@ static void cfg_roda(int passos)
 {
     int maximo;
     if (cfg.secao != CFG_SECAO_ATUALIZAR || cfg.total_pacotes <= 0) return;
+    if (cfg.itens_visiveis <= 0) return;
     maximo = cfg.total_pacotes - cfg.itens_visiveis;
     if (maximo < 0) maximo = 0;
     cfg.rolagem_pacotes += passos;

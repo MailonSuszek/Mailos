@@ -41,6 +41,9 @@
 static unsigned char ultra_fonte_arquivo[ULTRA_FONTE_TAMANHO];
 ultra_fonte_t ultra_fonte;
 
+/* Janela pequena: usa a fonte 5x7 em escala 1 no lugar da 12x24. */
+static int ultra_compacto;
+
 /* Carrega /usr/mailos-12x24.fnt (disco/ISO), /fontes/mailos-12x24.fnt
  * (disco instalado) ou /iso/usr/mailos-12x24.fnt (boot pelo CD).
  * Sem a fonte do sistema, usa a 5x7 em escala 2. */
@@ -77,8 +80,15 @@ void ultra_fonte_carregar(void)
     }
 }
 
-int ultra_texto_altura(void) { return ultra_fonte.altura * ultra_fonte.escala; }
-int ultra_texto_avanco(void) { return (ultra_fonte.largura + 1) * ultra_fonte.escala; }
+int ultra_texto_altura(void)
+{
+    return ultra_compacto ? 7 : ultra_fonte.altura * ultra_fonte.escala;
+}
+
+int ultra_texto_avanco(void)
+{
+    return ultra_compacto ? 6 : (ultra_fonte.largura + 1) * ultra_fonte.escala;
+}
 
 /* Decodifica um caractere UTF-8 e avanca o ponteiro. */
 static u32 ultra_utf8_cp(const char **texto)
@@ -142,10 +152,11 @@ int ultra_texto_largura(const char *texto)
 void ultra_texto(fer_buffer_t *b, int x, int y, const char *texto, u32 cor)
 {
     int cursor = x;
+    int escala = ultra_compacto ? 1 : ultra_fonte.escala;
     if (!texto) return;
     while (*texto) {
         unsigned int c = (unsigned int)ultra_glifo(ultra_utf8_cp(&texto));
-        if (ultra_fonte.dados) {
+        if (!ultra_compacto && ultra_fonte.dados) {
             const unsigned char *glifo =
                 ultra_fonte.dados + (u32)c * ultra_fonte.altura * 2;
             for (int linha = 0; linha < ultra_fonte.altura; linha++) {
@@ -161,8 +172,8 @@ void ultra_texto(fer_buffer_t *b, int x, int y, const char *texto, u32 cor)
                 for (int linha = 0; linha < 7; linha++)
                     for (int coluna = 0; coluna < 5; coluna++)
                         if (linhas[linha] & (0x10 >> coluna))
-                            fer_ponto(b, cursor + coluna * ultra_fonte.escala,
-                                      y + linha * ultra_fonte.escala, cor);
+                            fer_ponto(b, cursor + coluna * escala,
+                                      y + linha * escala, cor);
             }
         }
         cursor += ultra_texto_avanco();
@@ -201,61 +212,131 @@ void ultra_texto_limite(fer_buffer_t *b, int x, int y, const char *texto,
 /* ------------------------------------------------------------------------- */
 void ultra_metricas(void)
 {
-    int altura_texto = ultra_texto_altura();
+    static const char *const rotulos[3] = { "Discos", "Formatar", "Instalar" };
+    int altura_texto;
 
+    if (ultra.largura < 1) ultra.largura = 1;
+    if (ultra.altura < 1) ultra.altura = 1;
+    /* janela pequena: fonte compacta (5x7) para o conteudo caber */
+    ultra_compacto = ultra.largura < 380 || ultra.altura < 280;
+
+    altura_texto = ultra_texto_altura();
     ultra.barra_altura = altura_texto + 20;
     ultra.linha_altura = altura_texto + 14;
     ultra.rodape_altura = altura_texto + 8;
+
+    /* Janela baixa: encolhe espacos, depois a linha e o rodape, para a lista
+     * nunca invadir a barra nem o rodape. */
+    if (ultra.barra_altura + ultra.rodape_altura + ultra.linha_altura > ultra.altura) {
+        ultra.barra_altura = altura_texto + 8;
+        ultra.linha_altura = altura_texto + 4;
+        ultra.rodape_altura = altura_texto + 4;
+    }
+    if (ultra.barra_altura + ultra.rodape_altura + ultra.linha_altura > ultra.altura)
+        ultra.rodape_altura = 0;
+    if (ultra.barra_altura + ultra.linha_altura > ultra.altura)
+        ultra.barra_altura = altura_texto + 2;
+
     ultra.topo_lista = ultra.barra_altura;
     ultra.altura_lista = ultra.altura - ultra.barra_altura - ultra.rodape_altura;
-    if (ultra.altura_lista < ultra.linha_altura) ultra.altura_lista = ultra.linha_altura;
-    ultra.itens_visiveis = ultra.altura_lista / ultra.linha_altura;
-    if (ultra.itens_visiveis < 1) ultra.itens_visiveis = 1;
+    if (ultra.altura_lista < 0) ultra.altura_lista = 0;
+    ultra.itens_visiveis = ultra.linha_altura > 0
+                               ? ultra.altura_lista / ultra.linha_altura
+                               : 0;
+    if (ultra.itens_visiveis < 1) ultra.itens_visiveis = 0;
     if (ultra.hover >= ultra.itens_visiveis) ultra.hover = -1;
 
     /* botoes da barra: Discos | Formatar | Instalar (ISO)
      * na versao instalada so o primeiro existe */
-    ultra.botao_altura = ultra.barra_altura - 12;
-    ultra.botao_y = 6;
+    ultra.botoes_visiveis = ultra.origem == ULTRA_ORIGEM_ISO ? 3 : 1;
+    ultra.botao_altura = ultra.barra_altura - 8;
+    if (ultra.botao_altura < 8) ultra.botao_altura = 8;
+    if (ultra.botao_altura > ultra.barra_altura)
+        ultra.botao_altura = ultra.barra_altura;
+    ultra.botao_y = (ultra.barra_altura - ultra.botao_altura) / 2;
+    if (ultra.botao_y < 0) ultra.botao_y = 0;
     {
+        int espaco = 8;
+        int padding = 24;
+        int total = 0;
         int x = 10;
-        static const char *const rotulos[3] = { "Discos", "Formatar", "Instalar" };
-        ultra.botoes_visiveis =
-            ultra.origem == ULTRA_ORIGEM_ISO ? 3 : 1;
-        for (int i = 0; i < 3; i++) {
-            ultra.botao_largura[i] = ultra_texto_largura(rotulos[i]) + 24;
-            ultra.botao_x[i] = x;
-            x += ultra.botao_largura[i] + 8;
+        /* encolhe o espacamento interno dos botoes ate caberem na largura */
+        for (;;) {
+            total = 0;
+            for (int i = 0; i < ultra.botoes_visiveis; i++)
+                total += ultra_texto_largura(rotulos[i]) + padding +
+                         (i ? espaco : 0);
+            if (total <= ultra.largura - 20 || padding <= 8) break;
+            padding -= 8;
+        }
+        if (total > ultra.largura - 20) {
+            /* ainda nao cabe: divide a largura disponivel igualmente */
+            int disponivel = ultra.largura - 20 -
+                             espaco * (ultra.botoes_visiveis - 1);
+            int base = disponivel / ultra.botoes_visiveis;
+            if (base < 8) base = 8;
+            for (int i = 0; i < ultra.botoes_visiveis; i++) {
+                ultra.botao_largura[i] = base;
+                ultra.botao_x[i] = x;
+                x += base + espaco;
+            }
+        } else {
+            for (int i = 0; i < ultra.botoes_visiveis; i++) {
+                ultra.botao_largura[i] =
+                    ultra_texto_largura(rotulos[i]) + padding;
+                ultra.botao_x[i] = x;
+                x += ultra.botao_largura[i] + espaco;
+            }
         }
         if (ultra.botao_hover >= ultra.botoes_visiveis) ultra.botao_hover = -1;
     }
 
-    /* dialogo centralizado de confirmacao */
+    /* dialogo centralizado de confirmacao (sempre dentro da janela) */
     ultra.dlg_largura = ultra.largura * 3 / 5;
-    if (ultra.dlg_largura < 320) ultra.dlg_largura = 320;
-    if (ultra.dlg_largura > ultra.largura - 40) ultra.dlg_largura = ultra.largura - 40;
+    if (ultra.dlg_largura < 200) ultra.dlg_largura = 200;
+    if (ultra.dlg_largura > ultra.largura - 20)
+        ultra.dlg_largura = ultra.largura - 20;
+    if (ultra.dlg_largura < 40) ultra.dlg_largura = 40;
 
-    ultra.dlg_altura = altura_texto * 4 + 150;
-    if (ultra.dlg_altura < 180) ultra.dlg_altura = 180;
-    if (ultra.dlg_altura > ultra.altura - 40) ultra.dlg_altura = ultra.altura - 40;
+    ultra.dlg_altura = altura_texto * 4 + 110;
+    if (ultra.dlg_altura < 120) ultra.dlg_altura = 120;
+    if (ultra.dlg_altura > ultra.altura - 20)
+        ultra.dlg_altura = ultra.altura - 20;
+    if (ultra.dlg_altura < 40) ultra.dlg_altura = 40;
 
     ultra.dlg_x = (ultra.largura - ultra.dlg_largura) / 2;
+    if (ultra.dlg_x < 0) ultra.dlg_x = 0;
     ultra.dlg_y = (ultra.altura - ultra.dlg_altura) / 2;
+    if (ultra.dlg_y < 0) ultra.dlg_y = 0;
 
     {
         int bw = (ultra.dlg_largura - 3 * 12) / 2;
-        int bh = altura_texto + 12;
-        if (bw > 150) bw = 150;
-        if (bw < 60) bw = 60;
+        int bh = altura_texto + 8;
+        if (bw > 140) bw = 140;
+        if (bw < 24) bw = 24;
+        if (bh > ultra.dlg_altura - 16) bh = ultra.dlg_altura - 16;
+        if (bh < 8) bh = 8;
 
         ultra.dlg_confirmar_largura = bw;
         ultra.dlg_confirmar_altura = bh;
         ultra.dlg_confirmar_x = ultra.dlg_x + ultra.dlg_largura - 12 - bw;
-        ultra.dlg_confirmar_y = ultra.dlg_y + ultra.dlg_altura - 12 - bh;
+        if (ultra.dlg_confirmar_x < ultra.dlg_x + 6)
+            ultra.dlg_confirmar_x = ultra.dlg_x + 6;
+        ultra.dlg_confirmar_y = ultra.dlg_y + ultra.dlg_altura - 10 - bh;
+        if (ultra.dlg_confirmar_y < ultra.dlg_y + 6)
+            ultra.dlg_confirmar_y = ultra.dlg_y + 6;
 
         ultra.dlg_cancelar_largura = bw;
         ultra.dlg_cancelar_altura = bh;
         ultra.dlg_cancelar_x = ultra.dlg_confirmar_x - 8 - bw;
+        if (ultra.dlg_cancelar_x < ultra.dlg_x + 6) {
+            ultra.dlg_cancelar_x = ultra.dlg_x + 6;
+            ultra.dlg_confirmar_x = ultra.dlg_cancelar_x + bw + 8;
+            if (ultra.dlg_confirmar_x + bw >
+                ultra.dlg_x + ultra.dlg_largura - 6)
+                ultra.dlg_confirmar_x =
+                    ultra.dlg_x + ultra.dlg_largura - 6 - bw;
+        }
         ultra.dlg_cancelar_y = ultra.dlg_confirmar_y;
     }
 }
@@ -271,10 +352,19 @@ static void ultra_desenhar_botao(fer_buffer_t *b, int x, int y, int largura,
     u32 fundo = ativo ? (hover ? COR_AZUL_CLARO : COR_BOTAO) : COR_BOTAO_OFF;
     u32 borda = ativo ? COR_BOTAO_BORDA : COR_BOTAO_BORDA_OFF;
     u32 cor_texto = ativo ? COR_TEXTO : COR_DESATIVADO;
+    int tx, ty;
+
+    if (largura <= 0 || altura <= 0) return;
     fer_retangulo(b, x, y, largura, altura, borda);
-    fer_retangulo(b, x + 1, y + 1, largura - 2, altura - 2, fundo);
-    ultra_texto(b, x + (largura - ultra_texto_largura(texto)) / 2,
-                y + (altura - ultra_texto_altura()) / 2, texto, cor_texto);
+    if (largura > 2 && altura > 2)
+        fer_retangulo(b, x + 1, y + 1, largura - 2, altura - 2, fundo);
+    tx = x + (largura - ultra_texto_largura(texto)) / 2;
+    if (tx < x + 2) tx = x + 2;
+    ty = y + (altura - ultra_texto_altura()) / 2;
+    if (ty < y) ty = y;
+    if (tx < x + largura)
+        ultra_texto_limite(b, tx, ty, texto, cor_texto,
+                           x + largura - tx - 1);
 }
 
 static int ultra_pilula_largura(const char *texto)
@@ -305,16 +395,23 @@ static void ultra_desenhar_barra(fer_buffer_t *b)
                              ultra.botao_largura[i], ultra.botao_altura,
                              rotulos[i], 1, ultra.botao_hover == i);
 
-    /* etiqueta do meio de boot: ISO (completo) ou INSTALADO (so discos) */
+    /* etiqueta do meio de boot: ISO (completo) ou INSTALADO (so discos).
+     * So aparece se sobrar espaco depois dos botoes. */
     {
         const char *modo = ultra.origem == ULTRA_ORIGEM_ISO ? "ISO" : "INSTALADO";
         int largura = ultra_pilula_largura(modo);
         int altura = ultra_texto_altura() + 2;
-        ultra_pilula(b, ultra.largura - largura - 10,
-                     (ultra.barra_altura - altura) / 2, modo,
-                     ultra.origem == ULTRA_ORIGEM_ISO ? COR_AZUL_CLARO
-                                                     : COR_CINZA_CLARO,
-                     ultra.origem == ULTRA_ORIGEM_ISO ? COR_AZUL : COR_CINZA);
+        int y = (ultra.barra_altura - altura) / 2;
+        int x_fim = 10;
+        for (int i = 0; i < ultra.botoes_visiveis; i++)
+            if (ultra.botao_x[i] + ultra.botao_largura[i] > x_fim)
+                x_fim = ultra.botao_x[i] + ultra.botao_largura[i];
+        if (y < 0) y = 0;
+        if (x_fim + 10 + largura <= ultra.largura - 10)
+            ultra_pilula(b, ultra.largura - largura - 10, y, modo,
+                         ultra.origem == ULTRA_ORIGEM_ISO ? COR_AZUL_CLARO
+                                                         : COR_CINZA_CLARO,
+                         ultra.origem == ULTRA_ORIGEM_ISO ? COR_AZUL : COR_CINZA);
     }
 }
 
@@ -333,26 +430,34 @@ static void ultra_desenhar_disco(fer_buffer_t *b, int indice, int y)
 {
     info_disco_t *d = &ultra.discos[indice];
     int th = ultra_texto_altura();
+    int avanco = ultra_texto_avanco();
     int icone = th;
     int x_icone = 16;
     int y_texto = y + (ultra.linha_altura - th) / 2;
     int x_nome = x_icone + icone + 12;
+    int limite = ultra.largura - 12;
 
     const char *rotulos[4];
     u32 fundos[4], cores[4];
     int n = 0;
     int largura_pilulas = 0;
     int x_pilulas;
-    int x_tamanho;
+    int mostrar_pilulas;
     char tamanho[16];
     char numero[16];
+    int largura_tamanho;
+
+    if (icone > ultra.linha_altura) icone = ultra.linha_altura;
+    if (icone < 1) icone = 1;
+    if (y_texto < y) y_texto = y;
 
     if (indice == ultra.selecionado)
         fer_retangulo(b, 0, y, ultra.largura, ultra.linha_altura, COR_AZUL_CLARO);
     else if (indice == ultra.hover)
         fer_retangulo(b, 0, y, ultra.largura, ultra.linha_altura, COR_HOVER);
-    fer_retangulo(b, 12, y + ultra.linha_altura - 1, ultra.largura - 24, 1,
-                  COR_LINHA);
+    if (ultra.largura > 24)
+        fer_retangulo(b, 12, y + ultra.linha_altura - 1, ultra.largura - 24, 1,
+                      COR_LINHA);
 
     ultra_icone_disco(b, x_icone, y + (ultra.linha_altura - icone) / 2, icone, d);
 
@@ -374,30 +479,49 @@ static void ultra_desenhar_disco(fer_buffer_t *b, int indice, int y)
     for (int i = 0; i < n; i++) largura_pilulas += ultra_pilula_largura(rotulos[i]) + 6;
     if (n) largura_pilulas -= 6;
 
-    x_pilulas = ultra.largura - 16 - largura_pilulas;
+    /* Da direita para a esquerda, cada elemento so entra se sobrar espaco
+     * para o nome: pilulas de estado, tamanho, nome e modelo. */
+    x_pilulas = limite - largura_pilulas;
+    mostrar_pilulas = n > 0 && x_pilulas > x_nome + 4 * avanco;
+    if (mostrar_pilulas) limite = x_pilulas - 8;
 
     {
         u32 divisor = 1048576u / (d->tamanho_setor ? d->tamanho_setor : 512u);
         numero_para_texto((int)(d->setores / divisor), numero, sizeof(numero));
         texto_copiar(tamanho, numero, sizeof(tamanho));
         texto_concatenar(tamanho, " MB", sizeof(tamanho));
-        x_tamanho = x_pilulas - 14 - ultra_texto_largura(tamanho);
-        ultra_texto(b, x_tamanho, y_texto, tamanho, COR_TEXTO_FRACO);
+        largura_tamanho = ultra_texto_largura(tamanho);
+    }
+    if (limite - largura_tamanho > x_nome + 4 * avanco) {
+        ultra_texto(b, limite - largura_tamanho, y_texto, tamanho,
+                    COR_TEXTO_FRACO);
+        limite -= largura_tamanho + 10;
     }
 
-    ultra_texto(b, x_nome, y_texto, d->nome,
-                d->presente ? COR_TEXTO : COR_DESATIVADO);
+    if (limite > x_nome)
+        ultra_texto_limite(b, x_nome, y_texto, d->nome,
+                           d->presente ? COR_TEXTO : COR_DESATIVADO,
+                           limite - x_nome);
+
     if (d->modelo[0]) {
-        int x_modelo = x_nome + ultra_texto_largura(d->nome) + 16;
-        ultra_texto_limite(b, x_modelo, y_texto, d->modelo, COR_TEXTO_FRACO,
-                           x_tamanho - x_modelo - 14);
+        int largura_nome = ultra_texto_largura(d->nome);
+        int x_modelo;
+        if (largura_nome > limite - x_nome) largura_nome = limite - x_nome;
+        x_modelo = x_nome + largura_nome + 12;
+        if (x_modelo + 3 * avanco < limite)
+            ultra_texto_limite(b, x_modelo, y_texto, d->modelo,
+                               COR_TEXTO_FRACO, limite - x_modelo);
     }
 
-    {
+    if (mostrar_pilulas) {
         int x = x_pilulas;
-        int altura = th + 2;
+        int py = y_texto > 0 ? y_texto - 1 : 0;
+        int altura_pilula = th + 2;
+        if (py + altura_pilula > y + ultra.linha_altura)
+            py = y + ultra.linha_altura - altura_pilula;
+        if (py < y) py = y;
         for (int i = 0; i < n; i++) {
-            x += ultra_pilula(b, x, y_texto - 1, rotulos[i], fundos[i], cores[i]);
+            x += ultra_pilula(b, x, py, rotulos[i], fundos[i], cores[i]);
             x += 6;
         }
     }
@@ -411,9 +535,15 @@ static void ultra_desenhar_lista(fer_buffer_t *b)
     if (ultra.total_discos == 0) {
         const char *vazio = "Nenhum disco encontrado";
         int largura = ultra_texto_largura(vazio);
-        ultra_texto(b, (ultra.largura - largura) / 2,
-                    ultra.topo_lista + ultra.altura_lista / 2 - th / 2,
-                    vazio, COR_TEXTO_FRACO);
+        int x = (ultra.largura - largura) / 2;
+        int y = ultra.topo_lista + ultra.altura_lista / 2 - th / 2;
+        if (x < 8) {
+            x = 8;
+            ultra_texto_limite(b, x, y, vazio, COR_TEXTO_FRACO,
+                               ultra.largura - 16);
+        } else {
+            ultra_texto(b, x, y, vazio, COR_TEXTO_FRACO);
+        }
         return;
     }
     for (int i = 0; i < ultra.itens_visiveis && i < ultra.total_discos; i++)
@@ -422,15 +552,21 @@ static void ultra_desenhar_lista(fer_buffer_t *b)
 
 static void ultra_desenhar_rodape(fer_buffer_t *b)
 {
-    int y = ultra.altura - ultra.rodape_altura;
-    int y_texto = y + (ultra.rodape_altura - ultra_texto_altura()) / 2;
+    int y;
+    int y_texto;
+
+    if (ultra.rodape_altura <= 0) return;
+    y = ultra.altura - ultra.rodape_altura;
+    y_texto = y + (ultra.rodape_altura - ultra_texto_altura()) / 2;
+    if (y_texto < y) y_texto = y;
 
     fer_retangulo(b, 0, y, ultra.largura, ultra.rodape_altura, COR_BARRA);
     fer_retangulo(b, 0, y, ultra.largura, 1, COR_BARRA_BORDA);
 
     if (ultra.mensagem[0]) {
-        ultra_texto(b, 12, y_texto, ultra.mensagem,
-                    ultra.mensagem_erro ? COR_VERMELHO : COR_VERDE);
+        ultra_texto_limite(b, 12, y_texto, ultra.mensagem,
+                           ultra.mensagem_erro ? COR_VERMELHO : COR_VERDE,
+                           ultra.largura - 24);
     } else {
         char resumo[48];
         char numero[16];
@@ -438,19 +574,22 @@ static void ultra_desenhar_rodape(fer_buffer_t *b)
         texto_copiar(resumo, numero, sizeof(resumo));
         texto_concatenar(resumo, ultra.total_discos == 1 ? " disco" : " discos",
                          sizeof(resumo));
-        ultra_texto(b, 12, y_texto, resumo, COR_TEXTO_FRACO);
+        ultra_texto_limite(b, 12, y_texto, resumo, COR_TEXTO_FRACO,
+                           ultra.largura - 24);
     }
 }
 
 static void ultra_desenhar_dialogo(fer_buffer_t *b)
 {
     int th = ultra_texto_altura();
-    int x = ultra.dlg_x + 22;
-    int y = ultra.dlg_y + 20;
-    int limite = ultra.dlg_largura - 44;
+    int x = ultra.dlg_x + 12;
+    int y = ultra.dlg_y + 8;
+    int limite = ultra.dlg_largura - 24;
+    int y_limite = ultra.dlg_confirmar_y - 6;   /* nao escreve sobre os botoes */
     int formatar = ultra.modo == ULTRA_MODO_FORMATAR;
     char detalhe[64];
 
+    if (ultra.dlg_largura < 4 || ultra.dlg_altura < 4 || limite < 1) return;
     fer_retangulo(b, ultra.dlg_x + 6, ultra.dlg_y + 6, ultra.dlg_largura,
                   ultra.dlg_altura, COR_SOMBRA);
     fer_retangulo(b, ultra.dlg_x, ultra.dlg_y, ultra.dlg_largura,
@@ -458,31 +597,54 @@ static void ultra_desenhar_dialogo(fer_buffer_t *b)
     fer_retangulo(b, ultra.dlg_x + 1, ultra.dlg_y + 1, ultra.dlg_largura - 2,
                   ultra.dlg_altura - 2, COR_BRANCO);
 
-    ultra_texto(b, x, y, formatar ? "Formatar disco" : "Instalar o Mailos",
-                formatar ? COR_VERMELHO : COR_AZUL);
-    y += th + 8;
-    fer_retangulo(b, x, y, limite, 1, COR_LINHA);
-    y += 12;
+    if (y + th <= y_limite) {
+        ultra_texto_limite(b, x, y,
+                           formatar ? "Formatar disco" : "Instalar o Mailos",
+                           formatar ? COR_VERMELHO : COR_AZUL, limite);
+        y += th + 6;
+    }
+    if (y < y_limite) {
+        fer_retangulo(b, x, y, limite, 1, COR_LINHA);
+        y += 8;
+    }
 
     texto_copiar(detalhe, "Disco: ", sizeof(detalhe));
     if (ultra.selecionado >= 0 && ultra.selecionado < ultra.total_discos)
         texto_concatenar(detalhe, ultra.discos[ultra.selecionado].nome,
                          sizeof(detalhe));
-    ultra_texto(b, x, y, detalhe, COR_TEXTO);
-    y += th + 12;
+    if (y + th <= y_limite) {
+        ultra_texto_limite(b, x, y, detalhe, COR_TEXTO, limite);
+        y += th + 6;
+    }
 
     if (formatar) {
-        ultra_texto(b, x, y, "Todos os arquivos deste disco", COR_TEXTO_FRACO);
-        y += th + 2;
-        ultra_texto(b, x, y, "serao apagados. Esta acao nao", COR_TEXTO_FRACO);
-        y += th + 2;
-        ultra_texto(b, x, y, "pode ser desfeita.", COR_TEXTO_FRACO);
+        if (y + th <= y_limite) {
+            ultra_texto_limite(b, x, y, "Todos os arquivos deste disco",
+                               COR_TEXTO_FRACO, limite);
+            y += th + 2;
+        }
+        if (y + th <= y_limite) {
+            ultra_texto_limite(b, x, y, "serao apagados. Esta acao nao",
+                               COR_TEXTO_FRACO, limite);
+            y += th + 2;
+        }
+        if (y + th <= y_limite)
+            ultra_texto_limite(b, x, y, "pode ser desfeita.",
+                               COR_TEXTO_FRACO, limite);
     } else {
-        ultra_texto(b, x, y, "O sistema sera gravado no disco", COR_TEXTO_FRACO);
-        y += th + 2;
-        ultra_texto(b, x, y, "selecionado. Ele deve estar", COR_TEXTO_FRACO);
-        y += th + 2;
-        ultra_texto(b, x, y, "formatado em Ultra.", COR_TEXTO_FRACO);
+        if (y + th <= y_limite) {
+            ultra_texto_limite(b, x, y, "O sistema sera gravado no disco",
+                               COR_TEXTO_FRACO, limite);
+            y += th + 2;
+        }
+        if (y + th <= y_limite) {
+            ultra_texto_limite(b, x, y, "selecionado. Ele deve estar",
+                               COR_TEXTO_FRACO, limite);
+            y += th + 2;
+        }
+        if (y + th <= y_limite)
+            ultra_texto_limite(b, x, y, "formatado em Ultra.",
+                               COR_TEXTO_FRACO, limite);
     }
 
     ultra_desenhar_botao(b, ultra.dlg_cancelar_x, ultra.dlg_cancelar_y,

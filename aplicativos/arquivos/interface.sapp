@@ -24,9 +24,15 @@
 #define COR_DESATIVADO     FER_RGB(176, 186, 202)
 #define COR_ROLAGEM        FER_RGB(240, 243, 247)
 #define COR_ROLAGEM_BOTAO  FER_RGB(185, 198, 218)
+#define COR_VERMELHO       FER_RGB(190, 55, 55)
+#define COR_VERDE          FER_RGB(46, 140, 64)
 
 static unsigned char arq_fonte_arquivo[ARQ_FONTE_TAMANHO];
 arq_fonte_t arq_fonte;
+
+/* Janela pequena: usa a fonte 5x7 em escala 1 no lugar da 12x24. Assim o
+ * conteudo continua legivel e cabe quando a janela e encolhida. */
+static int arq_compacto;
 
 /* Carrega /usr/mailos-12x24.fnt (disco/ISO), /fontes/mailos-12x24.fnt
  * (disco instalado) ou /iso/usr/mailos-12x24.fnt (boot pelo CD).
@@ -64,8 +70,15 @@ void arq_fonte_carregar(void)
     }
 }
 
-int arq_texto_altura(void) { return arq_fonte.altura * arq_fonte.escala; }
-int arq_texto_avanco(void) { return (arq_fonte.largura + 1) * arq_fonte.escala; }
+int arq_texto_altura(void)
+{
+    return arq_compacto ? 7 : arq_fonte.altura * arq_fonte.escala;
+}
+
+int arq_texto_avanco(void)
+{
+    return arq_compacto ? 6 : (arq_fonte.largura + 1) * arq_fonte.escala;
+}
 
 /* Decodifica um caractere UTF-8 e avanca o ponteiro (nomes de arquivos como
  * "atualização" chegam em UTF-8 do VFS). */
@@ -132,10 +145,11 @@ int arq_texto_largura(const char *texto)
 void arq_texto(fer_buffer_t *b, int x, int y, const char *texto, u32 cor)
 {
     int cursor = x;
+    int escala = arq_compacto ? 1 : arq_fonte.escala;
     if (!texto) return;
     while (*texto) {
         unsigned int c = (unsigned int)arq_glifo(arq_utf8_cp(&texto));
-        if (arq_fonte.dados) {
+        if (!arq_compacto && arq_fonte.dados) {
             const unsigned char *glifo =
                 arq_fonte.dados + (u32)c * arq_fonte.altura * 2;
             for (int linha = 0; linha < arq_fonte.altura; linha++) {
@@ -151,8 +165,8 @@ void arq_texto(fer_buffer_t *b, int x, int y, const char *texto, u32 cor)
                 for (int linha = 0; linha < 7; linha++)
                     for (int coluna = 0; coluna < 5; coluna++)
                         if (linhas[linha] & (0x10 >> coluna))
-                            fer_ponto(b, cursor + coluna * arq_fonte.escala,
-                                      y + linha * arq_fonte.escala, cor);
+                            fer_ponto(b, cursor + coluna * escala,
+                                      y + linha * escala, cor);
             }
         }
         cursor += arq_texto_avanco();
@@ -246,18 +260,82 @@ void arq_contorno(fer_buffer_t *b, int x, int y, int largura, int altura, u32 co
 /* ------------------------------------------------------------------------- */
 void arq_metricas(void)
 {
-    int altura_texto = arq_texto_altura();
+    int altura_texto;
+
+    if (arq.largura < 1) arq.largura = 1;
+    if (arq.altura < 1) arq.altura = 1;
+    /* janela pequena: fonte compacta (5x7) para o conteudo caber */
+    arq_compacto = arq.largura < 380 || arq.altura < 280;
+
+    altura_texto = arq_texto_altura();
     arq.barra_altura = altura_texto + 20;
     arq.linha_altura = altura_texto + 10;
     arq.rodape_altura = altura_texto + 8;
+
+    /* Janela baixa: encolhe os espacos primeiro, depois a linha e o rodape,
+     * para a lista nunca invadir a barra nem o rodape. */
+    if (arq.barra_altura + arq.rodape_altura + arq.linha_altura > arq.altura) {
+        arq.barra_altura = altura_texto + 8;
+        arq.linha_altura = altura_texto + 4;
+        arq.rodape_altura = altura_texto + 4;
+    }
+    if (arq.barra_altura + arq.rodape_altura + arq.linha_altura > arq.altura)
+        arq.rodape_altura = 0;
+    if (arq.barra_altura + arq.linha_altura > arq.altura)
+        arq.barra_altura = altura_texto + 2;
+
     arq.topo_lista = arq.barra_altura;
     arq.altura_lista = arq.altura - arq.barra_altura - arq.rodape_altura;
-    if (arq.altura_lista < arq.linha_altura) arq.altura_lista = arq.linha_altura;
-    arq.itens_visiveis = arq.altura_lista / arq.linha_altura;
-    if (arq.itens_visiveis < 1) arq.itens_visiveis = 1;
-    if (arq.rolagem > arq.total_entradas - arq.itens_visiveis)
-        arq.rolagem = arq.total_entradas - arq.itens_visiveis;
-    if (arq.rolagem < 0) arq.rolagem = 0;
+    if (arq.altura_lista < 0) arq.altura_lista = 0;
+    arq.itens_visiveis = arq.linha_altura > 0
+                             ? arq.altura_lista / arq.linha_altura
+                             : 0;
+    if (arq.itens_visiveis < 1) {
+        arq.itens_visiveis = 0;
+        arq.rolagem = 0;
+    } else {
+        if (arq.rolagem > arq.total_entradas - arq.itens_visiveis)
+            arq.rolagem = arq.total_entradas - arq.itens_visiveis;
+        if (arq.rolagem < 0) arq.rolagem = 0;
+    }
+
+    /* dialogo de confirmacao de exclusao (sempre dentro da janela) */
+    arq.dlg_largura = arq.largura * 3 / 5;
+    if (arq.dlg_largura < 200) arq.dlg_largura = 200;
+    if (arq.dlg_largura > arq.largura - 20) arq.dlg_largura = arq.largura - 20;
+    if (arq.dlg_largura < 40) arq.dlg_largura = 40;
+    arq.dlg_altura = altura_texto * 3 + 55;
+    if (arq.dlg_altura < 90) arq.dlg_altura = 90;
+    if (arq.dlg_altura > arq.altura - 20) arq.dlg_altura = arq.altura - 20;
+    if (arq.dlg_altura < 40) arq.dlg_altura = 40;
+    arq.dlg_x = (arq.largura - arq.dlg_largura) / 2;
+    if (arq.dlg_x < 0) arq.dlg_x = 0;
+    arq.dlg_y = (arq.altura - arq.dlg_altura) / 2;
+    if (arq.dlg_y < 0) arq.dlg_y = 0;
+    {
+        int bw = (arq.dlg_largura - 3 * 12) / 2;
+        int bh = altura_texto + 8;
+        if (bw > 130) bw = 130;
+        if (bw < 20) bw = 20;
+        if (bh > arq.dlg_altura - 16) bh = arq.dlg_altura - 16;
+        if (bh < 8) bh = 8;
+        arq.dlg_cancelar_largura = bw;
+        arq.dlg_cancelar_altura = bh;
+        arq.dlg_cancelar_x = arq.dlg_x + 12;
+        arq.dlg_cancelar_y = arq.dlg_y + arq.dlg_altura - 10 - bh;
+        if (arq.dlg_cancelar_y < arq.dlg_y + 6)
+            arq.dlg_cancelar_y = arq.dlg_y + 6;
+        arq.dlg_excluir_largura = bw;
+        arq.dlg_excluir_altura = bh;
+        arq.dlg_excluir_x = arq.dlg_x + arq.dlg_largura - 12 - bw;
+        if (arq.dlg_excluir_x <
+            arq.dlg_cancelar_x + arq.dlg_cancelar_largura + 4)
+            arq.dlg_excluir_x =
+                arq.dlg_cancelar_x + arq.dlg_cancelar_largura + 4;
+        if (arq.dlg_excluir_x + bw > arq.dlg_x + arq.dlg_largura - 6)
+            arq.dlg_excluir_x = arq.dlg_x + arq.dlg_largura - 6 - bw;
+        arq.dlg_excluir_y = arq.dlg_cancelar_y;
+    }
 }
 
 int arq_tamanho_icone(void)
@@ -265,21 +343,30 @@ int arq_tamanho_icone(void)
     int tamanho = arq.linha_altura - 10;
     if (tamanho > 24) tamanho = 24;
     if (tamanho < 14) tamanho = 14;
+    /* nunca maior que a linha: com a janela muito baixa o icone encolhe junto */
+    if (tamanho > arq.linha_altura) tamanho = arq.linha_altura;
+    if (tamanho < 1) tamanho = 1;
     return tamanho;
 }
 
 int arq_thumb_altura(void)
 {
-    if (arq.total_entradas <= arq.itens_visiveis) return arq.altura_lista;
+    if (arq.itens_visiveis <= 0 || arq.total_entradas <= arq.itens_visiveis)
+        return arq.altura_lista;
     int altura = arq.altura_lista * arq.itens_visiveis / arq.total_entradas;
-    return altura < 20 ? 20 : altura;
+    if (altura < 20) altura = 20;
+    if (altura > arq.altura_lista) altura = arq.altura_lista;
+    return altura;
 }
 
 int arq_thumb_y(void)
 {
-    int maximo = arq.total_entradas - arq.itens_visiveis;
-    int folga = arq.altura_lista - arq_thumb_altura();
-    if (maximo <= 0) return arq.topo_lista;
+    int maximo;
+    int folga;
+    if (arq.itens_visiveis <= 0) return arq.topo_lista;
+    maximo = arq.total_entradas - arq.itens_visiveis;
+    folga = arq.altura_lista - arq_thumb_altura();
+    if (maximo <= 0 || folga <= 0) return arq.topo_lista;
     return arq.topo_lista + folga * arq.rolagem / maximo;
 }
 
@@ -290,6 +377,7 @@ static void arq_desenhar_botao(fer_buffer_t *b, int x, int y, int tamanho,
                                int tipo, int ativo)
 {
     u32 seta = ativo ? COR_AZUL : COR_DESATIVADO;
+    if (tamanho < 4) return;
     int cx = x + tamanho / 2;
     int cy = y + tamanho / 2;
     int t = tamanho / 6;
@@ -310,14 +398,49 @@ static void arq_desenhar_botao(fer_buffer_t *b, int x, int y, int tamanho,
     }
 }
 
-static void arq_desenhar_barra(fer_buffer_t *b)
+/* Botao retangular com rotulo (dialogo de exclusao). */
+static void arq_desenhar_botao_texto(fer_buffer_t *b, int x, int y,
+                                     int largura, int altura,
+                                     const char *texto, u32 cor, int hover)
+{
+    int tx, ty;
+    if (largura <= 0 || altura <= 0) return;
+    fer_retangulo(b, x, y, largura, altura, COR_BOTAO_BORDA);
+    if (largura > 2 && altura > 2)
+        fer_retangulo(b, x + 1, y + 1, largura - 2, altura - 2,
+                      hover ? COR_AZUL_CLARO : COR_BOTAO);
+    tx = x + (largura - arq_texto_largura(texto)) / 2;
+    if (tx < x + 2) tx = x + 2;
+    ty = y + (altura - arq_texto_altura()) / 2;
+    if (ty < y) ty = y;
+    if (tx < x + largura)
+        arq_texto_limite(b, tx, ty, texto, cor, x + largura - tx - 1);
+}
+
+/* Tamanho dos botoes da barra: encolhe quando a janela fica estreita, para o
+ * caminho ainda ter espaco util ao lado. Usado no desenho e no clique. */
+int arq_tamanho_botao_barra(void)
 {
     int tamanho = arq.barra_altura - 12;
-    int y = 6;
+    int avanco = arq_texto_avanco();
+    if (tamanho < 7) tamanho = 7;
+    if (tamanho > arq.barra_altura - 2) tamanho = arq.barra_altura - 2;
+    while (tamanho > 7 &&
+           8 + 3 * (tamanho + 6) + 6 + 4 * avanco + 12 > arq.largura)
+        tamanho--;
+    return tamanho;
+}
+
+static void arq_desenhar_barra(fer_buffer_t *b)
+{
+    int tamanho = arq_tamanho_botao_barra();
+    int y = (arq.barra_altura - tamanho) / 2;
     int x_botoes = 8;
     int y_texto = (arq.barra_altura - arq_texto_altura()) / 2;
     int x_caminho;
 
+    if (y < 0) y = 0;
+    if (y_texto < 0) y_texto = 0;
     fer_retangulo(b, 0, 0, arq.largura, arq.barra_altura, COR_BARRA);
     fer_retangulo(b, 0, arq.barra_altura - 1, arq.largura, 1, COR_BARRA_BORDA);
 
@@ -328,61 +451,87 @@ static void arq_desenhar_barra(fer_buffer_t *b)
                        texto_comprimento(arq.caminho) > 1);
 
     x_caminho = x_botoes + 3 * (tamanho + 6) + 6;
-    arq_texto_caminho(b, x_caminho, y_texto, arq.caminho, COR_TEXTO,
-                      arq.largura - x_caminho - 12);
+    if (x_caminho < arq.largura - 12)
+        arq_texto_caminho(b, x_caminho, y_texto, arq.caminho, COR_TEXTO,
+                          arq.largura - x_caminho - 12);
 }
 
 static void arq_desenhar_linha(fer_buffer_t *b, int indice, int y)
 {
     vfs_info_t *entrada = &arq.entradas[indice];
     int icone = arq_tamanho_icone();
+    int avanco = arq_texto_avanco();
     int y_texto = y + (arq.linha_altura - arq_texto_altura()) / 2;
     int x_texto = 14 + icone + 10;
+    int limite = arq.largura - 18;   /* fim da area util (antes da rolagem) */
+    char tamanho[16];
+    int largura_tamanho = 0;
 
+    if (y_texto < y) y_texto = y;
     if (indice == arq.selecionado)
         fer_retangulo(b, 0, y, arq.largura, arq.linha_altura, COR_AZUL_CLARO);
     else if (indice == arq.hover)
         fer_retangulo(b, 0, y, arq.largura, arq.linha_altura, COR_HOVER);
-    fer_retangulo(b, 12, y + arq.linha_altura - 1, arq.largura - 24, 1, COR_LINHA);
+    if (arq.largura > 24)
+        fer_retangulo(b, 12, y + arq.linha_altura - 1, arq.largura - 24, 1,
+                      COR_LINHA);
 
     arq_icone(b, 14, y + (arq.linha_altura - icone) / 2, icone, entrada);
-    arq_texto_limite(b, x_texto, y_texto, entrada->nome, COR_TEXTO,
-                     arq.largura - x_texto - 110);
+
     if (entrada->tipo != MAILOS_TIPO_DIRETORIO) {
-        char tamanho[16];
-        int largura;
         arq_formatar_tamanho(entrada->tamanho, tamanho, sizeof(tamanho));
-        largura = arq_texto_largura(tamanho);
-        arq_texto(b, arq.largura - largura - 18, y_texto, tamanho,
+        largura_tamanho = arq_texto_largura(tamanho);
+    }
+
+    /* O nome fica com o espaco que sobra: se o tamanho nao couber ao lado,
+     * ele e omitido em vez de cobrir o nome. */
+    if (largura_tamanho > 0 &&
+        limite - largura_tamanho - 10 > x_texto + 3 * avanco) {
+        limite -= largura_tamanho + 10;
+        arq_texto(b, arq.largura - largura_tamanho - 18, y_texto, tamanho,
                   COR_TEXTO_FRACO);
     }
+    if (limite > x_texto)
+        arq_texto_limite(b, x_texto, y_texto, entrada->nome, COR_TEXTO,
+                         limite - x_texto);
+}
+
+/* Texto centralizado; se nao couber, comeca em 8 e e cortado no limite. */
+static void arq_texto_centro(fer_buffer_t *b, int y, const char *texto, u32 cor)
+{
+    int largura = arq_texto_largura(texto);
+    int x = (arq.largura - largura) / 2;
+    if (x < 8) {
+        arq_texto_limite(b, 8, y, texto, cor, arq.largura - 16);
+        return;
+    }
+    arq_texto(b, x, y, texto, cor);
 }
 
 static void arq_desenhar_lista(fer_buffer_t *b)
 {
     int y = arq.topo_lista;
+    int th = arq_texto_altura();
+
+    if (arq.altura_lista <= 0) return;
     if (arq.mensagem_erro[0]) {
-        int largura = arq_texto_largura(arq.mensagem_erro);
-        arq_texto(b, (arq.largura - largura) / 2,
-                  arq.topo_lista + arq.altura_lista / 2 - arq_texto_altura() / 2,
-                  arq.mensagem_erro, COR_TEXTO_FRACO);
+        arq_texto_centro(b, arq.topo_lista + arq.altura_lista / 2 - th / 2,
+                         arq.mensagem_erro, COR_TEXTO_FRACO);
         return;
     }
     if (arq.total_entradas == 0) {
-        const char *vazio = "Pasta vazia";
-        int largura = arq_texto_largura(vazio);
-        arq_texto(b, (arq.largura - largura) / 2,
-                  arq.topo_lista + arq.altura_lista / 2 - arq_texto_altura() / 2,
-                  vazio, COR_TEXTO_FRACO);
+        arq_texto_centro(b, arq.topo_lista + arq.altura_lista / 2 - th / 2,
+                         "Pasta vazia", COR_TEXTO_FRACO);
         return;
     }
+    if (arq.itens_visiveis <= 0) return;
     for (int i = 0; i < arq.itens_visiveis && arq.rolagem + i < arq.total_entradas; i++) {
         arq_desenhar_linha(b, arq.rolagem + i, y);
         y += arq.linha_altura;
     }
 
     /* barra de rolagem */
-    if (arq.total_entradas > arq.itens_visiveis) {
+    if (arq.total_entradas > arq.itens_visiveis && arq.largura > 20) {
         int x = arq.largura - 10;
         int altura = arq_thumb_altura();
         int posicao = arq_thumb_y();
@@ -393,30 +542,115 @@ static void arq_desenhar_lista(fer_buffer_t *b)
 
 static void arq_desenhar_rodape(fer_buffer_t *b)
 {
-    int y = arq.altura - arq.rodape_altura;
-    int y_texto = y + (arq.rodape_altura - arq_texto_altura()) / 2;
+    int y;
+    int y_texto;
+    int direita;
+    int avanco = arq_texto_avanco();
     char resumo[48];
     char numero[16];
+    char tamanho[16];
+    int largura_tamanho = 0;
+
+    if (arq.rodape_altura <= 0) return;
+    y = arq.altura - arq.rodape_altura;
+    y_texto = y + (arq.rodape_altura - arq_texto_altura()) / 2;
+    if (y_texto < y) y_texto = y;
+    direita = arq.largura - 14;
 
     fer_retangulo(b, 0, y, arq.largura, arq.rodape_altura, COR_BARRA);
     fer_retangulo(b, 0, y, arq.largura, 1, COR_BARRA_BORDA);
+
+    /* Botao Excluir: so quando o item selecionado pode ser excluido.
+     * O retangulo fica no estado para o clique usar o mesmo desenho. */
+    arq.botao_excluir_largura = 0;
+    if (!arq.dialogo_exclusao && arq_pode_excluir(arq.selecionado) &&
+        arq.rodape_altura >= arq_texto_altura() + 4) {
+        int largura = arq_texto_largura("Excluir") + 12;
+        int altura = arq_texto_altura() + 2;
+        int bx = arq.largura - largura - 8;
+        int by = y + (arq.rodape_altura - altura) / 2;
+        if (by < y) by = y;
+        if (bx > 40) {
+            arq_desenhar_botao_texto(b, bx, by, largura, altura, "Excluir",
+                                     COR_AZUL, 0);
+            arq.botao_excluir_x = bx;
+            arq.botao_excluir_y = by;
+            arq.botao_excluir_largura = largura;
+            arq.botao_excluir_altura = altura;
+            direita = bx - 12;
+        }
+    }
+
+    if (arq.aviso[0]) {
+        arq_texto_limite(b, 12, y_texto, arq.aviso,
+                         arq.aviso_erro ? COR_VERMELHO : COR_VERDE,
+                         direita - 12);
+        return;
+    }
 
     numero_para_texto(arq.total_entradas, numero, sizeof(numero));
     texto_copiar(resumo, numero, sizeof(resumo));
     texto_concatenar(resumo, arq.total_entradas == 1 ? " item" : " itens",
                      sizeof(resumo));
-    arq_texto(b, 12, y_texto, resumo, COR_TEXTO_FRACO);
 
     if (arq.selecionado >= 0 && arq.selecionado < arq.total_entradas &&
         arq.entradas[arq.selecionado].tipo != MAILOS_TIPO_DIRETORIO) {
-        char tamanho[16];
-        int largura;
         arq_formatar_tamanho(arq.entradas[arq.selecionado].tamanho, tamanho,
                              sizeof(tamanho));
-        largura = arq_texto_largura(tamanho);
-        arq_texto(b, arq.largura - largura - 14, y_texto, tamanho,
-                  COR_TEXTO_FRACO);
+        largura_tamanho = arq_texto_largura(tamanho);
     }
+    /* o tamanho so aparece se sobrar espaco para o resumo a esquerda */
+    if (largura_tamanho > 0 && direita - largura_tamanho > 12 + 3 * avanco) {
+        arq_texto(b, direita - largura_tamanho, y_texto, tamanho,
+                  COR_TEXTO_FRACO);
+        direita -= largura_tamanho + 8;
+    }
+    arq_texto_limite(b, 12, y_texto, resumo, COR_TEXTO_FRACO, direita - 12);
+}
+
+/* Dialogo modal de confirmacao da exclusao. */
+static void arq_desenhar_dialogo(fer_buffer_t *b)
+{
+    int th = arq_texto_altura();
+    int x = arq.dlg_x + 12;
+    int y = arq.dlg_y + 8;
+    int limite = arq.dlg_largura - 24;
+    int y_limite = arq.dlg_cancelar_y - 6;
+
+    if (arq.dlg_largura < 4 || arq.dlg_altura < 4 || limite < 1) return;
+    fer_retangulo(b, arq.dlg_x + 6, arq.dlg_y + 6, arq.dlg_largura,
+                  arq.dlg_altura, COR_BOTAO_BORDA_OFF);
+    fer_retangulo(b, arq.dlg_x, arq.dlg_y, arq.dlg_largura, arq.dlg_altura,
+                  COR_BOTAO_BORDA);
+    fer_retangulo(b, arq.dlg_x + 1, arq.dlg_y + 1, arq.dlg_largura - 2,
+                  arq.dlg_altura - 2, COR_BRANCO);
+
+    if (y + th <= y_limite) {
+        arq_texto_limite(b, x, y, "Excluir pacote", COR_VERMELHO, limite);
+        y += th + 6;
+    }
+    if (y < y_limite) {
+        fer_retangulo(b, x, y, limite, 1, COR_LINHA);
+        y += 8;
+    }
+    if (arq.selecionado >= 0 && arq.selecionado < arq.total_entradas &&
+        y + th <= y_limite) {
+        arq_texto_limite(b, x, y, arq.entradas[arq.selecionado].nome,
+                         COR_TEXTO, limite);
+        y += th + 6;
+    }
+    if (y + th <= y_limite)
+        arq_texto_limite(b, x, y, "O pacote sera apagado do disco.",
+                         COR_TEXTO_FRACO, limite);
+
+    arq_desenhar_botao_texto(b, arq.dlg_cancelar_x, arq.dlg_cancelar_y,
+                             arq.dlg_cancelar_largura,
+                             arq.dlg_cancelar_altura, "Cancelar",
+                             COR_TEXTO, arq.dialogo_hover == 1);
+    arq_desenhar_botao_texto(b, arq.dlg_excluir_x, arq.dlg_excluir_y,
+                             arq.dlg_excluir_largura,
+                             arq.dlg_excluir_altura, "Excluir",
+                             COR_VERMELHO, arq.dialogo_hover == 2);
 }
 
 /* Desenha tudo na area interna e pede a recomposicao ao servidor grafico.
@@ -437,6 +671,7 @@ int arq_desenhar(void)
     arq_desenhar_barra(&buffer);
     arq_desenhar_lista(&buffer);
     arq_desenhar_rodape(&buffer);
+    if (arq.dialogo_exclusao) arq_desenhar_dialogo(&buffer);
     janela_atualizar(arq.janela, 0, 0, arq.largura, arq.altura);
     return 0;
 }
