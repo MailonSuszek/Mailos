@@ -41,6 +41,10 @@ volatile unsigned int grafico_pedido;
 volatile unsigned int grafico_atendido;
 volatile int grafico_janelas_ativas;
 volatile int grafico_cursor_visivel;   /* so aparece com janela aberta */
+/* Foco do teclado (compartilhado com o shell): 1 = shell (area preta do
+ * console), 0 = janela do topo. Clicar no console devolve o foco ao shell;
+ * clicar numa janela passa o foco para ela. */
+volatile int grafico_foco_shell = 1;
 
 /* Fila de eventos do servidor para o aplicativo dono da janela (memoria
  * compartilhada: todos os processos de usuario rodam na mesma imagem).
@@ -96,7 +100,7 @@ static int mouse_x, mouse_y;
  * Janelas
  * ------------------------------------------------------------------------- */
 
-#define MAX_JANELAS        JANELA_MAXIMO
+#define MAX_JANELAS        JANELA_TOTAL
 #define JANELA_MAX_LARGURA 1024   /* tela inteira (VBE 1024x768) */
 #define JANELA_MAX_ALTURA  768
 #define JANELA_MIN_LARGURA 200
@@ -126,10 +130,13 @@ static int mouse_x, mouse_y;
 
 typedef struct {
     int ativa;
+    int fantasma;               /* 1 = nao conta no limite de janelas normais */
     int x, y;
     int largura, altura;
     char titulo[GRAF_TITULO_MAX];
-    u32 fundo[JANELA_MAX_LARGURA * JANELA_MAX_ALTURA];
+    /* fundo salvo da tela: so o servidor usa, entao fica no heap (o .bss da
+     * imagem e reservado para o conteudo, que os apps escrevem direto) */
+    u32 *fundo;
     /* conteudo do aplicativo na area interna (passo JANELA_CONTEUDO_PASSO) */
     u32 conteudo[JANELA_MAX_LARGURA * JANELA_MAX_ALTURA];
 } janela_t;
@@ -141,7 +148,7 @@ static int pausado;
 
 /* Tabela compartilhada com os aplicativos (janela.jan, libjanela.jan): o
  * app desenha em pixels e chama janela_atualizar; o servidor recompoe. */
-volatile janela_superficie_t janelas_superficies[JANELA_MAXIMO];
+volatile janela_superficie_t janelas_superficies[JANELA_TOTAL];
 
 static int arrastando = -1;          /* janela sendo movida/redimensionada */
 static int arrastar_mover;           /* 1 = mover, 0 = redimensionar */
@@ -601,19 +608,27 @@ static void janela_trazer_frente(int indice)
     ordem[total_janelas - 1] = indice;
 }
 
-/* Cria uma janela (geometria + titulo). Retorno: indice da janela ou -1. */
-static int janela_criar(int x, int y, int largura, int altura, const char *titulo)
+/* Cria uma janela (geometria + titulo). `fantasma` = 1 nao conta no limite
+ * das janelas normais (visualizador de imagens). Retorno: indice ou -1. */
+static int janela_criar(int x, int y, int largura, int altura, const char *titulo,
+                        int fantasma)
 {
     int indice = -1;
+    int normais = 0;
+    int fantasmas = 0;
     janela_t *j;
 
-    if (!tela_ok || total_janelas >= MAX_JANELAS) return -1;
+    if (!tela_ok) return -1;
     for (int i = 0; i < MAX_JANELAS; i++) {
         if (!janelas[i].ativa) {
-            indice = i;
-            break;
+            if (indice < 0) indice = i;
+            continue;
         }
+        if (janelas[i].fantasma) fantasmas++;
+        else normais++;
     }
+    if (fantasma ? fantasmas >= JANELA_FANTASMA : normais >= JANELA_MAXIMO)
+        return -1;
     if (indice < 0) return -1;
 
     if (largura < JANELA_MIN_LARGURA) largura = JANELA_MIN_LARGURA;
@@ -624,7 +639,13 @@ static int janela_criar(int x, int y, int largura, int altura, const char *titul
     if (altura > (int)modo.altura) altura = (int)modo.altura;
 
     j = &janelas[indice];
+    j->fundo = (u32 *)chamar(SYS_ALOCAR,
+                             (u32)(JANELA_MAX_LARGURA * JANELA_MAX_ALTURA *
+                                   sizeof(u32)),
+                             0, 0);
+    if (!j->fundo) return -1;
     j->ativa = 1;
+    j->fantasma = fantasma;
     j->largura = largura;
     j->altura = altura;
     j->x = limitar(x, 0, (int)modo.largura - largura);
@@ -644,6 +665,7 @@ static int janela_criar(int x, int y, int largura, int altura, const char *titul
     ordem[total_janelas++] = indice;
     grafico_janelas_ativas = total_janelas;
     grafico_cursor_visivel = total_janelas > 0;
+    grafico_foco_shell = 0;                  /* janela nova recebe o foco */
     janelas_superficies[indice].pixels = j->conteudo;
     janelas_superficies[indice].passo = JANELA_CONTEUDO_PASSO;
     janelas_superficies[indice].largura = janela_interna_largura(j);
@@ -658,6 +680,10 @@ static void janela_encerrar(int indice)
     if (indice < 0 || indice >= MAX_JANELAS) return;
     if (arrastando == indice) arrastando = -1;
     janelas[indice].ativa = 0;
+    if (janelas[indice].fundo) {
+        chamar(SYS_LIBERAR, (u32)janelas[indice].fundo, 0, 0);
+        janelas[indice].fundo = 0;
+    }
     janelas_superficies[indice].ativa = 0;   /* aplicativo perde a superficie */
     for (int k = 0; k < total_janelas; k++)
         if (ordem[k] == indice) posicao = k;
@@ -668,6 +694,7 @@ static void janela_encerrar(int indice)
     }
     grafico_janelas_ativas = total_janelas;
     grafico_cursor_visivel = total_janelas > 0;
+    if (total_janelas == 0) grafico_foco_shell = 1;  /* sem janelas: shell */
 }
 
 /* Devolve o indice da janela (slot) no ponto, do topo para a base. */
@@ -865,6 +892,7 @@ static void tratar_mouse(const evento_t *evento)
         if (indice >= 0) {
             janela_t *j = &janelas[indice];
             int ja_no_topo = (ordem[total_janelas - 1] == indice);
+            grafico_foco_shell = 0;         /* clique na janela: foco nela */
             if (!ja_no_topo) {
                 janelas_ocultar();
                 janela_trazer_frente(indice);
@@ -900,7 +928,9 @@ static void tratar_mouse(const evento_t *evento)
             }
             return;
         }
-        /* clique no fundo da tela: nada acontece (quem abre janelas e o app) */
+        /* clique no fundo (area preta do console): o foco volta ao shell;
+         * a janela continua na tela, mas o teclado deixa de ir para ela */
+        grafico_foco_shell = 1;
     }
 }
 
@@ -924,7 +954,8 @@ static void tratar_eventos(void)
             /* teclado: entrega a tecla ao app da janela do topo (setas,
              * Enter, Esc...). O shell esta dentro do app enquanto ele roda. */
             if (evento->tipo == EVENTO_TECLA_BAIXO) {
-                if (!pausado && total_janelas > 0)
+                /* so entrega a janela quando ela tem o foco do teclado */
+                if (!pausado && total_janelas > 0 && !grafico_foco_shell)
                     evento_enviar(ordem[total_janelas - 1], GRAF_EVENTO_TECLA,
                                   0, 0, (int)evento->codigo,
                                   evento->caractere, evento->modificadores,
@@ -1027,7 +1058,8 @@ void servidor_iniciar(void)
                 superficie_adicionar(&pedido);
             } else if (tipo == GRAF_LIMPAR) {
                 superficies_limpar();
-            } else if (tipo == GRAF_JANELA_ABRIR) {
+            } else if (tipo == GRAF_JANELA_ABRIR ||
+                       tipo == GRAF_JANELA_ABRIR_FANTASMA) {
                 int x = 80 + total_janelas * 40;
                 int y = 60 + total_janelas * 40;
                 int largura = JANELA_PADRAO_LARGURA;
@@ -1056,7 +1088,8 @@ void servidor_iniciar(void)
                 cursor_esconder();
                 janelas_ocultar();
                 grafico_ultima_janela = janela_criar(x, y, largura, altura,
-                                                    titulo);
+                                                    titulo,
+                                                    tipo == GRAF_JANELA_ABRIR_FANTASMA);
                 janelas_mostrar();
                 cursor_redesenhar();
                 grafico_janelas_criadas++;

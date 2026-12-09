@@ -7,7 +7,12 @@
 #ifndef MAILOS_GRAFICO_PROTOCOLO_H
 #define MAILOS_GRAFICO_PROTOCOLO_H
 
-#define JANELA_MAXIMO 2
+/* Janelas normais (aplicativos) e janelas "fantasma" (visualizador de
+ * imagens): as fantasma NAO contam no limite das normais - com dois apps
+ * abertos uma imagem ainda abre. */
+#define JANELA_MAXIMO   2
+#define JANELA_FANTASMA 2
+#define JANELA_TOTAL    (JANELA_MAXIMO + JANELA_FANTASMA)
 
 /* tipos de mensagem da fila "grafico" */
 #define GRAF_SUPERFICIE        3
@@ -17,6 +22,7 @@
 #define GRAF_JANELA_ABRIR      7
 #define GRAF_CONTEUDO_ATUALIZAR 8
 #define GRAF_JANELA_FECHAR     9
+#define GRAF_JANELA_ABRIR_FANTASMA 10
 
 /* dados da mensagem GRAF_SUPERFICIE */
 typedef struct {

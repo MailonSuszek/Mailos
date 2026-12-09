@@ -13,7 +13,7 @@ typedef unsigned char u8;
 
 /* Tabela preenchida pelo servidor grafico (definida em servidor_grafico.c):
  * descreve a area interna de cada janela. Somente leitura para o app. */
-extern volatile janela_superficie_t janelas_superficies[JANELA_MAXIMO];
+extern volatile janela_superficie_t janelas_superficies[JANELA_TOTAL];
 
 /* porta unica para o nucleo (src/include/mailos_syscall.h) */
 #define jan_syscall(num, a1, a2, a3) mailos_syscall((num), (a1), (a2), (a3))
@@ -23,7 +23,8 @@ static int jan_fila(void)
     return jan_syscall(SYS_IPC_CRIAR, (u32)"grafico", 0, 0);
 }
 
-int janela_abrir(const char *titulo, int x, int y, int largura, int altura)
+static int jan_abrir(const char *titulo, int x, int y, int largura, int altura,
+                     unsigned int tipo)
 {
     mensagem_ipc_t mensagem;
     int dados[4];
@@ -38,7 +39,7 @@ int janela_abrir(const char *titulo, int x, int y, int largura, int altura)
     dados[2] = largura;
     dados[3] = altura;
     for (u32 i = 0; i < sizeof(mensagem); i++) ((u8 *)&mensagem)[i] = 0;
-    mensagem.tipo = GRAF_JANELA_ABRIR;
+    mensagem.tipo = tipo;
     for (u32 i = 0; i < sizeof(dados); i++)
         mensagem.dados[i] = ((u8 *)dados)[i];
     if (titulo) {
@@ -67,13 +68,25 @@ int janela_abrir(const char *titulo, int x, int y, int largura, int altura)
     return -1;
 }
 
+int janela_abrir(const char *titulo, int x, int y, int largura, int altura)
+{
+    return jan_abrir(titulo, x, y, largura, altura, GRAF_JANELA_ABRIR);
+}
+
+/* Janela "fantasma": nao conta no limite das janelas normais. */
+int janela_abrir_fantasma(const char *titulo, int x, int y, int largura,
+                          int altura)
+{
+    return jan_abrir(titulo, x, y, largura, altura, GRAF_JANELA_ABRIR_FANTASMA);
+}
+
 int janela_fechar(int janela)
 {
     mensagem_ipc_t mensagem;
     int dados[1];
     int fila;
 
-    if (janela < 0 || janela >= JANELA_MAXIMO) return -1;
+    if (janela < 0 || janela >= JANELA_TOTAL) return -1;
     fila = jan_fila();
     if (fila < 0) return -1;
     dados[0] = janela;
@@ -151,7 +164,7 @@ int janela_evento_janela(int janela, grafico_evento_t *saida)
 int janela_superficie(int janela, janela_superficie_t *saida)
 {
     if (!saida) return -1;
-    if (janela < 0 || janela >= JANELA_MAXIMO) {
+    if (janela < 0 || janela >= JANELA_TOTAL) {
         saida->ativa = 0;
         saida->largura = 0;
         saida->altura = 0;
@@ -189,7 +202,7 @@ int janela_atualizar(int janela, int x, int y, int largura, int altura)
     int dados[5];
     int fila;
 
-    if (janela < 0 || janela >= JANELA_MAXIMO) return -1;
+    if (janela < 0 || janela >= JANELA_TOTAL) return -1;
     if (!janelas_superficies[janela].ativa) return -1;
     if (largura <= 0 || altura <= 0) return 0;
 

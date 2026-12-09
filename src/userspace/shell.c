@@ -17,6 +17,7 @@
 #include "mailos_syscall.h"
 #include "grafico_protocolo.h"
 #include "pedido_apps.h"
+#include "entrada.h"
 
 typedef unsigned int u32;
 typedef unsigned char u8;
@@ -88,6 +89,7 @@ pedido_apps_t pedido_apps;
 extern volatile unsigned int grafico_pedido;
 extern volatile unsigned int grafico_atendido;
 extern volatile int grafico_janelas_ativas;
+extern volatile int grafico_foco_shell;   /* 1 = teclado vai para o shell */
 
 /* porta unica para o nucleo (src/include/mailos_syscall.h) */
 #define syscall(num, a1, a2, a3) mailos_syscall((num), (a1), (a2), (a3))
@@ -166,53 +168,205 @@ static void extrair_palavra(const char *linha, int indice, char *saida, int maxi
     }
 }
 
+/* ---------------------------------------------------------------------------
+ * Linha de comando: historico (setas cima/baixo) e edicao (esquerda/direita,
+ * Home/End, Delete e backspace).
+ *
+ * O console do Mailos nao tem cursor enderecavel: '\b' apaga a celula e recua
+ * uma posicao. Por isso, nas teclas especiais a linha e redesenhada inteira:
+ * apaga o que esta na tela e reimprime o buffer, com '|' marcando o cursor
+ * quando ele esta no meio da linha.
+ * ------------------------------------------------------------------------- */
+#define HISTORICO_MAXIMO 16
+
+static char historico[HISTORICO_MAXIMO][256];
+static int historico_total;               /* comandos guardados */
+static int historico_pos;                 /* posicao exibida (== total: linha nova) */
+static char historico_rascunho[256];      /* linha digitada antes de navegar */
+static int tela_n;                        /* caracteres visiveis da linha atual */
+
+static int tamanho_texto(const char *s)
+{
+    int n = 0;
+    while (s[n]) n++;
+    return n;
+}
+
+static void copiar_texto(char *destino, const char *origem)
+{
+    int i = 0;
+    while (origem[i]) { destino[i] = origem[i]; i++; }
+    destino[i] = 0;
+}
+
+static void historico_guardar(const char *linha)
+{
+    if (!linha[0]) return;                /* comando vazio nao entra */
+    if (historico_total > 0 &&
+        texto_igual(historico[historico_total - 1], linha)) return;
+    if (historico_total == HISTORICO_MAXIMO) {   /* o mais antigo sai */
+        for (int i = 1; i < HISTORICO_MAXIMO; i++)
+            copiar_texto(historico[i - 1], historico[i]);
+        historico_total--;
+    }
+    copiar_texto(historico[historico_total], linha);
+    historico_total++;
+}
+
+/* apaga a linha visivel: cada '\b' do console apaga a celula e recua */
+static void tela_apagar(void)
+{
+    while (tela_n > 0) { print("\b"); tela_n--; }
+}
+
+/* redesenha o buffer; mostra '|' na posicao do cursor se ela nao for o fim */
+static void tela_desenhar(const char *buf, int n, int pos)
+{
+    char s[2];
+    tela_apagar();
+    for (int i = 0; i < n; i++) {
+        if (i == pos && pos < n) { s[0] = '|'; s[1] = 0; print(s); tela_n++; }
+        s[0] = buf[i]; s[1] = 0;
+        print(s);
+        tela_n++;
+    }
+}
+
+/* Atende pedidos de outros apps e mantem as janelas vivas (os apps rodam em
+ * passos cooperativos) enquanto o shell espera tecla. */
+static void bombear_apps(void)
+{
+    /* pedido de outro app (ex.: duplo clique numa foto): carrega o
+     * .sapp necessario e abre */
+    if (pedido_apps.abrir_foto) {
+        pedido_apps.abrir_foto = 0;
+        if (garantir_app(shell_origem_iso, "fotos.sapp",
+                         APP_FOTOS_ENDERECO, &app_fotos_carregado))
+            fotos_iniciar(pedido_apps.caminho);
+    }
+    /* mantem as janelas dos apps vivas, cada um na sua area */
+    if (app_arquivos_carregado) {
+        arquivos_bombear();
+        if (!arquivos_abertos()) app_arquivos_carregado = 0;
+    }
+    if (app_ultra_carregado) {
+        ultra_bombear();
+        if (!ultra_abertos()) app_ultra_carregado = 0;
+    }
+    if (app_config_carregado) {
+        cfg_bombear();
+        if (!cfg_abertos()) app_config_carregado = 0;
+    }
+    if (app_fotos_carregado) {
+        fotos_bombear();
+        if (!fotos_abertos()) app_fotos_carregado = 0;
+    }
+}
+
 static int ler_linha(char *buf, int max, const char *prompt)
 {
     int n = 0;
+    int pos = 0;
     if (prompt) print(prompt);
+    tela_n = 0;
+    historico_pos = historico_total;
     for (;;) {
         int c = syscall(SYS_LER_TECLA, 0, 0, 0);
         if (c < 0) {                        /* nada na fila: cede a CPU */
-            /* pedido de outro app (ex.: duplo clique numa foto): carrega o
-             * .sapp necessario e abre */
-            if (pedido_apps.abrir_foto) {
-                pedido_apps.abrir_foto = 0;
-                if (garantir_app(shell_origem_iso, "fotos.sapp",
-                                 APP_FOTOS_ENDERECO, &app_fotos_carregado))
-                    fotos_iniciar(pedido_apps.caminho);
-            }
-            /* mantem as janelas dos apps vivas, cada um na sua area */
-            if (app_arquivos_carregado) {
-                arquivos_bombear();
-                if (!arquivos_abertos()) app_arquivos_carregado = 0;
-            }
-            if (app_ultra_carregado) {
-                ultra_bombear();
-                if (!ultra_abertos()) app_ultra_carregado = 0;
-            }
-            if (app_config_carregado) {
-                cfg_bombear();
-                if (!cfg_abertos()) app_config_carregado = 0;
-            }
-            if (app_fotos_carregado) {
-                fotos_bombear();
-                if (!fotos_abertos()) app_fotos_carregado = 0;
-            }
+            bombear_apps();
             syscall(SYS_CEDER, 0, 0, 0);
             continue;
         }
-        if (c == '\n' || c == '\r') { buf[n] = 0; print("\n"); return n; }
-        if (c == '\b' || c == 127) {         /* backspace */
-            if (n > 0) { n--; print("\b \b"); }
+        if (grafico_janelas_ativas > 0 && !grafico_foco_shell) {
+            /* o teclado pertence a janela em foco: descarta a tecla (o shell
+             * so volta a digitar quando o mouse clicar na area do console) */
+            bombear_apps();
+            continue;
+        }
+        if (c == '\n' || c == '\r') {
+            buf[n] = 0;
+            if (pos < n) {
+                /* tira o '|' do meio sem apagar o comando: apaga a linha com
+                 * o marcador e reimprime o texto puro */
+                char s[2];
+                tela_apagar();
+                for (int i = 0; i < n; i++) {
+                    s[0] = buf[i];
+                    s[1] = 0;
+                    print(s);
+                }
+                tela_n = n;
+            }
+            print("\n");
+            historico_guardar(buf);
+            historico_pos = historico_total;
+            return n;
+        }
+        if (c == TECLA_ACIMA || c == TECLA_ABAIXO) {
+            int nova = historico_pos + (c == TECLA_ACIMA ? -1 : 1);
+            if (nova < 0 || nova > historico_total) continue;
+            if (historico_pos == historico_total)
+                copiar_texto(historico_rascunho, buf);  /* guarda a linha em edicao */
+            historico_pos = nova;
+            if (historico_pos == historico_total)
+                copiar_texto(buf, historico_rascunho);
+            else
+                copiar_texto(buf, historico[historico_pos]);
+            n = tamanho_texto(buf);
+            if (n > max - 1) n = max - 1;
+            buf[n] = 0;
+            pos = n;
+            tela_desenhar(buf, n, pos);
+            continue;
+        }
+        if (c == TECLA_ESQ) {
+            if (pos > 0) { pos--; tela_desenhar(buf, n, pos); }
+            continue;
+        }
+        if (c == TECLA_DIR) {
+            if (pos < n) { pos++; tela_desenhar(buf, n, pos); }
+            continue;
+        }
+        if (c == TECLA_HOME) {
+            if (pos > 0) { pos = 0; tela_desenhar(buf, n, pos); }
+            continue;
+        }
+        if (c == TECLA_FIM) {
+            if (pos < n) { pos = n; tela_desenhar(buf, n, pos); }
+            continue;
+        }
+        if (c == '\b') {                    /* backspace */
+            if (pos > 0) {
+                for (int i = pos - 1; i < n - 1; i++) buf[i] = buf[i + 1];
+                n--;
+                pos--;
+                if (pos == n) { print("\b"); tela_n--; }
+                else tela_desenhar(buf, n, pos);
+            }
+            continue;
+        }
+        if (c == TECLA_DEL) {               /* delete sob o cursor (0x7F) */
+            if (pos < n) {
+                for (int i = pos; i < n - 1; i++) buf[i] = buf[i + 1];
+                n--;
+                tela_desenhar(buf, n, pos);
+            }
             continue;
         }
         if (c < 32 || c > 126) continue;     /* ignora teclas especiais */
         if (n < max - 1) {
-            buf[n++] = (char)c;
-            char s[2];
-            s[0] = (char)c;
-            s[1] = 0;
-            print(s);
+            for (int i = n; i > pos; i--) buf[i] = buf[i - 1];
+            buf[pos++] = (char)c;
+            n++;
+            if (pos == n) {                 /* digitando no fim: eco direto */
+                char s[2];
+                s[0] = (char)c;
+                s[1] = 0;
+                print(s);
+                tela_n++;
+            } else {
+                tela_desenhar(buf, n, pos);
+            }
         }
     }
 }

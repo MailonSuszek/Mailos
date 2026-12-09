@@ -185,7 +185,8 @@ int fotos_iniciar(const char *caminho)
     texto_concatenar(titulo, fotos.nome, sizeof(titulo));
     if (id > 0) texto_concatenar(titulo, " 2", sizeof(titulo));
     fotos_geometria_inicial(id, &x, &y, &largura, &altura);
-    fotos.janela = janela_abrir(titulo, x, y, largura, altura);
+    /* janela fantasma: nao conta no limite de 2 janelas normais */
+    fotos.janela = janela_abrir_fantasma(titulo, x, y, largura, altura);
     if (fotos.janela < 0) return -1;
 
     fotos_fonte_carregar();

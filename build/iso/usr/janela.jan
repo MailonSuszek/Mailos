@@ -22,12 +22,19 @@
 #include "fer.fer"
 #include "grafico_protocolo.h"
 
-/* JANELA_MAXIMO, GRAF_CONTEUDO_ATUALIZAR e janela_superficie_t sao o
- * contrato compartilhado com o servidor grafico (grafico_protocolo.h). */
+/* JANELA_MAXIMO, JANELA_TOTAL, GRAF_CONTEUDO_ATUALIZAR e janela_superficie_t
+ * sao o contrato compartilhado com o servidor grafico (grafico_protocolo.h). */
 
 /* Abre uma janela com titulo e geometria pedidos e espera o servidor
- * grafico cria-la. Retorno: indice (0 .. JANELA_MAXIMO-1) ou -1 em erro. */
+ * grafico cria-la. Retorno: indice (0 .. JANELA_TOTAL-1) ou -1 em erro. */
 int janela_abrir(const char *titulo, int x, int y, int largura, int altura);
+
+/* Como janela_abrir, mas cria uma janela "fantasma": ela NAO conta no limite
+ * de janelas normais (JANELA_MAXIMO) - usada pelo visualizador de imagens
+ * para abrir mesmo com dois aplicativos abertos.
+ * Retorno: indice (0 .. JANELA_TOTAL-1) ou -1 em erro. */
+int janela_abrir_fantasma(const char *titulo, int x, int y, int largura,
+                          int altura);
 
 /* Pede ao servidor grafico para fechar a janela. Retorno: 0 ok, -1 erro. */
 int janela_fechar(int janela);
@@ -41,7 +48,7 @@ int janela_ativa(int janela);
  * Retorno: 1 = evento lido, 0 = nenhum evento desta janela. */
 int janela_evento_janela(int janela, grafico_evento_t *saida);
 
-/* Copia o estado da area interna da janela (0 .. JANELA_MAXIMO-1).
+/* Copia o estado da area interna da janela (0 .. JANELA_TOTAL-1).
  * Retorno: 0 = janela aberta; -1 = fechada/indice invalido (saida zerada). */
 int janela_superficie(int janela, janela_superficie_t *saida);
 
