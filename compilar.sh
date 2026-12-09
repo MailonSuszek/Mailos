@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================================
-# Mailos Beta v0.1 - Construcao 0.21.2026
+# Mailos Beta v0.1 - Construcao 0.22.2026
 # Compila o nucleo, cria a imagem de disquete, gera a ISO com genisoimage e
 # executa o QEMU com a ISO.
 #
@@ -37,7 +37,7 @@ for ferramenta in gcc ld nasm objcopy genisoimage qemu-system-i386 tar ar; do
 done
 
 echo "=============================================================="
-echo " Mailos Beta v0.1 - Construcao 0.21.2026"
+echo " Mailos Beta v0.1 - Construcao 0.22.2026"
 echo "=============================================================="
 
 # TUDO que o nucleo embute (incbin) e regenerado nesta compilacao: apaga os
@@ -58,7 +58,7 @@ mkdir -p build/obj build/iso/inicio/iso build/iso/inicio/disco build/iso/nucleo 
 # Mailos, tambem no disco Ultra. A iso carrega o pacote apenas como
 # distribuicao: o comando "atualizar" so funciona no sistema do disco.
 # A construcao vem SEMPRE de src/include/versao.h (fonte unica da verdade):
-# "0.21.2026" vira "0_20_2026". Quando a construcao muda, a letra volta para
+# "0.22.2026" vira "0_22_2026". Quando a construcao muda, a letra volta para
 # _a: o ultimo valor usado fica em atualização/construcao.txt e, se for
 # outro, o contador e zerado automaticamente.
 mkdir -p "atualização"
@@ -119,7 +119,7 @@ mkdir -p build build/pacote_tmp
 {
     echo "MAILOS BETA v0.1 - PACOTE DE ATUALIZACAO"
     echo "pacote: $PACOTE"
-    echo "versao: 0.21.2026"
+    echo "versao: 0.22.2026"
     echo "data da compilacao: $(date +%Y-%m-%d)"
     echo "conteudo:"
     echo "  manifesto.txt"
@@ -144,7 +144,7 @@ mkdir -p build build/pacote_tmp
 # entao o "instalar" grava no disco exatamente o texto da ISO - nunca um
 # texto antigo ou diferente.
 cat > build/leiame.txt <<'EOF'
-MAILOS BETA v0.1 - CONSTRUCAO 0.21.2026
+MAILOS BETA v0.1 - CONSTRUCAO 0.22.2026
 Sistema operacional independente para arquitetura x86 (32 bits).
 ISO inicializavel (El Torito sem emulacao) lendo arquivos do CD-ROM.
 Layout (cada arquivo separado, sem imagem de disquete dentro):

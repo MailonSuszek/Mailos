@@ -1,4 +1,4 @@
-# Mailos Beta v0.1 — Construção 0.21.2026
+# Mailos Beta v0.1 — Construção 0.22.2026
 
 Sistema operacional escrito do zero para **x86 de 32 bits**:
 bootloader próprio, kernel monolítico, sistema de arquivos **UltraFS**, pilha

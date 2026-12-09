@@ -422,6 +422,10 @@ int ultra_remover(u32 pai, const char *nome)
         inode.inicio = 0;
         inode.blocos = 0;
         ultra_gravar_inode(numero_inode, &inode);
+        /* A exclusao so e confirmada depois de chegar ao disco: o cache e
+         * write-back e, sem esta sincronizacao, um reinicio sem
+         * desligamento limpo descarta a mudanca e o arquivo reaparece. */
+        ultra_sincronizar();
         return 1;
     }
     return 0;
