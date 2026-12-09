@@ -8,6 +8,7 @@
 #include "janela.jan"
 #include "fonte5x7.h"
 #include "texto.str"
+#include "versao_util.h"
 
 #define COR_BRANCO          FER_RGB(255, 255, 255)
 #define COR_FUNDO           FER_RGB(248, 250, 253)
@@ -831,10 +832,12 @@ static void cfg_desenhar_sobre(fer_buffer_t *b)
     int x = cfg.conteudo_x;
     int limite = cfg_limite_conteudo();
     char linha[192];
+    char nome_versao[32];
     int y = cfg_desenhar_cabecalho(b, "Sobre",
                                   "Informações do sistema Mailos.");
 
-    cfg_linha(b, x, &y, limite, "Mailos Beta v0.1", COR_AZUL, th + 6);
+    versao_nome(nome_versao, sizeof(nome_versao), "Mailos");
+    cfg_linha(b, x, &y, limite, nome_versao, COR_AZUL, th + 6);
     cfg_linha(b, x, &y, limite, "Sistema operacional x86 (32 bits)",
               COR_TEXTO, th + 6);
     cfg_linha(b, x, &y, limite, "Sistema de arquivos: Ultra", COR_TEXTO,

@@ -1,4 +1,4 @@
-# Mailos Beta v0.1 — Construção 0.23.2026
+# Mailos Beta v0.1
 
 Sistema operacional escrito do zero para **x86 de 32 bits**:
 bootloader próprio, kernel monolítico, sistema de arquivos **UltraFS**, pilha
@@ -30,10 +30,14 @@ TCP/IP, interface gráfica e shell interativo.
   pastas, ícones por tipo de arquivo e barra de status. Pela ISO mostra o CD
   (`/iso`); pelo disco mostra o UltraFS. No disco, permite excluir pacotes de
   atualização (`.auto`) de `/atualização`, com confirmação (tecla `Del` ou
-  botão `Excluir`). Duplo clique num arquivo `.img` abre o visualizador.
-- **Fotos** (`fotos.sapp`): visualizador de imagens MIMG (`.img`) em janela,
+  botão `Excluir`). Duplo clique (ou Enter) num arquivo `.img` abre o
+  visualizador de imagens; num `.txt`, o app Docs.
+- **Imagem** (`imagem.sapp`): visualizador de imagens MIMG (`.img`) em janela,
   somente leitura, com a imagem escalada para caber; aceita até duas janelas
   abertas ao mesmo tempo.
+- **Docs** (`docs.sapp`): leitor de texto (`.txt`) em janela, somente leitura,
+  com rolagem por setas, Home/End, Page Up/Down e roda do mouse; aceita até
+  duas janelas abertas ao mesmo tempo.
 - **Ultra** (`ultra.sapp`): gerenciador de discos em janela, com confirmação
   antes das operações - lista os discos, formata o selecionado e instala o
   Mailos. Pela ISO oferece as três funções; no sistema instalado no disco,

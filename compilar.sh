@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================================
-# Mailos Beta v0.1 - Construcao 0.23.2026
+# Mailos Beta v0.1 - compila o nucleo, a ISO e o pacote de atualizacao
 # Compila o nucleo, cria a imagem de disquete, gera a ISO com genisoimage e
 # executa o QEMU com a ISO.
 #
@@ -13,6 +13,17 @@ set -euo pipefail
 
 RAIZ="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$RAIZ"
+
+# --- versao do sistema: UM lugar so (fonte unica da verdade) --------------
+# A construcao vem SEMPRE de src/include/versao.h; todo o resto deste script
+# (rotulo da ISO, manifesto do pacote, LEIAME) usa estes valores. Trocar a
+# construcao la muda tudo aqui de uma vez - nenhum app tem numero proprio.
+VERSAO_TEXTO=$(sed -n 's/^#define MAILOS_CONSTRUCAO "\(.*\)"$/\1/p' src/include/versao.h)
+CONSTRUCAO_PACOTE="${VERSAO_TEXTO//./_}"
+if [ -z "$VERSAO_TEXTO" ]; then
+    echo "ERRO: nao consegui ler MAILOS_CONSTRUCAO de src/include/versao.h." >&2
+    exit 1
+fi
 
 MODO_COMPILAR=0
 MODO_TESTE=0
@@ -37,7 +48,7 @@ for ferramenta in gcc ld nasm objcopy genisoimage qemu-system-i386 tar ar; do
 done
 
 echo "=============================================================="
-echo " Mailos Beta v0.1 - Construcao 0.23.2026"
+echo " Mailos Beta v0.1 - Construcao $VERSAO_TEXTO"
 echo "=============================================================="
 
 # TUDO que o nucleo embute (incbin) e regenerado nesta compilacao: apaga os
@@ -58,16 +69,10 @@ mkdir -p build/obj build/iso/inicio/iso build/iso/inicio/disco build/iso/nucleo 
 # Mailos, tambem no disco Ultra. A iso carrega o pacote apenas como
 # distribuicao: o comando "atualizar" so funciona no sistema do disco.
 # A construcao vem SEMPRE de src/include/versao.h (fonte unica da verdade):
-# "0.23.2026" vira "0_23_2026". Quando a construcao muda, a letra volta para
+# a versao "x.y.z" vira "x_y_z". Quando a construcao muda, a letra volta para
 # _a: o ultimo valor usado fica em atualização/construcao.txt e, se for
 # outro, o contador e zerado automaticamente.
 mkdir -p "atualização"
-VERSAO_TEXTO=$(sed -n 's/^#define MAILOS_CONSTRUCAO "\(.*\)"$/\1/p' src/include/versao.h)
-CONSTRUCAO_PACOTE="${VERSAO_TEXTO//./_}"
-if [ -z "$CONSTRUCAO_PACOTE" ]; then
-    echo "ERRO: nao consegui ler MAILOS_CONSTRUCAO de src/include/versao.h." >&2
-    exit 1
-fi
 echo "      construcao (de versao.h): $CONSTRUCAO_PACOTE"
 
 # Arquivos de usuario: vao para usr/ na ISO e no pacote de atualizacao.
@@ -119,7 +124,7 @@ mkdir -p build build/pacote_tmp
 {
     echo "MAILOS BETA v0.1 - PACOTE DE ATUALIZACAO"
     echo "pacote: $PACOTE"
-    echo "versao: 0.23.2026"
+    echo "versao: $VERSAO_TEXTO"
     echo "data da compilacao: $(date +%Y-%m-%d)"
     echo "conteudo:"
     echo "  manifesto.txt"
@@ -131,7 +136,8 @@ mkdir -p build build/pacote_tmp
     echo "  sapp/arquivos.sapp"
     echo "  sapp/ultra.sapp"
     echo "  sapp/configuracoes.sapp"
-    echo "  sapp/fotos.sapp"
+    echo "  sapp/imagem.sapp"
+    echo "  sapp/docs.sapp"
     echo "  docs/LEIAME.TXT"
     echo "  atualização/gere.atua"
     echo "  inicio/disco/inimin.disk"
@@ -143,8 +149,9 @@ mkdir -p build build/pacote_tmp
 # pacote .auto). O nucleo embute este mesmo arquivo (src/kernel/atualiza.asm),
 # entao o "instalar" grava no disco exatamente o texto da ISO - nunca um
 # texto antigo ou diferente.
-cat > build/leiame.txt <<'EOF'
-MAILOS BETA v0.1 - CONSTRUCAO 0.23.2026
+{
+echo "MAILOS BETA v0.1 - CONSTRUCAO $VERSAO_TEXTO"
+cat <<'EOF'
 Sistema operacional independente para arquitetura x86 (32 bits).
 ISO inicializavel (El Torito sem emulacao) lendo arquivos do CD-ROM.
 Layout (cada arquivo separado, sem imagem de disquete dentro):
@@ -172,7 +179,8 @@ Layout (cada arquivo separado, sem imagem de disquete dentro):
   sapp/arquivos.sapp       Gerenciador de Arquivos (app de sistema, executavel)
   sapp/ultra.sapp          Ultra (gerenciador de discos: listar/formatar/instalar)
   sapp/configuracoes.sapp  Configuracoes (atualizar, rede e sobre em janela)
-  sapp/fotos.sapp          Fotos (visualizador de imagens MIMG, somente leitura)
+  sapp/imagem.sapp         Imagem (visualizador de imagens MIMG, somente leitura)
+  sapp/docs.sapp           Docs (visualizador de texto .txt, somente leitura)
   usr/imagem.img           cabecalho do decodificador de imagens MIMG
   usr/libimagem.img        decodificador de imagens MIMG compilado
   imagem/logo.img          logo do boot (exibida 3 s antes do shell)
@@ -185,6 +193,7 @@ O bootloader Mailos carrega os arquivos diretamente do CD-ROM (ISO9660).
 A interface inicia sempre em modo de video (framebuffer VBE), sem modo texto,
 e exibe os textos com a fonte bitmap .fnt.
 EOF
+} > build/leiame.txt
 
 # bootloaders (disco e CD): montados ANTES do nucleo; os de disco sao embutidos
 # no nucleo (src/kernel/bootdisk.asm) para o "instalar" gravar a area de boot.
@@ -274,14 +283,24 @@ for fonte in aplicativos/configuracoes/*.sapp; do
         -x c -c "$fonte" -o "build/userspace/cfg_${nome}.o"
 done
 
-echo "      gcc aplicativos/fotos/*.sapp (Fotos - visualizador de imagens)"
-for fonte in aplicativos/fotos/*.sapp; do
+echo "      gcc aplicativos/imagem/*.sapp (Imagem - visualizador de imagens)"
+for fonte in aplicativos/imagem/*.sapp; do
     nome="$(basename "$fonte" .sapp)"
     gcc -m32 -std=gnu11 -O2 -ffreestanding -fno-pie -fno-pic -fno-stack-protector \
         -fno-builtin -fno-zero-initialized-in-bss -mno-sse -mno-mmx -mno-80387 \
         -msoft-float -nostdlib \
-        -Isrc/include -Iaplicativos/fotos -I bibliotecas -I grafico \
-        -x c -c "$fonte" -o "build/userspace/fot_${nome}.o"
+        -Isrc/include -Iaplicativos/imagem -I bibliotecas -I grafico \
+        -x c -c "$fonte" -o "build/userspace/img_${nome}.o"
+done
+
+echo "      gcc aplicativos/docs/*.sapp (Docs - visualizador de texto)"
+for fonte in aplicativos/docs/*.sapp; do
+    nome="$(basename "$fonte" .sapp)"
+    gcc -m32 -std=gnu11 -O2 -ffreestanding -fno-pie -fno-pic -fno-stack-protector \
+        -fno-builtin -fno-zero-initialized-in-bss -mno-sse -mno-mmx -mno-80387 \
+        -msoft-float -nostdlib \
+        -Isrc/include -Iaplicativos/docs -I bibliotecas -I grafico \
+        -x c -c "$fonte" -o "build/userspace/doc_${nome}.o"
 done
 
 echo "      gcc atualização/gerenciador.c (espaco de usuario ring 3)"
@@ -373,17 +392,19 @@ ld -m elf_i386 -T src/userspace/shell.ld -o build/userspace/shell.elf \
     build/userspace/cfg_configuracoes.o build/userspace/cfg_interface.o \
     build/userspace/cfg_atualizar.o build/userspace/cfg_rede.o \
     build/userspace/cfg_sobre.o \
-    build/userspace/fot_fotos.o build/userspace/fot_interface.o \
+    build/userspace/img_imagem.o build/userspace/img_interface.o \
+    build/userspace/doc_docs.o build/userspace/doc_interface.o \
     build/libimagem.img build/libeventos.evt build/libfer.fer \
     build/libjanela.jan build/libtexto.str
 # shell.usr sem as secoes .app_*: cada app vira um executavel SEPARADO, so
 # com o seu proprio codigo (secoes e enderecos definidos em shell.ld)
-objcopy -R .app_arquivos -R .app_ultra -R .app_config -R .app_fotos -O binary \
+objcopy -R .app_arquivos -R .app_ultra -R .app_config -R .app_imagem -R .app_docs -O binary \
     build/userspace/shell.elf build/shell.usr
 objcopy --only-section=.app_arquivos -O binary build/userspace/shell.elf build/arquivos.sapp
 objcopy --only-section=.app_ultra -O binary build/userspace/shell.elf build/ultra.sapp
 objcopy --only-section=.app_config -O binary build/userspace/shell.elf build/configuracoes.sapp
-objcopy --only-section=.app_fotos -O binary build/userspace/shell.elf build/fotos.sapp
+objcopy --only-section=.app_imagem -O binary build/userspace/shell.elf build/imagem.sapp
+objcopy --only-section=.app_docs -O binary build/userspace/shell.elf build/docs.sapp
 
 echo "[2/6] Montando assembly..."
 for asm in src/boot/entrada.asm src/kernel/*.asm; do
@@ -420,7 +441,8 @@ mkdir -p build/iso/sapp
 cp build/arquivos.sapp build/iso/sapp/arquivos.sapp
 cp build/ultra.sapp build/iso/sapp/ultra.sapp
 cp build/configuracoes.sapp build/iso/sapp/configuracoes.sapp
-cp build/fotos.sapp build/iso/sapp/fotos.sapp
+cp build/imagem.sapp build/iso/sapp/imagem.sapp
+cp build/docs.sapp build/iso/sapp/docs.sapp
 # na ISO: apenas a pasta atualização/ vazia, para passar ao disco - e ali que
 # o comando "atualizar" baixa do GitHub e instala os pacotes .auto
 mkdir -p build/iso/atualização

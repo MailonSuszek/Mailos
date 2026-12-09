@@ -7,7 +7,8 @@ manifesto.txt
 nucleo/mailos.krn
 sapp/arquivos.sapp
 sapp/configuracoes.sapp
-sapp/fotos.sapp
+sapp/docs.sapp
+sapp/imagem.sapp
 sapp/ultra.sapp
 usr/console.con
 usr/eventos.evt

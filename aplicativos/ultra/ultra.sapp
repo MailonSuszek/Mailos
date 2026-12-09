@@ -12,6 +12,7 @@
 #include "grafico_protocolo.h"
 #include "janela.jan"
 #include "texto.str"
+#include "versao_util.h"
 
 ultra_estado_t ultra;
 
@@ -240,7 +241,7 @@ int ultra_iniciar(void)
 
     char titulo[GRAF_TITULO_MAX];
     int x, y, largura, altura;
-    texto_copiar(titulo, "ULTRA", sizeof(titulo));
+    versao_nome(titulo, sizeof(titulo), "ULTRA");
     if (id > 0) texto_concatenar(titulo, " 2", sizeof(titulo));
     ultra_geometria_inicial(id, &x, &y, &largura, &altura);
     ultra.janela = janela_abrir(titulo, x, y, largura, altura);

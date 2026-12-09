@@ -766,7 +766,8 @@ static const char *const copiar_iso_disco[][2] = {
     { "sapp/arquivos.sapp", "/sapp/arquivos.sapp" },
     { "sapp/ultra.sapp", "/sapp/ultra.sapp" },
     { "sapp/configuracoes.sapp", "/sapp/configuracoes.sapp" },
-    { "sapp/fotos.sapp", "/sapp/fotos.sapp" },
+    { "sapp/imagem.sapp", "/sapp/imagem.sapp" },
+    { "sapp/docs.sapp", "/sapp/docs.sapp" },
     /* copias dos bootloaders de disco: o "instalar" tambem os grava nos
      * setores de boot; aqui ficam como arquivos visiveis em /disco (mesmo
      * destino que o pacote de atualizacao usa) */

@@ -1,7 +1,7 @@
 MAILOS BETA v0.1 - PACOTE DE ATUALIZACAO
-pacote: 0_23_2026_n.auto
-versao: 0.23.2026
-data da compilacao: 2026-12-08
+pacote: 0_24_2026_p.auto
+versao: 0.24.2026
+data da compilacao: 2026-12-09
 conteudo:
   manifesto.txt
   nucleo/mailos.krn
@@ -27,7 +27,8 @@ conteudo:
   sapp/arquivos.sapp
   sapp/ultra.sapp
   sapp/configuracoes.sapp
-  sapp/fotos.sapp
+  sapp/imagem.sapp
+  sapp/docs.sapp
   docs/LEIAME.TXT
   atualização/gere.atua
   inicio/disco/inimin.disk

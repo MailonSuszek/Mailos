@@ -11,8 +11,9 @@
 #define PEDIDO_CAMINHO_MAX 256
 
 typedef struct {
-    int abrir_foto;                     /* 1 = abrir o visualizador de fotos */
-    char caminho[PEDIDO_CAMINHO_MAX];    /* arquivo .img pedido */
+    int abrir_imagem;                   /* 1 = abrir o visualizador de imagens */
+    int abrir_docs;                     /* 1 = abrir o app Docs (texto) */
+    char caminho[PEDIDO_CAMINHO_MAX];    /* arquivo pedido */
 } pedido_apps_t;
 
 /* Definido em src/userspace/shell.c. */

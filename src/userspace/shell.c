@@ -49,13 +49,17 @@ extern int  ultra_abertos(void);
 extern int  cfg_iniciar(void);
 extern void cfg_bombear(void);
 extern int  cfg_abertos(void);
-extern int  fotos_iniciar(const char *caminho);
-extern void fotos_bombear(void);
-extern int  fotos_abertos(void);
+extern int  imagem_iniciar(const char *caminho);
+extern void imagem_bombear(void);
+extern int  imagem_abertos(void);
+extern int  docs_iniciar(const char *caminho);
+extern void docs_bombear(void);
+extern int  docs_abertos(void);
 static int app_arquivos_carregado;
 static int app_ultra_carregado;
 static int app_config_carregado;
-static int app_fotos_carregado;
+static int app_imagem_carregado;
+static int app_docs_carregado;
 
 /* Aplicativos de sistema: cada um e um .sapp SEPARADO, carregado na sua
  * propria area reservada da imagem (ver src/userspace/shell.ld). O shell
@@ -63,13 +67,14 @@ static int app_fotos_carregado;
  * a entrada pedida. Os apps rodam em passos cooperativos (bombear) enquanto
  * o shell continua funcionando. O shell.usr nao leva as secoes .app_*.
  * Os executaveis (/sapp/arquivos.sapp, /sapp/ultra.sapp,
- * /sapp/configuracoes.sapp e /sapp/fotos.sapp) sao extraidos das secoes
- * .app_arquivos, .app_ultra, .app_config e .app_fotos: cada arquivo tem so o
- * seu aplicativo. */
+ * /sapp/configuracoes.sapp, /sapp/imagem.sapp e /sapp/docs.sapp) sao
+ * extraidos das secoes .app_arquivos, .app_ultra, .app_config, .app_imagem e
+ * .app_docs: cada arquivo tem so o seu aplicativo. */
 #define APP_ARQUIVOS_ENDERECO 0x40F00000u
-#define APP_ULTRA_ENDERECO    0x40F40000u
-#define APP_CONFIG_ENDERECO   0x40F80000u
-#define APP_FOTOS_ENDERECO    0x40FC0000u
+#define APP_ULTRA_ENDERECO    0x40F20000u
+#define APP_CONFIG_ENDERECO   0x40F40000u
+#define APP_IMAGEM_ENDERECO    0x40F60000u
+#define APP_DOCS_ENDERECO   0x40F80000u
 
 /* origem do boot (1 = ISO), guardada para os pedidos atendidos na ociosidade */
 static int shell_origem_iso;
@@ -238,11 +243,18 @@ static void bombear_apps(void)
 {
     /* pedido de outro app (ex.: duplo clique numa foto): carrega o
      * .sapp necessario e abre */
-    if (pedido_apps.abrir_foto) {
-        pedido_apps.abrir_foto = 0;
-        if (garantir_app(shell_origem_iso, "fotos.sapp",
-                         APP_FOTOS_ENDERECO, &app_fotos_carregado))
-            fotos_iniciar(pedido_apps.caminho);
+    if (pedido_apps.abrir_imagem) {
+        pedido_apps.abrir_imagem = 0;
+        if (garantir_app(shell_origem_iso, "imagem.sapp",
+                         APP_IMAGEM_ENDERECO, &app_imagem_carregado))
+            imagem_iniciar(pedido_apps.caminho);
+    }
+    /* pedido de outro app (ex.: duplo clique num .txt): idem para o Docs */
+    if (pedido_apps.abrir_docs) {
+        pedido_apps.abrir_docs = 0;
+        if (garantir_app(shell_origem_iso, "docs.sapp",
+                         APP_DOCS_ENDERECO, &app_docs_carregado))
+            docs_iniciar(pedido_apps.caminho);
     }
     /* mantem as janelas dos apps vivas, cada um na sua area */
     if (app_arquivos_carregado) {
@@ -257,9 +269,13 @@ static void bombear_apps(void)
         cfg_bombear();
         if (!cfg_abertos()) app_config_carregado = 0;
     }
-    if (app_fotos_carregado) {
-        fotos_bombear();
-        if (!fotos_abertos()) app_fotos_carregado = 0;
+    if (app_imagem_carregado) {
+        imagem_bombear();
+        if (!imagem_abertos()) app_imagem_carregado = 0;
+    }
+    if (app_docs_carregado) {
+        docs_bombear();
+        if (!docs_abertos()) app_docs_carregado = 0;
     }
 }
 
@@ -267,6 +283,7 @@ static int ler_linha(char *buf, int max, const char *prompt)
 {
     int n = 0;
     int pos = 0;
+    buf[0] = 0;                 /* linha nova: nao herda o comando anterior */
     if (prompt) print(prompt);
     tela_n = 0;
     historico_pos = historico_total;
@@ -305,6 +322,7 @@ static int ler_linha(char *buf, int max, const char *prompt)
         if (c == TECLA_ACIMA || c == TECLA_ABAIXO) {
             int nova = historico_pos + (c == TECLA_ACIMA ? -1 : 1);
             if (nova < 0 || nova > historico_total) continue;
+            buf[n] = 0;                /* a linha visivel termina aqui */
             if (historico_pos == historico_total)
                 copiar_texto(historico_rascunho, buf);  /* guarda a linha em edicao */
             historico_pos = nova;
@@ -371,7 +389,7 @@ static int ler_linha(char *buf, int max, const char *prompt)
     }
 }
 
-#define APP_TAMANHO_MAXIMO    0x00040000u
+#define APP_TAMANHO_MAXIMO    0x00020000u
 
 /* destino = base + parte (sem snprintf no espaco de usuario freestanding) */
 static void juntar_texto(char *destino, const char *base, const char *parte,

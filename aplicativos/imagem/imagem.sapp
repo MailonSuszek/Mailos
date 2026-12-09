@@ -1,0 +1,264 @@
+/* Mailos Beta v0.1 - Imagem: entrada e laco de eventos
+ *
+ * Abre a janela do visualizador, carrega o arquivo .img pedido no heap do
+ * usuario e o exibe. Somente leitura: atende redimensionamento e Esc/X para
+ * fechar. Duas instancias podem ficar abertas ao mesmo tempo (cada uma com
+ * a sua janela e a sua imagem).
+ *
+ * Modo cooperativo igual ao Ultra/Gerenciador de Arquivos: cada instancia
+ * tem seu proprio estado; a cada passo o estado da instancia e carregado no
+ * global "imagem", processado e guardado de volta.
+ */
+#include "imagem.h"
+#include "grafico_protocolo.h"
+#include "janela.jan"
+#include "texto.str"
+#include "imagem.img"
+#include "versao_util.h"
+
+imagem_estado_t imagem;
+
+typedef struct {
+    int usado;
+    int janela;
+    imagem_estado_t estado;
+} imagem_instancia_t;
+
+static imagem_instancia_t instancias[IMAGEM_MAX_INSTANCIAS];
+
+/* copia por bytes (o espaco de usuario freestanding nao tem memcpy) */
+static void imagem_bytes_copiar(void *destino, const void *origem, unsigned int n)
+{
+    unsigned char *d = (unsigned char *)destino;
+    const unsigned char *o = (const unsigned char *)origem;
+    while (n--) *d++ = *o++;
+}
+
+static void imagem_usar(int id)
+{
+    imagem_bytes_copiar(&imagem, &instancias[id].estado, sizeof(imagem));
+}
+
+static void imagem_guardar(int id)
+{
+    imagem_bytes_copiar(&instancias[id].estado, &imagem, sizeof(imagem));
+}
+
+static void imagem_mensagem(const char *texto, int erro)
+{
+    texto_copiar(imagem.mensagem, texto, sizeof(imagem.mensagem));
+    imagem.mensagem_erro = erro;
+    imagem.precisa_redesenhar = 1;
+}
+
+static void imagem_liberar_imagem(void)
+{
+    if (imagem.dados) {
+        imagem_syscall(SYS_LIBERAR, (u32)imagem.dados, 0, 0);
+        imagem.dados = 0;
+    }
+    imagem.dados_tamanho = 0;
+    imagem.imagem_ok = 0;
+    imagem.imagem_largura = 0;
+    imagem.imagem_altura = 0;
+    imagem.imagem_passo = 0;
+}
+
+/* Le o arquivo inteiro para o heap do usuario e valida o formato MIMG. */
+static int imagem_carregar_imagem(void)
+{
+    vfs_info_t info;
+    imagem_t decodificada;
+    int fd;
+    int total;
+
+    imagem_liberar_imagem();
+    imagem.mensagem[0] = 0;
+    imagem.mensagem_erro = 0;
+
+    if (imagem_syscall(SYS_ESTAT, (u32)imagem.caminho, (u32)&info, 0) != 0) {
+        imagem_mensagem("Arquivo nao encontrado.", 1);
+        return 0;
+    }
+    if (info.tipo != MAILOS_TIPO_ARQUIVO) {
+        imagem_mensagem("Nao e um arquivo.", 1);
+        return 0;
+    }
+    if (info.tamanho < sizeof(cabecalho_mimg_t)) {
+        imagem_mensagem("Arquivo pequeno demais para uma imagem.", 1);
+        return 0;
+    }
+    if (info.tamanho > IMAGEM_TAMANHO_MAXIMO) {
+        imagem_mensagem("Imagem grande demais (limite 2 MB).", 1);
+        return 0;
+    }
+
+    fd = imagem_syscall(SYS_ABRIR, (u32)imagem.caminho, 1, 0);
+    if (fd < 0) {
+        imagem_mensagem("Nao foi possivel abrir o arquivo.", 1);
+        return 0;
+    }
+    imagem.dados = (u8 *)imagem_syscall(SYS_ALOCAR, info.tamanho, 0, 0);
+    if (!imagem.dados) {
+        imagem_syscall(SYS_FECHAR, (u32)fd, 0, 0);
+        imagem_mensagem("Sem memoria para carregar a imagem.", 1);
+        return 0;
+    }
+    total = 0;
+    while (total < (int)info.tamanho) {
+        int lido = imagem_syscall(SYS_LER_ARQUIVO, (u32)fd,
+                                (u32)(imagem.dados + total),
+                                info.tamanho - (u32)total);
+        if (lido <= 0) break;
+        total += lido;
+    }
+    imagem_syscall(SYS_FECHAR, (u32)fd, 0, 0);
+    if (total != (int)info.tamanho) {
+        imagem_liberar_imagem();
+        imagem_mensagem("Falha ao ler o arquivo.", 1);
+        return 0;
+    }
+    imagem.dados_tamanho = (u32)total;
+
+    if (!imagem_abrir(imagem.dados, imagem.dados_tamanho, &decodificada)) {
+        imagem_liberar_imagem();
+        imagem_mensagem("Formato de imagem desconhecido (.img MIMG).", 1);
+        return 0;
+    }
+    imagem.imagem_ok = 1;
+    imagem.imagem_largura = (int)decodificada.largura;
+    imagem.imagem_altura = (int)decodificada.altura;
+    imagem.imagem_passo = (int)decodificada.passo;
+    return 1;
+}
+
+/* Ultimo componente do caminho: o nome mostrado no titulo e no rodape. */
+static void imagem_definir_nome(void)
+{
+    const char *nome = imagem.caminho;
+    for (const char *p = imagem.caminho; *p; p++)
+        if (*p == '/') nome = p + 1;
+    texto_copiar(imagem.nome, nome, sizeof(imagem.nome));
+}
+
+/* Geometria inicial da janela: cabe na tela com folga nos dois sentidos. */
+static void imagem_geometria_inicial(int id, int *x, int *y,
+                                    int *largura, int *altura)
+{
+    int tela_largura = 1024;
+    int tela_altura = 768;
+    fer_modo_t modo;
+    if (fer_iniciar(&modo) && modo.largura && modo.altura) {
+        tela_largura = (int)modo.largura;
+        tela_altura = (int)modo.altura;
+    }
+
+    int l = tela_largura - 160;
+    int a = tela_altura - 160;
+    if (l > 640) l = 640;
+    if (a > 480) a = 480;
+    if (l < 280) l = 280;
+    if (a < 200) a = 200;
+
+    *largura = l;
+    *altura = a;
+    *x = (tela_largura - l) / 2 + id * 24;
+    *y = (tela_altura - a) / 2 + id * 24;
+}
+
+/* Abre uma instancia do visualizador com o arquivo pedido.
+ * Retorno: id da instancia (>= 0) ou -1 se nao ha vaga/janela. */
+int imagem_iniciar(const char *caminho)
+{
+    int id = -1;
+    char titulo[GRAF_TITULO_MAX];
+    int x, y, largura, altura;
+
+    for (int i = 0; i < IMAGEM_MAX_INSTANCIAS; i++)
+        if (!instancias[i].usado) { id = i; break; }
+    if (id < 0) return -1;
+
+    mem_definir(&imagem, 0, sizeof(imagem));
+    if (caminho) texto_copiar(imagem.caminho, caminho, sizeof(imagem.caminho));
+    imagem_definir_nome();
+
+    versao_nome(titulo, sizeof(titulo), "IMAGEM");
+    texto_concatenar(titulo, " - ", sizeof(titulo));
+    texto_concatenar(titulo, imagem.nome, sizeof(titulo));
+    if (id > 0) texto_concatenar(titulo, " 2", sizeof(titulo));
+    imagem_geometria_inicial(id, &x, &y, &largura, &altura);
+    /* janela fantasma: nao conta no limite de 2 janelas normais */
+    imagem.janela = janela_abrir_fantasma(titulo, x, y, largura, altura);
+    if (imagem.janela < 0) return -1;
+
+    imagem_fonte_carregar();
+    imagem_carregar_imagem();
+    imagem.precisa_redesenhar = 1;
+
+    instancias[id].usado = 1;
+    instancias[id].janela = imagem.janela;
+    imagem_guardar(id);
+    return id;
+}
+
+/* Descarta os eventos ainda na fila da janela que acabou de fechar. */
+static void imagem_descartar_eventos(int janela)
+{
+    grafico_evento_t descarte;
+    while (janela_evento_janela(janela, &descarte)) { }
+}
+
+/* Um passo da instancia: atende redimensionamento, Esc e o X, e redesenha.
+ * Nao bloqueia - o shell continua rodando. */
+static void imagem_passo(int id)
+{
+    grafico_evento_t evento;
+    janela_superficie_t superficie;
+
+    imagem_usar(id);
+
+    if (!janela_ativa(imagem.janela)) {
+        imagem_descartar_eventos(imagem.janela);
+        imagem_liberar_imagem();
+        instancias[id].usado = 0;
+        return;
+    }
+
+    if (janela_superficie(imagem.janela, &superficie) == 0 &&
+        (superficie.largura != imagem.largura ||
+         superficie.altura != imagem.altura))
+        imagem.precisa_redesenhar = 1;
+
+    while (janela_evento_janela(imagem.janela, &evento)) {
+        if (evento.tipo == GRAF_EVENTO_TECLA && evento.codigo == 0x01) {
+            /* Esc fecha, igual ao X */
+            janela_fechar(imagem.janela);
+            imagem_descartar_eventos(imagem.janela);
+            imagem_liberar_imagem();
+            instancias[id].usado = 0;
+            return;
+        }
+        /* somente leitura: os demais eventos sao ignorados */
+    }
+
+    if (imagem.precisa_redesenhar) {
+        imagem_desenhar();
+        imagem.precisa_redesenhar = 0;
+    }
+    imagem_guardar(id);
+}
+
+/* Um passo de cada instancia aberta. Chamado pelo shell no laco ocioso. */
+void imagem_bombear(void)
+{
+    for (int i = 0; i < IMAGEM_MAX_INSTANCIAS; i++)
+        if (instancias[i].usado) imagem_passo(i);
+}
+
+int imagem_abertos(void)
+{
+    int total = 0;
+    for (int i = 0; i < IMAGEM_MAX_INSTANCIAS; i++)
+        if (instancias[i].usado) total++;
+    return total;
+}

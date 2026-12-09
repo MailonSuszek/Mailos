@@ -5,9 +5,9 @@
  * Os aplicativos de sistema (.sapp) ficam em secoes SEPARADAS, cada uma em
  * um endereco fixo dentro da reserva da imagem: o compilar.sh extrai cada
  * secao como um executavel proprio (/sapp/arquivos.sapp, /sapp/ultra.sapp,
- * /sapp/configuracoes.sapp e /sapp/fotos.sapp na ISO) e o shell carrega cada
- * arquivo no seu endereco antes de chamar a entrada correspondente. O
- * shell.usr NAO inclui nenhuma das secoes .app_*.
+ * /sapp/configuracoes.sapp, /sapp/imagem.sapp e /sapp/docs.sapp na ISO) e o
+ * shell carrega cada arquivo no seu endereco antes de chamar a entrada
+ * correspondente. O shell.usr NAO inclui nenhuma das secoes .app_*.
  *
  * As secoes .app_* vem primeiro para os objetos dos apps nao serem
  * capturados pelas regras genericas *(.text*) etc. de .text/.rodata/.data/.bss. */
@@ -21,29 +21,35 @@ SECTIONS
         build/userspace/arq_interface.o(.text .text.* .rodata .rodata.* .data .data.* .bss .bss.*)
         build/userspace/arq_icones.o(.text .text.* .rodata .rodata.* .data .data.* .bss .bss.*)
     }
-    ASSERT(. <= 0x40F40000, "arquivos passou da reserva da imagem")
+    ASSERT(. <= 0x40F20000, "arquivos passou da reserva da imagem")
 
-    .app_ultra 0x40F40000 : {
+    .app_ultra 0x40F20000 : {
         build/userspace/ult_ultra.o(.text .text.* .rodata .rodata.* .data .data.* .bss .bss.*)
         build/userspace/ult_interface.o(.text .text.* .rodata .rodata.* .data .data.* .bss .bss.*)
         build/userspace/ult_discos.o(.text .text.* .rodata .rodata.* .data .data.* .bss .bss.*)
     }
-    ASSERT(. <= 0x40F80000, "ultra passou da reserva da imagem")
+    ASSERT(. <= 0x40F40000, "ultra passou da reserva da imagem")
 
-    .app_config 0x40F80000 : {
+    .app_config 0x40F40000 : {
         build/userspace/cfg_configuracoes.o(.text .text.* .rodata .rodata.* .data .data.* .bss .bss.*)
         build/userspace/cfg_interface.o(.text .text.* .rodata .rodata.* .data .data.* .bss .bss.*)
         build/userspace/cfg_atualizar.o(.text .text.* .rodata .rodata.* .data .data.* .bss .bss.*)
         build/userspace/cfg_rede.o(.text .text.* .rodata .rodata.* .data .data.* .bss .bss.*)
         build/userspace/cfg_sobre.o(.text .text.* .rodata .rodata.* .data .data.* .bss .bss.*)
     }
-    ASSERT(. <= 0x40FC0000, "configuracoes passou da reserva da imagem")
+    ASSERT(. <= 0x40F60000, "configuracoes passou da reserva da imagem")
 
-    .app_fotos 0x40FC0000 : {
-        build/userspace/fot_fotos.o(.text .text.* .rodata .rodata.* .data .data.* .bss .bss.*)
-        build/userspace/fot_interface.o(.text .text.* .rodata .rodata.* .data .data.* .bss .bss.*)
+    .app_imagem 0x40F60000 : {
+        build/userspace/img_imagem.o(.text .text.* .rodata .rodata.* .data .data.* .bss .bss.*)
+        build/userspace/img_interface.o(.text .text.* .rodata .rodata.* .data .data.* .bss .bss.*)
     }
-    ASSERT(. <= 0x41000000, "fotos passou da reserva da imagem")
+    ASSERT(. <= 0x40F80000, "imagem passou da reserva da imagem")
+
+    .app_docs 0x40F80000 : {
+        build/userspace/doc_docs.o(.text .text.* .rodata .rodata.* .data .data.* .bss .bss.*)
+        build/userspace/doc_interface.o(.text .text.* .rodata .rodata.* .data .data.* .bss .bss.*)
+    }
+    ASSERT(. <= 0x40FA0000, "docs passou da reserva da imagem")
 
     . = 0x40000000;
     .text : { *(.inicio) *(.text._start) *(.text*) }

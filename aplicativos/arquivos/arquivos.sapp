@@ -10,6 +10,7 @@
 #include "janela.jan"
 #include "texto.str"
 #include "pedido_apps.h"
+#include "versao_util.h"
 
 arq_estado_t arq;
 
@@ -35,14 +36,26 @@ static void arq_mover_selecao(int passo)
     arq_garantir_visivel();
 }
 
+static int arq_nome_eh_imagem(const char *nome);
+static int arq_nome_eh_texto(const char *nome);
+static void arq_pedir_imagem(const char *nome);
+static void arq_pedir_docs(const char *nome);
+
 static void arq_abrir_selecionado(void)
 {
     char novo[ARQ_CAMINHO_MAXIMO];
     if (arq.selecionado < 0 || arq.selecionado >= arq.total_entradas) return;
-    if (arq.entradas[arq.selecionado].tipo != MAILOS_TIPO_DIRETORIO) return;
-    arq_juntar_caminho(arq.caminho, arq.entradas[arq.selecionado].nome, novo,
-                       sizeof(novo));
-    arq_navegar(novo, 1);
+    if (arq.entradas[arq.selecionado].tipo == MAILOS_TIPO_DIRETORIO) {
+        arq_juntar_caminho(arq.caminho, arq.entradas[arq.selecionado].nome, novo,
+                           sizeof(novo));
+        arq_navegar(novo, 1);
+        return;
+    }
+    /* arquivo: abre no visualizador da extensao (igual ao duplo clique) */
+    if (arq_nome_eh_imagem(arq.entradas[arq.selecionado].nome))
+        arq_pedir_imagem(arq.entradas[arq.selecionado].nome);
+    else if (arq_nome_eh_texto(arq.entradas[arq.selecionado].nome))
+        arq_pedir_docs(arq.entradas[arq.selecionado].nome);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -131,12 +144,33 @@ static int arq_nome_eh_imagem(const char *nome)
            (ext[3] == 'g' || ext[3] == 'G');
 }
 
-/* Pede ao shell para abrir o arquivo .img no visualizador de fotos. */
-static void arq_pedir_foto(const char *nome)
+/* Pede ao shell para abrir o arquivo .img no visualizador de imagens. */
+static void arq_pedir_imagem(const char *nome)
 {
     arq_juntar_caminho(arq.caminho, nome, pedido_apps.caminho,
                        PEDIDO_CAMINHO_MAX);
-    pedido_apps.abrir_foto = 1;
+    pedido_apps.abrir_imagem = 1;
+}
+
+/* extensao .txt (aceita maiusculas/minusculas) */
+static int arq_nome_eh_texto(const char *nome)
+{
+    int n = texto_comprimento(nome);
+    const char *ext;
+    if (n < 5) return 0;
+    ext = nome + n - 4;
+    return ext[0] == '.' &&
+           (ext[1] == 't' || ext[1] == 'T') &&
+           (ext[2] == 'x' || ext[2] == 'X') &&
+           (ext[3] == 't' || ext[3] == 'T');
+}
+
+/* Pede ao shell para abrir o arquivo .txt no app Docs. */
+static void arq_pedir_docs(const char *nome)
+{
+    arq_juntar_caminho(arq.caminho, nome, pedido_apps.caminho,
+                       PEDIDO_CAMINHO_MAX);
+    pedido_apps.abrir_docs = 1;
 }
 
 static void arq_clique(int x, int y, unsigned int ticks)
@@ -208,7 +242,7 @@ static void arq_clique(int x, int y, unsigned int ticks)
                                sizeof(novo));
             arq_navegar(novo, 1);
         } else {
-            /* duplo clique num .img abre o visualizador de fotos */
+            /* duplo clique num arquivo abre o visualizador certo */
             int duplo = arq.ultimo_clique_indice == indice &&
                         ticks - arq.ultimo_clique_ticks <= 60u;
             arq.ultimo_clique_indice = indice;
@@ -216,7 +250,9 @@ static void arq_clique(int x, int y, unsigned int ticks)
             arq.selecionado = indice;
             arq.aviso[0] = 0;
             if (duplo && arq_nome_eh_imagem(arq.entradas[indice].nome))
-                arq_pedir_foto(arq.entradas[indice].nome);
+                arq_pedir_imagem(arq.entradas[indice].nome);
+            else if (duplo && arq_nome_eh_texto(arq.entradas[indice].nome))
+                arq_pedir_docs(arq.entradas[indice].nome);
             arq.precisa_redesenhar = 1;
         }
     }
@@ -377,7 +413,7 @@ int arquivos_iniciar(void)
     arq.entradas[0].nome[0] = 0;
     char titulo[GRAF_TITULO_MAX];
     int x, y, largura, altura;
-    texto_copiar(titulo, "ARQUIVOS", sizeof(titulo));
+    versao_nome(titulo, sizeof(titulo), "ARQUIVOS");
     if (id > 0) texto_concatenar(titulo, " 2", sizeof(titulo));
     arq_geometria_inicial(id, &x, &y, &largura, &altura);
     arq.janela = janela_abrir(titulo, x, y, largura, altura);
