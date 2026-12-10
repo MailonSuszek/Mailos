@@ -35,7 +35,9 @@ int  vfs_aplicar_pacote(const char *nome); /* 0 ok, -1 sem disco/pacote, -2 paco
 int  vfs_ultima_atualizacao(char *saida, u32 tamanho); /* 1=aplicada, 0=nunca atualizado */
 
 /* Aplicativos externos (.app) na pasta aplicativos/ da raiz. Os .sapp sao
- * nativos do sistema e nunca entram nessa pasta.
+ * nativos do sistema e nunca entram nessa pasta. A origem de vfs_instalar_app
+ * pode ser um .app direto ou um .comp (arquivo compactado do sistema, ver
+ * comp.h) com o .app dentro - o .comp e descompactado e instalado como .app.
  *   vfs_listar_apps:  quantidade, -1 argumento invalido
  *   vfs_instalar_app: 0 ok, -1 origem/nome invalido, -2 origem ilegivel,
  *                     -3 erro ao criar o destino, -4 erro ao copiar

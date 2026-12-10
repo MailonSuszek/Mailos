@@ -16,6 +16,7 @@
 #include "pmm.h"
 #include "heap.h"
 #include "versao.h"
+#include "comp.h"
 #include "bootinfo.h"
 #include "iso9660.h"
 
@@ -1541,6 +1542,82 @@ int vfs_listar_apps(info_app_t *saida, u32 maximo)
     return (int)qtd;
 }
 
+/* Tamanho maximo do fluxo de um .comp: o pior caso do LZSS e 9 bits para
+ * cada 8 bytes (todos literais) - nada maior que isso e valido. */
+#define COMP_COMPACTADO_MAX ((MAILOS_APP_TAMANHO_MAX / 8u) * 9u + 16u)
+
+/* Instala um .app embalado em .comp: o cabecalho traz o nome de destino
+ * (sempre *.app) e o fluxo LZSS e descompactado para a pasta dos apps
+ * externos. Retorno: os mesmos codigos de vfs_instalar_app. */
+static int instalar_app_comp(const char *origem, char *nome_salvo,
+                             u32 tamanho_nome)
+{
+    u8 cabecalho[COMP_CABECALHO_TAMANHO];
+    comp_cabecalho_t info;
+    char destino[VFS_MAX_CAMINHO];
+    u8 *compactado = NULL;
+    u8 *original = NULL;
+    int fd_origem;
+    int fd_destino;
+    u32 tamanho = 0;
+    u32 soma = 0;
+    int resultado = 0;
+
+    fd_origem = vfs_abrir(origem, VFS_LER);
+    if (fd_origem < 0) return -2;
+    if (vfs_ler(fd_origem, cabecalho, sizeof(cabecalho)) !=
+            (int)sizeof(cabecalho) ||
+        comp_cabecalho_ler(cabecalho, &info) != 0 ||
+        !nome_simples_valido(info.nome) || !termina_com(info.nome, ".app") ||
+        info.tamanho_original > MAILOS_APP_TAMANHO_MAX ||
+        info.tamanho_compactado > COMP_COMPACTADO_MAX) {
+        vfs_fechar(fd_origem);
+        return -2;
+    }
+
+    compactado = (u8 *)kmalloc(info.tamanho_compactado);
+    original = (u8 *)kmalloc(info.tamanho_original);
+    if (!compactado || !original) { resultado = -4; goto fim; }
+    if (vfs_ler(fd_origem, compactado, info.tamanho_compactado) !=
+        (int)info.tamanho_compactado) {
+        resultado = -2;
+        goto fim;
+    }
+    if (!comp_descompactar(compactado, info.tamanho_compactado, original,
+                           info.tamanho_original, &tamanho, &soma) ||
+        tamanho != info.tamanho_original || soma != info.soma) {
+        resultado = -4;
+        goto fim;
+    }
+
+    if (!caminho_de_app(destino, sizeof(destino), raiz_apps_externos(),
+                        info.nome)) {
+        resultado = -1;
+        goto fim;
+    }
+    if (vfs_existe(destino)) vfs_remover(destino);
+    fd_destino = vfs_abrir(destino, VFS_ESCREVER | VFS_CRIAR | VFS_TRUNCAR);
+    if (fd_destino < 0) { resultado = -3; goto fim; }
+    if (!escrever_tudo(fd_destino, original, tamanho)) {
+        vfs_fechar(fd_destino);
+        vfs_remover(destino);
+        resultado = -4;
+        goto fim;
+    }
+    vfs_fechar(fd_destino);
+    vfs_sincronizar();
+    if (nome_salvo && tamanho_nome) {
+        strncpy(nome_salvo, info.nome, tamanho_nome - 1);
+        nome_salvo[tamanho_nome - 1] = 0;
+    }
+
+fim:
+    if (compactado) kfree(compactado);
+    if (original) kfree(original);
+    vfs_fechar(fd_origem);
+    return resultado;
+}
+
 int vfs_instalar_app(const char *origem, char *nome_salvo, u32 tamanho_nome)
 {
     static u8 buffer[4096];
@@ -1555,7 +1632,11 @@ int vfs_instalar_app(const char *origem, char *nome_salvo, u32 tamanho_nome)
     vfs_caminho_absoluto(origem, absoluto, sizeof(absoluto));
     nome = strrchr(absoluto, '/');
     nome = nome ? nome + 1 : absoluto;
-    if (!nome_simples_valido(nome) || !termina_com(nome, ".app")) return -1;
+    if (!nome_simples_valido(nome)) return -1;
+    /* .comp: arquivo compactado do sistema; o .app vem dentro */
+    if (termina_com(nome, ".comp"))
+        return instalar_app_comp(absoluto, nome_salvo, tamanho_nome);
+    if (!termina_com(nome, ".app")) return -1;
 
     if (!caminho_de_app(destino, sizeof(destino), raiz_apps_externos(), nome))
         return -1;

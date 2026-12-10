@@ -1,4 +1,4 @@
-MAILOS BETA v0.1 - CONSTRUCAO 0.26.2026
+MAILOS BETA v0.1 - CONSTRUCAO 0.27.2026
 Sistema operacional independente para arquitetura x86 (32 bits).
 ISO inicializavel (El Torito sem emulacao) lendo arquivos do CD-ROM.
 Layout (cada arquivo separado, sem imagem de disquete dentro):

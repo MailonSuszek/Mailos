@@ -47,9 +47,91 @@ for ferramenta in gcc ld nasm objcopy genisoimage qemu-system-i386 tar ar; do
     fi
 done
 
+# Inicia o sistema no QEMU com a ISO e o disco atuais (usado tanto depois de
+# compilar quanto na execucao sem alteracoes).
+iniciar_sistema() {
+    # Aviso de rede: o QEMU usa a rede do usuario (slirp); o DNS do Mailos
+    # consulta o proxy do QEMU, que depende da internet/DNS do host. Sem ela,
+    # nomes nao resolvem (o ping por IP e o DHCP continuam funcionando).
+    if command -v getent >/dev/null 2>&1 && ! getent hosts github.com >/dev/null 2>&1; then
+        echo "AVISO: o host nao esta resolvendo nomes agora (sem internet/DNS?)." >&2
+        echo "       O Mailos nao vai conseguir resolver nomes nem atualizar pelo GitHub." >&2
+    fi
+
+    # Encaminhamento host -> convidado (portas de teste 5555/TCP e 5556/UDP).
+    # Se outro QEMU ja estiver aberto segurando as portas, o QEMU nem inicia:
+    # nesse caso segue sem o encaminhamento (a rede do convidado continua igual).
+    local encaminhamento="hostfwd=tcp::5555-:5555,hostfwd=udp::5556-:5556"
+    if command -v ss >/dev/null 2>&1 && ss -ltnu 2>/dev/null | grep -qE ':(5555|5556)([^0-9]|$)'; then
+        echo "AVISO: portas 5555/5556 em uso (outro QEMU aberto?); iniciando sem o encaminhamento." >&2
+        encaminhamento=""
+    fi
+
+    local qemu=(
+        qemu-system-i386
+        -m 256M
+        -boot d
+        -cdrom build/mailos.iso
+        -drive file=disco.img,format=raw,if=ide
+        -device ich9-ahci,id=ahci
+        -device qemu-xhci
+        -netdev user,id=net0${encaminhamento:+,$encaminhamento}
+        -device e1000,netdev=net0
+        -serial stdio
+        -monitor none
+        -vga std
+        -rtc base=localtime
+    )
+    # Sem -no-reboot no modo interativo: o comando "reiniciar" reinicia mesmo o
+    # convidado. No modo de teste (sem tela) o QEMU encerra quando o sistema
+    # reinicia, para uma execucao automatizada nao ficar presa.
+
+    echo "Iniciando QEMU..."
+    if [ "$MODO_TESTE" -eq 1 ]; then
+        exec "${qemu[@]}" -no-reboot -display none
+    else
+        exec "${qemu[@]}"
+    fi
+}
+
 echo "=============================================================="
 echo " Mailos Beta v0.1 - Construcao $VERSAO_TEXTO"
 echo "=============================================================="
+
+# --- compilacao incremental ------------------------------------------------
+# A impressao digital cobre tudo que entra nos binarios: fontes, cabecalhos,
+# bibliotecas, apps, ferramentas, logo, calculadora e este script. Se nada
+# mudou desde a ultima compilacao que terminou bem (e os artefatos existem),
+# nao recompila: a ISO e o pacote atuais ficam como estao (o contador do
+# pacote NAO avanca) e o sistema e iniciado direto.
+ARQ_ESTADO=build/.ultima_compilacao
+IMPRESSAO=$(
+    {
+        find src aplicativos bibliotecas grafico ferramentas imagem \
+             pacotes/calculadora -type f \
+             ! -name 'calculadora.app' ! -name 'calculadora.app.comp' \
+             -print0 2>/dev/null | sort -z | xargs -0 sha256sum
+        sha256sum compilar.sh "atualização/gerenciador.c"
+    } | sha256sum | cut -d' ' -f1
+)
+SEM_ALTERACOES=0
+if [ -f "$ARQ_ESTADO" ] && [ "$(cat "$ARQ_ESTADO" 2>/dev/null)" = "$IMPRESSAO" ] \
+   && [ -f build/mailos.iso ] && [ -f mailos.iso ] && [ -f disco.img ]; then
+    SEM_ALTERACOES=1
+fi
+
+if [ "$SEM_ALTERACOES" -eq 1 ]; then
+    echo "Sem alteracoes desde a ultima compilacao - nada a recompilar."
+    if [ "$MODO_COMPILAR" -eq 1 ]; then
+        echo "ISO pronta em: build/mailos.iso"
+        exit 0
+    fi
+    iniciar_sistema
+fi
+
+# vai recompilar: invalida o estado antes de apagar os artefatos - uma
+# compilacao interrompida no meio nunca deixa a marca de "tudo certo"
+rm -f "$ARQ_ESTADO"
 
 # TUDO que o nucleo embute (incbin) e regenerado nesta compilacao: apaga os
 # artefatos antigos primeiro. Assim nunca entra um arquivo de uma compilacao
@@ -512,50 +594,131 @@ fi
 echo "[6/6] Compilacao concluida."
 echo "=============================================================="
 
+# --- pacotes: calculadora (.app externo) + repositorio Mailos-pacotes ------
+# A pasta pacotes/ é um repositorio git SEPARADO (MailonSuszek/Mailos-pacotes),
+# ignorado por este repositorio. A cada compilacao o .app da calculadora é
+# regenerado e, se algo mudou, é commitado, enviado e publicado no Releases.
+# Nada disso entra na ISO nem no pacote de atualizacao - o sistema so conhece
+# o app depois de instalado.
+#
+# Publica a calculadora no Releases do Mailos-pacotes com a tag fixa
+# "calculadora.app". O GitHub NAO aceita asset com a extensao .app (nem pela
+# API: "name has a file extension that is not allowed"), entao o asset é
+# calculadora.app.comp: um arquivo compactado do sistema (.comp, ver
+# src/include/comp.h) com o .app dentro - o Mailos descompacta e instala o
+# .app (SYS_INSTALAR_APP aceita .comp).
+# A release é criada uma unica vez; quando o arquivo muda, só o asset é
+# substituido (edicao) - nunca outra release/tag. Usa gh quando instalado;
+# senao a API com GITHUB_TOKEN.
+publicar_release_pacotes() {
+    local mudou="$1"
+    local repo="MailonSuszek/Mailos-pacotes"
+    local tag="calculadora.app"
+    local asset="calculadora.app.comp"
+    local comp="pacotes/calculadora/calculadora.app.comp"
+    local api="https://api.github.com/repos/$repo"
+    local notas="Calculadora do Mailos - aplicativo externo (.app)."
+
+    if command -v gh >/dev/null 2>&1 || [ -n "${GITHUB_TOKEN:-}" ]; then
+        [ -f "$comp" ] || return 1
+    fi
+
+    if command -v gh >/dev/null 2>&1; then
+        # rascunho nao aparece em "release view": compara pela lista
+        local existe=0
+        if gh release list --repo "$repo" --limit 100 2>/dev/null |
+           awk '{print $1}' | grep -qxF -- "$tag"; then
+            existe=1
+        fi
+        if [ "$existe" -eq 0 ]; then
+            gh release create "$tag" --repo "$repo" --title "$tag" \
+                --notes "$notas" --latest || return 1
+            mudou=1
+        fi
+        if [ "$mudou" -eq 1 ]; then
+            gh release upload "$tag" "$comp" --repo "$repo" --clobber || return 1
+        fi
+        # garante publicada (sai de rascunho/pre-release)
+        gh release edit "$tag" --repo "$repo" --draft=false \
+            --prerelease=false --title "$tag" >/dev/null || return 1
+        return 0
+    fi
+
+    if [ -n "${GITHUB_TOKEN:-}" ]; then
+        local auth=(-H "Authorization: Bearer $GITHUB_TOKEN"
+                    -H "Accept: application/vnd.github+json")
+        local id
+        local asset_id
+        id=$(curl -fsSL "${auth[@]}" "$api/releases/tags/$tag" 2>/dev/null |
+             awk '/"id":/ { if (match($0, /[0-9]+/)) { print substr($0, RSTART, RLENGTH); exit } }') || true
+        if [ -z "$id" ]; then
+            curl -fsSL -X POST "${auth[@]}" "$api/releases" \
+                -d "{\"tag_name\":\"$tag\",\"name\":\"$tag\",\"body\":\"$notas\",\"make_latest\":\"true\"}" \
+                >/dev/null || return 1
+            id=$(curl -fsSL "${auth[@]}" "$api/releases/tags/$tag" 2>/dev/null |
+                 awk '/"id":/ { if (match($0, /[0-9]+/)) { print substr($0, RSTART, RLENGTH); exit } }') || true
+            mudou=1
+        fi
+        [ -n "$id" ] || return 1
+        if [ "$mudou" -eq 1 ]; then
+            asset_id=$(curl -fsSL "${auth[@]}" "$api/releases/$id/assets" 2>/dev/null |
+                    awk '/"id":/ { if (match($0, /[0-9]+/)) id = substr($0, RSTART, RLENGTH) }
+                         /"name": "calculadora.app.comp"/ { print id; exit }') || true
+            if [ -n "$asset_id" ]; then
+                curl -fsSL -X DELETE "${auth[@]}" \
+                    "$api/releases/assets/$asset_id" >/dev/null || return 1
+            fi
+            curl -fsSL -X POST "${auth[@]}" \
+                -H "Content-Type: application/octet-stream" \
+                --data-binary @"$comp" \
+                "https://uploads.github.com/repos/$repo/releases/$id/assets?name=$asset" \
+                >/dev/null || return 1
+        fi
+        return 0
+    fi
+
+    echo "AVISO: gh nao instalado e GITHUB_TOKEN vazio: Releases nao publicado." >&2
+    return 0
+}
+
+if [ -x pacotes/calculadora/compilar.sh ]; then
+    if ./pacotes/calculadora/compilar.sh; then
+        MUDOU_PACOTES=0
+        if [ -d pacotes/.git ]; then
+            if [ -n "$(git -C pacotes status --porcelain)" ]; then
+                if git -C pacotes add -A &&
+                   git -C pacotes commit -m "pacotes: calculadora .app (construcao $VERSAO_TEXTO)"; then
+                    MUDOU_PACOTES=1
+                    echo "      pacotes: commit feito"
+                    if git -C pacotes push origin HEAD; then
+                        echo "      pacotes: enviado para o GitHub"
+                    else
+                        echo "AVISO: commit feito, mas o push da pasta pacotes falhou." >&2
+                    fi
+                else
+                    echo "AVISO: nao consegui commitar a pasta pacotes." >&2
+                fi
+            else
+                echo "      pacotes: nada novo para commitar"
+            fi
+            if publicar_release_pacotes "$MUDOU_PACOTES"; then
+                echo "      pacotes: Releases calculadora.app atualizado"
+            else
+                echo "AVISO: falha ao publicar a release calculadora.app." >&2
+            fi
+        fi
+    else
+        echo "AVISO: falha ao compilar a calculadora; pacotes nao foi alterado." >&2
+    fi
+fi
+
+# compilacao concluida com sucesso: guarda a impressao digital para a
+# proxima execucao poder pular tudo se nada mudar
+printf '%s\n' "$IMPRESSAO" > "$ARQ_ESTADO"
+
 if [ "$MODO_COMPILAR" -eq 1 ]; then
     echo "ISO pronta em: build/mailos.iso"
     exit 0
 fi
 
-# Aviso de rede: o QEMU usa a rede do usuario (slirp); o DNS do Mailos
-# consulta o proxy do QEMU, que depende da internet/DNS do host. Sem ela,
-# nomes nao resolvem (o ping por IP e o DHCP continuam funcionando).
-if command -v getent >/dev/null 2>&1 && ! getent hosts github.com >/dev/null 2>&1; then
-    echo "AVISO: o host nao esta resolvendo nomes agora (sem internet/DNS?)." >&2
-    echo "       O Mailos nao vai conseguir resolver nomes nem atualizar pelo GitHub." >&2
-fi
-
-# Encaminhamento host -> convidado (portas de teste 5555/TCP e 5556/UDP).
-# Se outro QEMU ja estiver aberto segurando as portas, o QEMU nem inicia:
-# nesse caso segue sem o encaminhamento (a rede do convidado continua igual).
-ENCAMINHAMENTO="hostfwd=tcp::5555-:5555,hostfwd=udp::5556-:5556"
-if command -v ss >/dev/null 2>&1 && ss -ltnu 2>/dev/null | grep -qE ':(5555|5556)([^0-9]|$)'; then
-    echo "AVISO: portas 5555/5556 em uso (outro QEMU aberto?); iniciando sem o encaminhamento." >&2
-    ENCAMINHAMENTO=""
-fi
-
-QEMU=(
-    qemu-system-i386
-    -m 256M
-    -boot d
-    -cdrom build/mailos.iso
-    -drive file=disco.img,format=raw,if=ide
-    -device ich9-ahci,id=ahci
-    -device qemu-xhci
-    -netdev user,id=net0${ENCAMINHAMENTO:+,$ENCAMINHAMENTO}
-    -device e1000,netdev=net0
-    -serial stdio
-    -monitor none
-    -vga std
-    -rtc base=localtime
-)
-# Sem -no-reboot no modo interativo: o comando "reiniciar" reinicia mesmo o
-# convidado. No modo de teste (sem tela) o QEMU encerra quando o sistema
-# reinicia, para uma execucao automatizada nao ficar presa.
-
-echo "Iniciando QEMU..."
-if [ "$MODO_TESTE" -eq 1 ]; then
-    exec "${QEMU[@]}" -no-reboot -display none
-else
-    exec "${QEMU[@]}"
-fi
+iniciar_sistema

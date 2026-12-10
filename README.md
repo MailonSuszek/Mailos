@@ -1,12 +1,20 @@
 # Mailos Beta v0.1
 
-\<p align="center">   \<img src="caminho/logo.png" width="180" alt="Mailos"> \</p>
+<p align="center">
+  <strong>Sistema operacional independente para arquitetura x86 de 32 bits.</strong><br>
+  Bootloader próprio, kernel monolítico, sistema de arquivos UltraFS, rede TCP/IP, interface gráfica e shell interativo.
+</p>
 
-\<p align="center">   \*\*Sistema operacional independente para arquitetura x86 de 32 bits.\*\*   \<br>   Bootloader próprio, kernel monolítico, sistema de arquivos UltraFS, rede TCP/IP, interface gráfica e shell interativo. \</p>
+<p align="center">
+  <img src="https://img.shields.io/badge/vers%C3%A3o-Beta%20v0.1-blue" alt="Versão">
+  <img src="https://img.shields.io/badge/arquitetura-x86%2032--bit-informational" alt="Arquitetura">
+  <img src="https://img.shields.io/badge/status-em%20desenvolvimento-orange" alt="Status">
+  <img src="https://img.shields.io/badge/plataforma-QEMU%20%7C%20VirtualBox-lightgrey" alt="Plataforma">
+</p>
 
-\<p align="center">   ![Version]\([https://img.shields.io/badge/versão-Beta%20v0.1-blue](https://img.shields.io/badge/versão-Beta%20v0.1-blue))   ![Architecture]\([https://img.shields.io/badge/arquitetura-x86%2032--bit-informational](https://img.shields.io/badge/arquitetura-x86%2032--bit-informational))   ![Status]\([https://img.shields.io/badge/status-em%20desenvolvimento-orange](https://img.shields.io/badge/status-em%20desenvolvimento-orange))   ![Platform]\([https://img.shields.io/badge/plataforma-QEMU%20%7C%20VirtualBox-lightgrey](https://img.shields.io/badge/plataforma-QEMU%20%7C%20VirtualBox-lightgrey)) \</p>
-
-\<p align="center">   Sistema em construção, testado no QEMU, Limbo e VirtualBox. \</p>
+<p align="center">
+  Sistema em construção, testado no QEMU, Limbo e VirtualBox.
+</p>
 
 ---
 
@@ -171,9 +179,20 @@ Central de gerenciamento do sistema.
 - Relógio do sistema.
 - Memória livre.
 - Informações de vídeo e disco.
+- Aplicativos do sistema (`.sapp` nativos) e instalados (`.app` externos).
 - Informações sobre o Mailos.
 
 Desligamento e reinicialização permanecem disponíveis pelo shell.
+
+### Aplicativos externos
+
+Além dos aplicativos de sistema (`.sapp`), o Mailos instala aplicativos externos (`.app`) na pasta `/aplicativos` da raiz:
+
+- No disco ficam gravados; pela ISO ficam na RAM e somem ao reiniciar.
+- A instalação aceita o `.app` direto ou um `.comp` (arquivo compactado do sistema), que é descompactado antes de instalar.
+- Os aplicativos instalados aparecem em Configurações → Aplicativos.
+
+O formato `.comp` é próprio do Mailos: um cabeçalho com nome, tamanho e checksum seguido de um fluxo LZSS (implementado em `src/kernel/comp.c`). No host, `ferramentas/comp.py` compacta e extrai esses arquivos.
 
 ---
 
@@ -235,6 +254,8 @@ Para apenas compilar:
 ./compilar.sh --somente-compilar
 ```
 
+A compilação é incremental: se nada mudou desde a última compilação bem-sucedida (fontes, bibliotecas, aplicativos, ferramentas, logo ou o próprio `compilar.sh`), ela não recompila e não gera um pacote novo - a ISO atual é mantida e o QEMU inicia direto.
+
 A ISO gerada fica disponível em:
 
 ```text
@@ -258,8 +279,10 @@ O Mailos possui um mecanismo próprio de atualização pela internet, integrado 
 Cada compilação gera um pacote no formato:
 
 ```text
-<versão>_<construção>_<ano>_<letra>.auto
+0_27_2026_a.auto
 ```
+
+A construção (`0.27.2026`) vira `0_27_2026` (pontos trocados por `_`) e a letra avança a cada compilação (`_a`, `_b`, ..., `_z`, `_aa`...). Quando a construção muda, a letra recomeça em `_a`.
 
 Os pacotes são publicados nos Releases do GitHub. Os três Releases mais recentes com pacotes `.auto` ficam disponíveis para consulta pelo sistema.
 
@@ -284,7 +307,7 @@ O Mailos está em desenvolvimento ativo. Sua estrutura inclui inicialização pr
 
 **Versão atual:** Beta v0.1
 
-**Construção:** 0.26.2026
+**Construção:** 0.27.2026
 
 ---
 
@@ -302,8 +325,7 @@ O código-fonte e o desenvolvimento do Mailos estão disponíveis publicamente n
 
 ---
 
-\<p align="center">
-&#x20; \*\*Mailos — Sistema operacional independente.\*\*
-&#x20; \<br>
-&#x20; Projeto em desenvolvimento.
-\</p>
+<p align="center">
+  <strong>Mailos — Sistema operacional independente.</strong><br>
+  Projeto em desenvolvimento.
+</p>

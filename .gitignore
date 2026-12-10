@@ -1,2 +1,6 @@
 # pasta wiki (conteúdo local, não versionar)
 wiki/
+# pasta pacotes (é o repositório Mailos-pacotes, versionado lá)
+pacotes/
+# estado local da compilação incremental
+build/.ultima_compilacao
