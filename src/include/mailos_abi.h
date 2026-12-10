@@ -15,7 +15,7 @@
 #ifndef MAILOS_ABI_H
 #define MAILOS_ABI_H
 
-#define MAILOS_ABI_VERSAO 1
+#define MAILOS_ABI_VERSAO 2
 
 /* Cabecalho no comeco de usr/shell.usr (secao .inicio). O nucleo valida a
  * magia e a versao antes de criar os processos de usuario. */
@@ -78,6 +78,9 @@ enum {
     SYS_SINCRONIZAR = 43,
     SYS_MOVER_ARQUIVO = 44,
     SYS_RENOMEAR_ARQUIVO = 45,
+    SYS_LISTAR_APPS = 46,
+    SYS_INSTALAR_APP = 47,
+    SYS_REMOVER_APP = 48,
     SYS_YIELD = SYS_CEDER
 };
 
@@ -244,6 +247,25 @@ typedef struct {
 } vfs_info_t;
 
 /* ------------------------------------------------------------------------- */
+/* Aplicativos                                                              */
+/*                                                                          */
+/* .sapp = aplicativo NATIVO do sistema (vem na pasta sapp/ da ISO ou do     */
+/*         disco, feito junto com o Mailos);                                 */
+/* .app  = aplicativo EXTERNO, instalado na pasta aplicativos/ da raiz      */
+/*         (no disco fica gravado; pela ISO fica na RAM e some ao           */
+/*         reiniciar).                                                      */
+/* ------------------------------------------------------------------------- */
+#define MAILOS_APPS_MAXIMO       16
+#define MAILOS_APP_NOME_MAX      64
+#define MAILOS_APP_TAMANHO_MAX  (256u * 1024u)
+
+typedef struct {
+    char nome[64];
+    unsigned int tamanho;
+    unsigned int nativo;   /* 1 = .sapp do sistema; 0 = .app instalado */
+} info_app_t;
+
+/* ------------------------------------------------------------------------- */
 /* Imagens MIMG (.img): leitor do nucleo e decodificador de /usr            */
 /*                                                                          */
 /* Cabecalho de 24 bytes seguido pelos pixels. Linhas de cima para baixo;    */
@@ -285,6 +307,7 @@ _Static_assert(sizeof(video_captura_t) == 24, "layout de video_captura_t mudou")
 _Static_assert(sizeof(evento_entrada_t) == 40,
                "layout de evento_entrada_t mudou");
 _Static_assert(sizeof(vfs_info_t) == 80, "layout de vfs_info_t mudou");
+_Static_assert(sizeof(info_app_t) == 72, "layout de info_app_t mudou");
 _Static_assert(sizeof(cabecalho_mimg_t) == 24, "layout de cabecalho_mimg_t mudou");
 _Static_assert(__builtin_offsetof(cabecalho_mimg_t, passo) == 12,
                "offset de passo no MIMG mudou");

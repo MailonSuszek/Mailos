@@ -44,6 +44,7 @@ void cfg_abrir_secao(int secao)
     cfg.precisa_redesenhar = 1;
     if (secao == CFG_SECAO_REDE) cfg_rede_consultar();
     else if (secao == CFG_SECAO_SISTEMA) cfg_sistema_consultar();
+    else if (secao == CFG_SECAO_APLICATIVOS) cfg_apps_consultar();
     else if (secao == CFG_SECAO_SOBRE) cfg_sobre_consultar();
     else if (secao == CFG_SECAO_ATUALIZAR) cfg_sobre_consultar();
 }
@@ -107,12 +108,6 @@ static void cfg_acao_sobre(void)
     cfg_definir_mensagem("Informações do sistema atualizadas.", 0);
 }
 
-static void cfg_acao_sistema(void)
-{
-    cfg_sistema_consultar();
-    cfg_definir_mensagem("Relógio, memória e vídeo atualizados.", 0);
-}
-
 static void cfg_executar_acao(int acao)
 {
     if (acao == CFG_ACAO_VERIFICAR) cfg_acao_verificar();
@@ -120,7 +115,6 @@ static void cfg_executar_acao(int acao)
     else if (acao == CFG_ACAO_REINICIAR) cfg_acao_reiniciar();
     else if (acao == CFG_ACAO_REDE) cfg_acao_rede();
     else if (acao == CFG_ACAO_SOBRE) cfg_acao_sobre();
-    else if (acao == CFG_ACAO_SISTEMA) cfg_acao_sistema();
 }
 
 static void cfg_confirmar_dialogo(void)
@@ -389,6 +383,18 @@ static void cfg_passo(int id)
         }
     }
     instancias[id].fila_total = 0;
+
+    /* Relogio da secao Sistema: atualiza sozinho a cada passo (segundos,
+     * minutos, horas e data) enquanto a secao esta aberta. */
+    if (cfg.secao == CFG_SECAO_SISTEMA) {
+        char agora[32];
+        agora[0] = 0;
+        cfg_syscall(SYS_HORA_TEXTO, (u32)agora, sizeof(agora), 0);
+        if (!texto_igual(agora, cfg.hora)) {
+            texto_copiar(cfg.hora, agora, sizeof(cfg.hora));
+            cfg.precisa_redesenhar = 1;
+        }
+    }
 
     if (cfg.precisa_redesenhar) {
         cfg_desenhar();

@@ -27,6 +27,10 @@
 #define VFS_RAM_ARQUIVO_MAXIMO (1024u * 1024u)
 #define VFS_RAM_ISO_USUARIO "/iso/usuario"
 #define VFS_RAM_ISO_USUARIO_PREFIXO "/iso/usuario/"
+#define VFS_RAM_ISO_TPRA "/iso/tpra"
+#define VFS_RAM_ISO_TPRA_PREFIXO "/iso/tpra/"
+#define VFS_RAM_ISO_APLICATIVOS "/iso/aplicativos"
+#define VFS_RAM_ISO_APLICATIVOS_PREFIXO "/iso/aplicativos/"
 
 typedef struct {
     int usado;
@@ -137,6 +141,14 @@ int vfs_iniciar(void)
         vfs_sincronizar();
     if (!vfs_existe("/usuario/docs") &&
         vfs_criar("/usuario/docs", VFS_TIPO_DIR))
+        vfs_sincronizar();
+    /* pasta de arquivos temporarios do sistema, fora da area do usuario */
+    if (!vfs_existe("/tpra") &&
+        vfs_criar("/tpra", VFS_TIPO_DIR))
+        vfs_sincronizar();
+    /* pasta dos aplicativos externos (.app) instalados no sistema */
+    if (!vfs_existe("/aplicativos") &&
+        vfs_criar("/aplicativos", VFS_TIPO_DIR))
         vfs_sincronizar();
     return 1;
 }
@@ -310,8 +322,22 @@ static int ram_caminho_permitido(const char *absoluto)
 {
     if (!absoluto) return 0;
     if (strcmp(absoluto, VFS_RAM_ISO_USUARIO) == 0) return 1;
-    return strncmp(absoluto, VFS_RAM_ISO_USUARIO_PREFIXO,
-                   sizeof(VFS_RAM_ISO_USUARIO_PREFIXO) - 1) == 0;
+    if (strncmp(absoluto, VFS_RAM_ISO_USUARIO_PREFIXO,
+                sizeof(VFS_RAM_ISO_USUARIO_PREFIXO) - 1) == 0) return 1;
+    if (strcmp(absoluto, VFS_RAM_ISO_TPRA) == 0) return 1;
+    if (strncmp(absoluto, VFS_RAM_ISO_TPRA_PREFIXO,
+                sizeof(VFS_RAM_ISO_TPRA_PREFIXO) - 1) == 0) return 1;
+    if (strcmp(absoluto, VFS_RAM_ISO_APLICATIVOS) == 0) return 1;
+    return strncmp(absoluto, VFS_RAM_ISO_APLICATIVOS_PREFIXO,
+                   sizeof(VFS_RAM_ISO_APLICATIVOS_PREFIXO) - 1) == 0;
+}
+
+/* Raizes da arvore RAM: ja existem no CD, nao sao criadas de novo. */
+static int ram_caminho_raiz(const char *absoluto)
+{
+    return strcmp(absoluto, VFS_RAM_ISO_USUARIO) == 0 ||
+           strcmp(absoluto, VFS_RAM_ISO_TPRA) == 0 ||
+           strcmp(absoluto, VFS_RAM_ISO_APLICATIVOS) == 0;
 }
 
 static int ram_indice(const char *absoluto)
@@ -336,7 +362,7 @@ static int ram_criar(const char *absoluto, u32 tipo)
     int i = ram_indice(absoluto);
     if (i >= 0) return i;
     if (!ram_caminho_permitido(absoluto) ||
-        strcmp(absoluto, VFS_RAM_ISO_USUARIO) == 0)
+        ram_caminho_raiz(absoluto))
         return -1;
     if (tipo != VFS_TIPO_ARQUIVO && tipo != VFS_TIPO_DIR) return -1;
     for (i = 0; i < VFS_RAM_MAXIMO; i++) {
@@ -448,7 +474,7 @@ int vfs_abrir(const char *caminho, u32 flags)
     int ram = ram_indice(absoluto);
     if (ram < 0 && (flags & VFS_CRIAR) &&
         ram_caminho_permitido(absoluto) &&
-        strcmp(absoluto, VFS_RAM_ISO_USUARIO) != 0)
+        !ram_caminho_raiz(absoluto))
         ram = ram_criar(absoluto, VFS_TIPO_ARQUIVO);
     if (ram >= 0) {
         if (arquivos_ram[ram].tipo == VFS_TIPO_DIR) return -1;
@@ -703,7 +729,7 @@ int vfs_criar(const char *caminho, u32 tipo)
     /* Arvore do usuario da ISO: arquivos e pastas ficam na RAM, nunca no
      * disco. */
     if (ram_caminho_permitido(absoluto) &&
-        strcmp(absoluto, VFS_RAM_ISO_USUARIO) != 0) {
+        !ram_caminho_raiz(absoluto)) {
         if (tipo != VFS_TIPO_ARQUIVO && tipo != VFS_TIPO_DIR) return 0;
         if (vfs_existe(absoluto)) return 0;
         char pai[VFS_MAX_CAMINHO];
@@ -1359,7 +1385,8 @@ int vfs_instalar_sistema(const char *nome)
     if (vfs_existe("/shell.usr")) vfs_remover("/shell.usr");
     static const char *const pastas[] = {
         "/nucleo", "/usr", "/fontes", "/disco", "/docs", "/atualização",
-        "/imagem", "/sapp", "/usuario", "/usuario/docs"
+        "/imagem", "/sapp", "/usuario", "/usuario/docs", "/tpra",
+        "/aplicativos"
     };
     for (u32 i = 0; i < sizeof(pastas) / sizeof(pastas[0]); i++) {
         if (!vfs_existe(pastas[i]) &&
@@ -1429,6 +1456,155 @@ int vfs_listar_pacotes(pacote_atualizacao_t *saida, u32 maximo)
         }
     }
     return (int)qtd;
+}
+
+/* ------------------------------------------------------------------ */
+/* Aplicativos externos (.app): listar, instalar e remover            */
+/*                                                                    */
+/* .sapp sao NATIVOS do sistema (pasta sapp/). .app sao aplicativos    */
+/* EXTERNOS, guardados na pasta aplicativos/ da raiz. Pela ISO a pasta */
+/* fica na RAM: instalar funciona, mas some ao reiniciar; no disco     */
+/* fica gravado de verdade.                                           */
+/* ------------------------------------------------------------------ */
+static int termina_com(const char *texto, const char *sufixo)
+{
+    if (!texto || !sufixo) return 0;
+    u32 t = (u32)strlen(texto);
+    u32 s = (u32)strlen(sufixo);
+    if (s > t) return 0;
+    return strcmp(texto + t - s, sufixo) == 0;
+}
+
+/* Pastas dos aplicativos no meio de boot atual. */
+static const char *raiz_apps_nativos(void)
+{
+    return bootinfo_origem_iso() ? "/iso/sapp" : "/sapp";
+}
+
+static const char *raiz_apps_externos(void)
+{
+    return bootinfo_origem_iso() ? "/iso/aplicativos" : "/aplicativos";
+}
+
+/* pasta + "/" + nome; 0 = nao coube. */
+static int caminho_de_app(char *saida, u32 tamanho, const char *pasta,
+                          const char *nome)
+{
+    u32 p = (u32)strlen(pasta);
+    u32 n = (u32)strlen(nome);
+    if (p + 1 + n + 1 > tamanho) return 0;
+    memcpy(saida, pasta, p);
+    saida[p] = '/';
+    memcpy(saida + p + 1, nome, n + 1);
+    return 1;
+}
+
+/* Acrescenta a listagem os arquivos da pasta com a extensao pedida. */
+static u32 apps_da_pasta(const char *pasta, const char *extensao, u32 nativo,
+                         info_app_t *saida, u32 maximo, u32 qtd)
+{
+    vfs_info_t entradas[MAILOS_APPS_MAXIMO];
+    int total = vfs_listar_diretorio(pasta, entradas, MAILOS_APPS_MAXIMO);
+    for (int i = 0; i < total && qtd < maximo; i++) {
+        if (entradas[i].tipo != VFS_TIPO_ARQUIVO) continue;
+        entradas[i].nome[sizeof(entradas[i].nome) - 1] = 0;
+        if (!termina_com(entradas[i].nome, extensao)) continue;
+        memset(&saida[qtd], 0, sizeof(saida[qtd]));
+        strncpy(saida[qtd].nome, entradas[i].nome,
+                sizeof(saida[qtd].nome) - 1);
+        saida[qtd].tamanho = entradas[i].tamanho;
+        saida[qtd].nativo = nativo;
+        qtd++;
+    }
+    return qtd;
+}
+
+int vfs_listar_apps(info_app_t *saida, u32 maximo)
+{
+    if (!saida || !maximo) return -1;
+    if (maximo > MAILOS_APPS_MAXIMO) maximo = MAILOS_APPS_MAXIMO;
+    u32 qtd = apps_da_pasta(raiz_apps_nativos(), ".sapp", 1, saida, maximo, 0);
+    qtd = apps_da_pasta(raiz_apps_externos(), ".app", 0, saida, maximo, qtd);
+    /* nativos primeiro, cada grupo em ordem alfabetica */
+    for (u32 i = 0; i < qtd; i++) {
+        for (u32 j = i + 1; j < qtd; j++) {
+            int troca = saida[j].nativo != saida[i].nativo
+                            ? saida[j].nativo > saida[i].nativo
+                            : strcmp(saida[j].nome, saida[i].nome) < 0;
+            if (troca) {
+                info_app_t tmp = saida[i];
+                saida[i] = saida[j];
+                saida[j] = tmp;
+            }
+        }
+    }
+    return (int)qtd;
+}
+
+int vfs_instalar_app(const char *origem, char *nome_salvo, u32 tamanho_nome)
+{
+    static u8 buffer[4096];
+    char absoluto[VFS_MAX_CAMINHO];
+    char destino[VFS_MAX_CAMINHO];
+    const char *nome;
+    int fd_origem, fd_destino;
+    u32 total = 0;
+    int ok = 1;
+
+    if (!origem || !*origem) return -1;
+    vfs_caminho_absoluto(origem, absoluto, sizeof(absoluto));
+    nome = strrchr(absoluto, '/');
+    nome = nome ? nome + 1 : absoluto;
+    if (!nome_simples_valido(nome) || !termina_com(nome, ".app")) return -1;
+
+    if (!caminho_de_app(destino, sizeof(destino), raiz_apps_externos(), nome))
+        return -1;
+    if (strcmp(absoluto, destino) == 0) return -1;   /* ja esta na pasta */
+
+    fd_origem = vfs_abrir(absoluto, VFS_LER);
+    if (fd_origem < 0) return -2;
+
+    if (vfs_existe(destino)) vfs_remover(destino);
+    fd_destino = vfs_abrir(destino, VFS_ESCREVER | VFS_CRIAR | VFS_TRUNCAR);
+    if (fd_destino < 0) {
+        vfs_fechar(fd_origem);
+        return -3;
+    }
+
+    for (;;) {
+        int lido = vfs_ler(fd_origem, buffer, sizeof(buffer));
+        if (lido < 0) { ok = 0; break; }
+        if (lido == 0) break;
+        if (vfs_escrever(fd_destino, buffer, (u32)lido) != lido) { ok = 0; break; }
+        total += (u32)lido;
+        if (total > MAILOS_APP_TAMANHO_MAX) { ok = 0; break; }
+    }
+    vfs_fechar(fd_destino);
+    vfs_fechar(fd_origem);
+
+    if (!ok || total == 0) {
+        vfs_remover(destino);
+        return -4;
+    }
+    vfs_sincronizar();
+    if (nome_salvo && tamanho_nome) {
+        strncpy(nome_salvo, nome, tamanho_nome - 1);
+        nome_salvo[tamanho_nome - 1] = 0;
+    }
+    return 0;
+}
+
+int vfs_remover_app(const char *nome)
+{
+    char caminho[VFS_MAX_CAMINHO];
+    if (!nome || !nome_simples_valido(nome) || !termina_com(nome, ".app"))
+        return -1;
+    if (!caminho_de_app(caminho, sizeof(caminho), raiz_apps_externos(), nome))
+        return -1;
+    if (!vfs_existe(caminho)) return -2;
+    if (!vfs_remover(caminho)) return -3;
+    vfs_sincronizar();
+    return 0;
 }
 
 typedef struct {

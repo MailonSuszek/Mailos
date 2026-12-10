@@ -278,7 +278,8 @@ int docs_iniciar(const char *caminho)
     /* documentos gravaveis da arvore do usuario podem ser editados: no disco
      * /usuario/... e pela ISO /iso/usuario/... (itens na RAM) */
     docs.editavel = texto_comeca_com(docs.caminho, "/usuario/") ||
-                    texto_comeca_com(docs.caminho, "/iso/usuario/");
+                    texto_comeca_com(docs.caminho, "/iso/usuario/") ||
+                    texto_comeca_com(docs.caminho, "/iso/tpra/");
 
     versao_nome(titulo, sizeof(titulo), "DOCS");
     texto_concatenar(titulo, " - ", sizeof(titulo));

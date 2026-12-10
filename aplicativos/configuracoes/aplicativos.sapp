@@ -1,0 +1,18 @@
+/* Mailos Beta v0.1 - Configuracoes: Aplicativos
+ *
+ * Lista os aplicativos do sistema (SYS_LISTAR_APPS):
+ *   .sapp  NATIVOS, vem junto com o Mailos (pasta sapp/);
+ *   .app   EXTERNOS, instalados na pasta aplicativos/ da raiz.
+ * No disco os .app ficam gravados; pela ISO ficam na RAM e somem ao
+ * reiniciar.
+ */
+#include "configuracoes.h"
+
+void cfg_apps_consultar(void)
+{
+    int total = (int)cfg_syscall(SYS_LISTAR_APPS, (u32)cfg.apps,
+                                 MAILOS_APPS_MAXIMO, 0);
+    if (total < 0) total = 0;
+    if (total > MAILOS_APPS_MAXIMO) total = MAILOS_APPS_MAXIMO;
+    cfg.total_apps = total;
+}

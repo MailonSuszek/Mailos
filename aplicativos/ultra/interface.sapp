@@ -393,7 +393,8 @@ static void ultra_desenhar_barra(fer_buffer_t *b)
     for (int i = 0; i < ultra.botoes_visiveis; i++)
         ultra_desenhar_botao(b, ultra.botao_x[i], ultra.botao_y,
                              ultra.botao_largura[i], ultra.botao_altura,
-                             rotulos[i], 1, ultra.botao_hover == i);
+                             rotulos[i], ultra_botao_ativo(i),
+                             ultra.botao_hover == i);
 
     /* etiqueta do meio de boot: ISO (completo) ou INSTALADO (so discos).
      * So aparece se sobrar espaco depois dos botoes. */
@@ -587,7 +588,20 @@ static void ultra_desenhar_dialogo(fer_buffer_t *b)
     int limite = ultra.dlg_largura - 24;
     int y_limite = ultra.dlg_confirmar_y - 6;   /* nao escreve sobre os botoes */
     int formatar = ultra.modo == ULTRA_MODO_FORMATAR;
+    int reiniciar = ultra.modo == ULTRA_MODO_REINICIAR;
+    const char *titulo = "Instalar o Mailos";
+    const char *rotulo_confirmar = "Confirmar";
+    u32 cor_titulo = COR_AZUL;
     char detalhe[64];
+
+    if (formatar) {
+        titulo = "Formatar disco";
+        cor_titulo = COR_VERMELHO;
+    } else if (reiniciar) {
+        titulo = "Reiniciar";
+        rotulo_confirmar = "Reiniciar";
+        cor_titulo = COR_VERMELHO;
+    }
 
     if (ultra.dlg_largura < 4 || ultra.dlg_altura < 4 || limite < 1) return;
     fer_retangulo(b, ultra.dlg_x + 6, ultra.dlg_y + 6, ultra.dlg_largura,
@@ -598,9 +612,7 @@ static void ultra_desenhar_dialogo(fer_buffer_t *b)
                   ultra.dlg_altura - 2, COR_BRANCO);
 
     if (y + th <= y_limite) {
-        ultra_texto_limite(b, x, y,
-                           formatar ? "Formatar disco" : "Instalar o Mailos",
-                           formatar ? COR_VERMELHO : COR_AZUL, limite);
+        ultra_texto_limite(b, x, y, titulo, cor_titulo, limite);
         y += th + 6;
     }
     if (y < y_limite) {
@@ -631,6 +643,15 @@ static void ultra_desenhar_dialogo(fer_buffer_t *b)
         if (y + th <= y_limite)
             ultra_texto_limite(b, x, y, "pode ser desfeita.",
                                COR_TEXTO_FRACO, limite);
+    } else if (reiniciar) {
+        if (y + th <= y_limite) {
+            ultra_texto_limite(b, x, y, "Retire o CD-ROM do dispositivo",
+                               COR_TEXTO_FRACO, limite);
+            y += th + 2;
+        }
+        if (y + th <= y_limite)
+            ultra_texto_limite(b, x, y, "e reinicie o sistema.",
+                               COR_TEXTO_FRACO, limite);
     } else {
         if (y + th <= y_limite) {
             ultra_texto_limite(b, x, y, "O sistema sera gravado no disco",
@@ -652,7 +673,7 @@ static void ultra_desenhar_dialogo(fer_buffer_t *b)
                          "Cancelar", 1, ultra.dialogo_hover == 1);
     ultra_desenhar_botao(b, ultra.dlg_confirmar_x, ultra.dlg_confirmar_y,
                          ultra.dlg_confirmar_largura, ultra.dlg_confirmar_altura,
-                         "Confirmar", 1, ultra.dialogo_hover == 2);
+                         rotulo_confirmar, 1, ultra.dialogo_hover == 2);
 }
 
 /* Desenha tudo na area interna e pede a recomposicao ao servidor grafico.

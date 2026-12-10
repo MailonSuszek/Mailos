@@ -26,6 +26,7 @@ void ultra_definir_mensagem(const char *texto, int erro)
 static void ultra_selecionar(int indice)
 {
     if (indice < 0 || indice >= ultra.total_discos) return;
+    if (indice != ultra.selecionado) ultra.liberar_instalar = 0;
     ultra.selecionado = indice;
     ultra.precisa_redesenhar = 1;
 }
@@ -63,6 +64,10 @@ static void ultra_confirmar(void)
     ultra.dialogo_hover = 0;
     if (modo == ULTRA_MODO_FORMATAR) ultra_formatar_selecionado();
     else if (modo == ULTRA_MODO_INSTALAR) ultra_instalar_selecionado();
+    else if (modo == ULTRA_MODO_REINICIAR) {
+        ultra_syscall(SYS_REINICIAR, 0, 0, 0);
+        ultra_definir_mensagem("Nao foi possivel reiniciar.", 1);
+    }
     ultra.precisa_redesenhar = 1;
 }
 
@@ -95,9 +100,9 @@ static void ultra_clique(int x, int y)
                     ultra_listar_discos();
                     ultra_definir_mensagem("Lista de discos atualizada.", 0);
                 } else if (i == 1) {
-                    ultra_abrir_dialogo(ULTRA_MODO_FORMATAR);
+                    if (ultra_botao_ativo(i)) ultra_abrir_dialogo(ULTRA_MODO_FORMATAR);
                 } else if (i == 2) {
-                    ultra_abrir_dialogo(ULTRA_MODO_INSTALAR);
+                    if (ultra_botao_ativo(i)) ultra_abrir_dialogo(ULTRA_MODO_INSTALAR);
                 }
                 return;
             }
@@ -137,7 +142,8 @@ static void ultra_atualizar_hover(int x, int y)
     if (y < ultra.barra_altura) {
         if (y >= ultra.botao_y && y < ultra.botao_y + ultra.botao_altura)
             for (int i = 0; i < ultra.botoes_visiveis; i++)
-                if (ultra_dentro(x, y, ultra.botao_x[i], ultra.botao_y,
+                if (ultra_botao_ativo(i) &&
+                    ultra_dentro(x, y, ultra.botao_x[i], ultra.botao_y,
                                  ultra.botao_largura[i], ultra.botao_altura))
                     botao = i;
     } else if (y < ultra.altura - ultra.rodape_altura) {
@@ -249,7 +255,6 @@ int ultra_iniciar(void)
 
     ultra_fonte_carregar();
     ultra_listar_discos();
-    if (ultra.total_discos > 0) ultra.selecionado = 0;
     ultra.precisa_redesenhar = 1;
 
     instancias[id].usado = 1;

@@ -161,6 +161,43 @@ void syscall_despachar(registros_t *r)
                 r->eax = (u32)-1;
             break;
         }
+        case SYS_LISTAR_APPS: {
+            /* ebx = info_app_t[], ecx = maximo de entradas */
+            u32 maximo = r->ecx > MAILOS_APPS_MAXIMO ? MAILOS_APPS_MAXIMO : r->ecx;
+            if (!maximo ||
+                !usuario_memoria_valida(r->ebx, maximo * sizeof(info_app_t))) {
+                r->eax = (u32)-1;
+            } else {
+                r->eax = (u32)vfs_listar_apps((info_app_t *)r->ebx, maximo);
+            }
+            break;
+        }
+        case SYS_INSTALAR_APP: {
+            /* ebx = origem, ecx = nome salvo (saida), edx = tamanho da saida */
+            char origem[VFS_MAX_CAMINHO];
+            char nome[MAILOS_APP_NOME_MAX];
+            u32 tam = r->edx > MAILOS_APP_NOME_MAX ? MAILOS_APP_NOME_MAX : r->edx;
+            if (syscall_texto(origem, r->ebx, sizeof(origem)) < 0 ||
+                (tam && !usuario_memoria_valida(r->ecx, tam))) {
+                r->eax = (u32)-1;
+                break;
+            }
+            int ret = vfs_instalar_app(origem, nome, sizeof(nome));
+            if (ret == 0 && tam) {
+                strncpy((char *)r->ecx, nome, tam - 1);
+                ((char *)r->ecx)[tam - 1] = 0;
+            }
+            r->eax = (u32)ret;
+            break;
+        }
+        case SYS_REMOVER_APP: {
+            char nome[MAILOS_APP_NOME_MAX];
+            if (syscall_texto(nome, r->ebx, sizeof(nome)) >= 0)
+                r->eax = (u32)vfs_remover_app(nome);
+            else
+                r->eax = (u32)-1;
+            break;
+        }
         case SYS_ESTAT: {
             char caminho[VFS_MAX_CAMINHO];
             if (syscall_texto(caminho, r->ebx, sizeof(caminho)) >= 0 &&

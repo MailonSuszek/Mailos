@@ -2,7 +2,8 @@
  *
  * Fonte e texto da area interna da janela, metricas do layout (barra
  * lateral, conteudo, botoes e lista) e desenho completo da tela do app:
- * as secoes Atualizar, Rede, Sistema e Sobre e o dialogo de confirmacao.
+ * as secoes Atualizar, Rede, Sistema, Aplicativos e Sobre e o dialogo de
+ * confirmacao.
  */
 #include "configuracoes.h"
 #include "janela.jan"
@@ -459,8 +460,6 @@ void cfg_metricas(void)
             }
         } else if (cfg.secao == CFG_SECAO_REDE) {
             cfg_adicionar_botao(&x, "Atualizar", CFG_ACAO_REDE);
-        } else if (cfg.secao == CFG_SECAO_SISTEMA) {
-            cfg_adicionar_botao(&x, "Atualizar", CFG_ACAO_SISTEMA);
         } else if (cfg.secao == CFG_SECAO_SOBRE) {
             cfg_adicionar_botao(&x, "Atualizar", CFG_ACAO_SOBRE);
         }
@@ -568,7 +567,6 @@ static const char *cfg_rotulo_botao(int acao)
         case CFG_ACAO_REINICIAR: return "Reiniciar";
         case CFG_ACAO_REDE:      return "Atualizar";
         case CFG_ACAO_SOBRE:     return "Atualizar";
-        case CFG_ACAO_SISTEMA:   return "Atualizar";
         default: return "";
     }
 }
@@ -577,7 +575,7 @@ static void cfg_desenhar_lateral(fer_buffer_t *b)
 {
     int th = cfg_texto_altura();
     static const char *const nomes[CFG_SECAO_TOTAL] = {
-        "Atualizar", "Rede", "Sistema", "Sobre"
+        "Atualizar", "Rede", "Sistema", "Aplicativos", "Sobre"
     };
 
     fer_retangulo(b, 0, 0, cfg.barra_lateral, cfg.altura, COR_BARRA);
@@ -875,7 +873,46 @@ static void cfg_desenhar_sistema(fer_buffer_t *b)
     y += 12;
     if (y < limite)
         cfg_texto_quebrado(b, x, y,
-            "Os valores vêm do núcleo; use Atualizar para ler de novo.",
+            "Data e hora atualizam sozinhas.",
+            COR_TEXTO_FRACO, cfg.conteudo_largura, limite);
+}
+
+/* Aplicativos do sistema: nativos (.sapp) e externos (.app) instalados. */
+static void cfg_desenhar_aplicativos(fer_buffer_t *b)
+{
+    int th = cfg_texto_altura();
+    int x = cfg.conteudo_x;
+    int limite = cfg_limite_conteudo();
+    char linha[192];
+    char valor[48];
+    int y = cfg_desenhar_cabecalho(b, "Aplicativos",
+        "Aplicativos do sistema (nativos .sapp) e instalados (.app).");
+
+    if (cfg.total_apps <= 0) {
+        cfg_linha(b, x, &y, limite, "Nenhum aplicativo encontrado.",
+                  COR_TEXTO_FRACO, th + 6);
+        return;
+    }
+
+    for (int i = 0; i < cfg.total_apps; i++) {
+        cfg_tamanho_texto(cfg.apps[i].tamanho, valor, sizeof(valor));
+        texto_copiar(linha, cfg.apps[i].nome, sizeof(linha));
+        texto_concatenar(linha, cfg.apps[i].nativo
+                                    ? "  -  nativo (.sapp)  -  "
+                                    : "  -  externo (.app)  -  ",
+                         sizeof(linha));
+        texto_concatenar(linha, valor, sizeof(linha));
+        cfg_linha(b, x, &y, limite, linha,
+                  cfg.apps[i].nativo ? COR_AZUL : COR_VERDE, th + 6);
+    }
+
+    if (y < limite)
+        fer_retangulo(b, x, y, cfg.conteudo_largura, 1, COR_LINHA);
+    y += 12;
+    if (y < limite)
+        cfg_texto_quebrado(b, x, y,
+            "Os .sapp são nativos do sistema; os .app ficam em /aplicativos "
+            "(pela ISO, na RAM: somem ao reiniciar).",
             COR_TEXTO_FRACO, cfg.conteudo_largura, limite);
 }
 
@@ -1029,6 +1066,7 @@ int cfg_desenhar(void)
     if (cfg.secao == CFG_SECAO_ATUALIZAR) cfg_desenhar_atualizar(&buffer);
     else if (cfg.secao == CFG_SECAO_REDE) cfg_desenhar_rede(&buffer);
     else if (cfg.secao == CFG_SECAO_SISTEMA) cfg_desenhar_sistema(&buffer);
+    else if (cfg.secao == CFG_SECAO_APLICATIVOS) cfg_desenhar_aplicativos(&buffer);
     else cfg_desenhar_sobre(&buffer);
 
     for (int i = 0; i < cfg.botoes_visiveis; i++)

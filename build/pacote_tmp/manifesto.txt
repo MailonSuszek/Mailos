@@ -1,7 +1,7 @@
 MAILOS BETA v0.1 - PACOTE DE ATUALIZACAO
-pacote: 0_25_2026_av.auto
-versao: 0.25.2026
-data da compilacao: 2026-12-09
+pacote: 0_26_2026_n.auto
+versao: 0.26.2026
+data da compilacao: 2026-12-10
 conteudo:
   manifesto.txt
   nucleo/mailos.krn

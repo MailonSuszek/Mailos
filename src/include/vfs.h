@@ -33,6 +33,16 @@ int  vfs_instalar_sistema(const char *nome);      /* 0 ok, -1 nao montado, -2 er
 int  vfs_listar_pacotes(pacote_atualizacao_t *saida, u32 maximo); /* qtd, 0=nenhum, -1=sem disco, -2=iniciado pela ISO */
 int  vfs_aplicar_pacote(const char *nome); /* 0 ok, -1 sem disco/pacote, -2 pacote invalido, -3 erro ao gravar, -4 iniciado pela ISO */
 int  vfs_ultima_atualizacao(char *saida, u32 tamanho); /* 1=aplicada, 0=nunca atualizado */
+
+/* Aplicativos externos (.app) na pasta aplicativos/ da raiz. Os .sapp sao
+ * nativos do sistema e nunca entram nessa pasta.
+ *   vfs_listar_apps:  quantidade, -1 argumento invalido
+ *   vfs_instalar_app: 0 ok, -1 origem/nome invalido, -2 origem ilegivel,
+ *                     -3 erro ao criar o destino, -4 erro ao copiar
+ *   vfs_remover_app:  0 ok, -1 nome invalido, -2 nao existe, -3 erro */
+int  vfs_listar_apps(info_app_t *saida, u32 maximo);
+int  vfs_instalar_app(const char *origem, char *nome_salvo, u32 tamanho_nome);
+int  vfs_remover_app(const char *nome);
 int  vfs_abrir(const char *caminho, u32 flags);
 int  vfs_fechar(int descritor);
 int  vfs_ler(int descritor, void *destino, u32 tamanho);

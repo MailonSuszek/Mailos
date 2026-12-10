@@ -32,6 +32,7 @@ typedef unsigned char u8;
 #define ULTRA_MODO_LISTA    0
 #define ULTRA_MODO_FORMATAR 1   /* dialogo de confirmacao */
 #define ULTRA_MODO_INSTALAR 2   /* dialogo de confirmacao */
+#define ULTRA_MODO_REINICIAR 3  /* apos instalar: avisa para retirar o CD e reiniciar */
 
 /* origem do sistema (SYS_SOBRE) */
 #define ULTRA_ORIGEM_ISO   1
@@ -56,6 +57,7 @@ typedef struct {
     int precisa_redesenhar;
     u32 origem;                          /* 1 = ISO, 2 = disco */
     int modo;                            /* ULTRA_MODO_* */
+    int liberar_instalar;                /* 1 = formatou o disco selecionado */
     int dialogo_hover;                   /* 0 nenhum; 1 cancelar; 2 confirmar */
     char mensagem[96];                   /* status/resultado da ultima acao */
     int mensagem_erro;
@@ -87,6 +89,7 @@ int  ultra_desenhar(void);
 
 /* discos.sapp */
 void ultra_listar_discos(void);
+int  ultra_botao_ativo(int indice);   /* botoes so liberam na ordem certa */
 void ultra_formatar_selecionado(void);
 void ultra_instalar_selecionado(void);
 

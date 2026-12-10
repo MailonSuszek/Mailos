@@ -502,11 +502,11 @@ static void comando_ajuda(int origem_iso)
 {
     print("Comandos disponiveis:\n");
     if (origem_iso)
-        print("  ultra                   abre o Ultra: discos, formatar e instalar (janela grafica)\n");
+        print("  ultra                   abre o Ultra: discos, formatar e instalar\n");
     else
-        print("  ultra                   abre o Ultra: discos (somente leitura; janela grafica)\n");
-    print("  arquivos                abre o Gerenciador de Arquivos (janela grafica)\n");
-    print("  config                  abre as Configuracoes (atualizar, rede, sistema e sobre)\n");
+        print("  ultra                   abre o Ultra: discos\n");
+    print("  arquivos                abre o Gerenciador de Arquivos\n");
+    print("  config                  abre as Configuracoes\n");
     print("  desligar                desliga o computador\n");
     print("  reiniciar               reinicia o computador\n");
     print("  ajuda                   mostra esta lista\n");

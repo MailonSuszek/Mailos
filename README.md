@@ -1,131 +1,309 @@
 # Mailos Beta v0.1
 
-Sistema operacional escrito do zero para **x86 de 32 bits**:
-bootloader próprio, kernel monolítico, sistema de arquivos **UltraFS**, pilha
-TCP/IP, interface gráfica e shell interativo.
+\<p align="center">   \<img src="caminho/logo.png" width="180" alt="Mailos"> \</p>
 
-> Sistema em construção, testado no QEMU, Limbo e VirtualBox.
+\<p align="center">   \*\*Sistema operacional independente para arquitetura x86 de 32 bits.\*\*   \<br>   Bootloader próprio, kernel monolítico, sistema de arquivos UltraFS, rede TCP/IP, interface gráfica e shell interativo. \</p>
+
+\<p align="center">   ![Version]\([https://img.shields.io/badge/versão-Beta%20v0.1-blue](https://img.shields.io/badge/versão-Beta%20v0.1-blue))   ![Architecture]\([https://img.shields.io/badge/arquitetura-x86%2032--bit-informational](https://img.shields.io/badge/arquitetura-x86%2032--bit-informational))   ![Status]\([https://img.shields.io/badge/status-em%20desenvolvimento-orange](https://img.shields.io/badge/status-em%20desenvolvimento-orange))   ![Platform]\([https://img.shields.io/badge/plataforma-QEMU%20%7C%20VirtualBox-lightgrey](https://img.shields.io/badge/plataforma-QEMU%20%7C%20VirtualBox-lightgrey)) \</p>
+
+\<p align="center">   Sistema em construção, testado no QEMU, Limbo e VirtualBox. \</p>
 
 ---
 
+## Sobre o Mailos
+
+O Mailos é um sistema operacional desenvolvido do zero para computadores com arquitetura x86 de 32 bits. O projeto possui bootloader próprio, kernel monolítico, sistema de arquivos próprio (UltraFS), pilha de rede TCP/IP e ambiente gráfico com aplicativos executados em espaço de usuário.
+
+O objetivo é desenvolver um sistema operacional independente, com componentes próprios e uma arquitetura organizada entre kernel, serviços e aplicativos.
+
+## Capturas de tela
+
+> Algumas imagens do Mailos em execução. As capturas mostram o ambiente gráfico e os aplicativos disponíveis no sistema.
+
+### Ambiente do sistema
+
+![alt text](image.png)
+
+### Gerenciador de Arquivos
+
+![alt text](image-1.png)
+
+### Configurações
+
+![alt text](image-2.png)
+
+### Gerenciador de discos Ultra
+
+![alt text](image-3.png)
+
+### Docs
+
+![alt text](image-4.png)
+
+### Visualizador de imagens
+
+![alt text](image-5.png)
+
+---
+
+## Arquitetura do sistema
+
+O Mailos utiliza uma arquitetura organizada em três camadas principais:
+
+**Bootloader → Kernel → Espaço do usuário**
+
+- **Bootloader:** inicialização do sistema em dois estágios, com suporte a CD e disco.
+- **Kernel:** gerenciamento de memória, tarefas, dispositivos, interrupções, arquivos e chamadas de sistema.
+- **Espaço do usuário:** shell, servidor gráfico, bibliotecas e aplicativos independentes do kernel.
+
 ## O que o sistema tem
 
-- **Boot próprio** em dois estágios para CD (El Torito sem emulação) e para
-  disco.
-- **Kernel monolítico** com paginação, heap do kernel e heap de usuário,
-  tarefas preemptivas (round-robin), filas de espera, IPC por mensagens e
-  chamadas de sistema por `int 0x80`.
-- **UltraFS** (sistema de arquivos próprio, com inodes e diretórios) e VFS
-  com dispositivos em `/dev`.
-- **Discos**: ATA PIO, SATA AHCI e NVMe.
-- **Rede**: Intel e1000 com ARP, IPv4, ICMP, UDP, TCP, DHCP, DNS e TLS 1.3.
-- **USB**: UHCI, OHCI, EHCI e xHCI.
-- **Vídeo**: framebuffer VBE, com fonte bitmap própria.
-- **Entrada**: teclado e mouse PS/2, serial.
-- **Energia**: ACPI com fallback para o QEMU.
-- **Shell em espaço de usuário** (ring 3) e servidor gráfico como processos
-  separados; os apps de sistema rodam em passos cooperativos, então o shell
-  continua funcionando com janelas abertas (até duas do Gerenciador).
-- **Gerenciador de Arquivos** (`arquivos.sapp`): janela com navegação por
-  pastas, ícones por tipo de arquivo e barra de status. Abre direto na pasta
-  `usuario` do meio de boot (com a pasta `docs` dentro); `Voltar` (ou
-  `Subir`) mostra a raiz com os arquivos de sistema. Pela ISO mostra o CD
-  (`/iso`); pelo disco mostra o UltraFS. No disco, permite excluir pacotes de
-  atualização (`.auto`) de `/atualização`, com confirmação (tecla `Del` ou
-  botão `Excluir`). Dentro de `usuario` também permite excluir os arquivos e
-  pastas criados pelo usuário, com a mesma confirmação; a pasta `docs` do
-  usuário é protegida e não pode ser movida, renomeada nem excluída (o
-  conteúdo dela pode). Dentro de `usuario/docs`, o botão `Novo doc` cria um
-  `.txt` e abre o Docs para editar. Ainda dentro de `usuario`, `Nova pasta`
-  cria uma pasta (no disco fica gravada; pela ISO, na RAM), `Mover` abre a
-  escolha de uma pasta de destino e `Renomear` troca o nome de um arquivo ou
-  pasta (a extensão do arquivo, como `.txt`, é mantida) — tudo sempre dentro
-  de `usuario`; a raiz principal é somente
-  leitura/visualização e não recebe arquivos. Pela ISO, como o CD é somente
-  leitura, documentos e pastas do usuário ficam na RAM e somem ao reiniciar,
-  sem gravar nada no disco. Um clique seleciona o item; duplo clique (ou
-  Enter) entra numa pasta, abre um `.img` no visualizador de imagens ou um
-  `.txt` no Docs.
-- **Imagem** (`imagem.sapp`): visualizador de imagens MIMG (`.img`) em janela,
-  somente leitura, com a imagem escalada para caber; aceita até duas janelas
-  abertas ao mesmo tempo.
-- **Docs** (`docs.sapp`): leitor/editor de texto (`.txt`) em janela, com
-  rolagem por setas, Home/End, Page Up/Down e roda do mouse. Documentos
-  dentro de `usuario` (também os movidos para outras pastas) podem ser
-  editados e salvos no mesmo arquivo pelo botão `Salvar` ou por `Ctrl+S`,
-  que fecham a janela; pela ISO, os documentos criados em
-  `/iso/usuario` ficam na RAM e somem ao reiniciar. Os demais são somente
-  leitura. Aceita até duas janelas abertas ao mesmo tempo.
-- **Ultra** (`ultra.sapp`): gerenciador de discos em janela, com confirmação
-  antes das operações - lista os discos, formata o selecionado e instala o
-  Mailos. Pela ISO oferece as três funções; no sistema instalado no disco,
-  apenas a lista (somente leitura).
-- **Bibliotecas de usuário**, cada uma em seu próprio arquivo:
-  - `libgfx` (`.gfx`) — desenho em buffer de memória
-  - `libfer` (`.fer`) — resolução, pixels, buffers e atualização da tela
-  - `libimagem` (`.img`) — decodifica imagens MIMG
-  - `libtexto` (`.str`) — texto, números e memória
-  - `libconsole` (`.con`) — escrita, teclado e leitura de linha
-  - `libmemoria` (`.mem`) — alocação via syscalls
-  - `libeventos` (`.evt`) — eventos de teclado e mouse
-  - `libjanela` (`.jan`) — janelas como superfície de conteúdo
-- **Configurações** (app `configuracoes.sapp`): reúne a atualização pela
-  internet (baixa os pacotes `.auto` dos Releases do GitHub e aplica no
-  sistema instalado no disco), as informações da rede, do sistema (relógio,
-  memória livre, vídeo e disco montado) e o "Sobre" do Mailos. Desligar e
-  reiniciar ficam no shell (`desligar` / `reiniciar`).
+### Inicialização e kernel
+
+- Boot próprio em dois estágios para CD (El Torito sem emulação) e disco.
+- Kernel monolítico com paginação, heap do kernel e heap de usuário.
+- Tarefas preemptivas (round-robin), filas de espera e IPC por mensagens.
+- Chamadas de sistema por `int 0x80`.
+
+### Sistema de arquivos
+
+- **UltraFS:** sistema de arquivos próprio, com inodes e diretórios.
+- VFS com dispositivos em `/dev`.
+- Pasta `/tpra` na raiz (fora de `/usuario`) reservada para arquivos temporários do sistema.
+- Na ISO, `/iso/tpra` existe no CD e o que for gravado nela fica na RAM (some ao reiniciar).
+
+### Armazenamento
+
+- ATA PIO.
+- SATA AHCI.
+- NVMe.
+
+### Rede
+
+- Intel e1000.
+- ARP, IPv4, ICMP, UDP e TCP.
+- DHCP e DNS.
+- TLS 1.3.
+
+### USB
+
+- UHCI, OHCI, EHCI e xHCI.
+
+### Vídeo e entrada
+
+- Framebuffer VBE.
+- Fonte bitmap própria.
+- Teclado e mouse PS/2.
+- Comunicação serial.
+
+### Energia
+
+- ACPI com fallback para o QEMU.
+
+### Ambiente gráfico e execução
+
+- Shell em espaço de usuário (ring 3).
+- Servidor gráfico executado como processo separado.
+- Aplicativos de sistema com execução em passos cooperativos.
+- Shell continua funcionando enquanto existem janelas abertas.
+- Suporte a até duas janelas do Gerenciador de Arquivos.
+
+---
+
+## Aplicativos do sistema
+
+Os aplicativos do Mailos são executados em espaço de usuário e possuem funções próprias.
+
+### Gerenciador de Arquivos — `arquivos.sapp`
+
+- Navegação entre pastas e diretórios.
+- Ícones de acordo com o tipo de arquivo.
+- Barra de status.
+- Criação de arquivos `.txt` e pastas.
+- Exclusão de arquivos e pastas com confirmação.
+- Movimentação e renomeação de arquivos.
+- Integração com Docs e visualizador de imagens.
+- Suporte ao UltraFS instalado e ao ambiente da ISO.
+
+A pasta `usuario/docs` possui proteção estrutural, enquanto seu conteúdo pode ser editado e removido. Na ISO, os arquivos criados ficam na RAM e desaparecem ao reiniciar.
+
+### Docs — `docs.sapp`
+
+Leitor e editor de documentos `.txt`.
+
+- Edição e salvamento de documentos.
+- Atalho `Ctrl+S`.
+- Rolagem por teclado e mouse.
+- Integração com o Gerenciador de Arquivos.
+- Suporte a até duas janelas simultâneas.
+
+Documentos fora da área de arquivos do usuário são somente leitura.
+
+### Imagem — `imagem.sapp`
+
+Visualizador de imagens no formato próprio MIMG (`.img`).
+
+- Exibição em janela.
+- Redimensionamento para caber na área disponível.
+- Somente leitura.
+- Até duas janelas simultâneas.
+
+### Ultra — `ultra.sapp`
+
+Gerenciador gráfico de discos.
+
+- Listagem de discos disponíveis.
+- Nenhum disco vem selecionado: escolha um na lista.
+- Ações liberadas em ordem: selecionar o disco → formatar → instalar.
+- Formatação do disco selecionado.
+- Instalação do Mailos.
+- Confirmação antes das operações.
+- Após instalar, diálogo para retirar o CD-ROM do dispositivo e reiniciar o sistema.
+
+Na ISO, disponibiliza as três funções. No sistema instalado, funciona somente para visualização.
+
+### Configurações — `configuracoes.sapp`
+
+Central de gerenciamento do sistema.
+
+- Atualização pela internet.
+- Informações da rede.
+- Relógio do sistema.
+- Memória livre.
+- Informações de vídeo e disco.
+- Informações sobre o Mailos.
+
+Desligamento e reinicialização permanecem disponíveis pelo shell.
+
+---
+
+## Bibliotecas de usuário
+
+Cada biblioteca possui seu próprio arquivo e disponibiliza funcionalidades para os aplicativos.
+
+| Biblioteca | Extensão | Função                                           |
+| ---------- | -------- | ------------------------------------------------ |
+| libgfx     | `.gfx`   | Desenho em buffer de memória                     |
+| libfer     | `.fer`   | Resolução, pixels, buffers e atualização da tela |
+| libimagem  | `.img`   | Decodificação de imagens MIMG                    |
+| libtexto   | `.str`   | Texto, números e memória                         |
+| libconsole | `.con`   | Escrita, teclado e leitura de linha              |
+| libmemoria | `.mem`   | Alocação via syscalls                            |
+| libeventos | `.evt`   | Eventos de teclado e mouse                       |
+| libjanela  | `.jan`   | Janelas como superfície de conteúdo              |
 
 ---
 
 ## Comandos do shell
 
-O shell inicia sozinho, com o prompt fixo `Mailos:/>`. Digite `ajuda`:
+O shell é iniciado automaticamente com o prompt fixo `Mailos:/>`.
 
-| Comando | Efeito |
-|---|---|
-| `ultra` | abre o Ultra, o gerenciador de discos em janela gráfica: lista os discos, formata o selecionado e instala o sistema (formatar/instalar só pela ISO; no sistema instalado é só leitura) |
-| `arquivos` | abre uma janela do Gerenciador de Arquivos (o shell continua funcionando; dá para abrir duas janelas; a roda do mouse rola a lista) |
-| `config` | abre a janela de Configurações: atualizar o sistema (só no sistema do disco), ver a rede, ver relógio/memória/vídeo/disco e ver as informações do sistema |
-| `desligar` | desliga o computador (ACPI, com fallback do QEMU) |
-| `reiniciar` | reinicia o computador |
-| `ajuda` | mostra os comandos |
+Digite `ajuda` para visualizar os comandos disponíveis.
+
+| Comando     | Função                         |
+| ----------- | ------------------------------ |
+| `ultra`     | Abre o gerenciador de discos   |
+| `arquivos`  | Abre o Gerenciador de Arquivos |
+| `config`    | Abre as Configurações          |
+| `desligar`  | Desliga o computador           |
+| `reiniciar` | Reinicia o computador          |
+| `ajuda`     | Mostra os comandos disponíveis |
 
 ---
 
 ## Como compilar e executar
 
-Requisitos (Debian):
+### Requisitos
+
+Ambiente Debian:
 
 ```bash
 sudo apt install build-essential nasm genisoimage qemu-system-x86
 ```
 
+### Compilação
+
+Para compilar, gerar a ISO e abrir o QEMU:
+
 ```bash
-./compilar.sh                     # compila, gera a ISO e abre o QEMU
-./compilar.sh --somente-compilar  # apenas compila
+./compilar.sh
 ```
 
-A ISO fica em `build/mailos.iso` (e uma copia em `mailos.iso` na raiz do
-projeto - a compilacao sempre atualiza as duas):
+Para apenas compilar:
+
+```bash
+./compilar.sh --somente-compilar
+```
+
+A ISO gerada fica disponível em:
+
+```text
+build/mailos.iso
+```
+
+Uma cópia também é criada na raiz do projeto:
+
+```text
+mailos.iso
+```
+
+A compilação atualiza automaticamente as duas cópias.
 
 ---
 
-## Atualização
+## Sistema de atualização
 
-Cada compilação gera um pacote `<versão>_<construção>_<ano>_<letra>.auto` em `atualização/
+O Mailos possui um mecanismo próprio de atualização pela internet, integrado ao aplicativo Configurações.
 
-- O pacote leva tudo o que a ISO tem, exceto `inicio/iso/` (bootloader do CD,
-  que não serve no disco), mais o manifesto e o gerenciador.
-- O pacote **nunca** é gravado no disco pela instalação do Ultra: ele é baixado
-  **exclusivamente da internet** pelo app Configurações.
-- Aplicar um pacote substitui os arquivos e a área de boot no disco, de modo
-  que o que mudou na ISO muda igual no disco - inclusive arquivos novos em
-  caminhos novos.
-- A pasta `usuario/` **nunca** é tocada pela atualização: arquivos e pastas
-  criados pelo usuário permanecem. Entradas de pacote com caminho para
-  `usuario/` são ignoradas, e nomes com `..` (que escapariam da árvore) são
-  recusados como pacote inválido.
-- A atualização só funciona no sistema iniciado pelo disco; a ISO nunca é
-  atualizada.
+Cada compilação gera um pacote no formato:
 
-Os 3 realeses `.auto` mais recente estão sempre publicado no GitHub para que o app Configurações o encontre.
+```text
+<versão>_<construção>_<ano>_<letra>.auto
+```
+
+Os pacotes são publicados nos Releases do GitHub. Os três Releases mais recentes com pacotes `.auto` ficam disponíveis para consulta pelo sistema.
+
+### Funcionamento
+
+- Cada pacote contém os arquivos da ISO, exceto `inicio/iso/`, além do manifesto e do gerenciador.
+- Os pacotes não são instalados pelo Ultra nem gravados no disco durante a instalação.
+- O download é realizado exclusivamente pela internet, através do aplicativo Configurações.
+- A aplicação substitui arquivos e a área de boot do disco, incluindo novos arquivos em novos caminhos.
+- A pasta `usuario/` nunca é modificada pela atualização.
+- Entradas de pacote direcionadas a `usuario/` são ignoradas.
+- Caminhos com `..` são recusados como pacotes inválidos.
+- A atualização funciona somente no sistema iniciado pelo disco. A ISO não é atualizada.
+
+Os documentos e arquivos pessoais permanecem preservados durante as atualizações.
+
+---
+
+## Estado do desenvolvimento
+
+O Mailos está em desenvolvimento ativo. Sua estrutura inclui inicialização própria, kernel, sistema de arquivos, rede, gerenciamento de dispositivos, interface gráfica e aplicativos em espaço de usuário.
+
+**Versão atual:** Beta v0.1
+
+**Construção:** 0.26.2026
+
+---
+
+## Documentação
+
+A documentação complementar do projeto está disponível na Wiki:
+
+[**Acessar a Wiki do Mailos**](https://github.com/MailonSuszek/Mailos/wiki)
+
+## Repositório
+
+O código-fonte e o desenvolvimento do Mailos estão disponíveis publicamente no GitHub:
+
+[**MailonSuszek/Mailos**](https://github.com/MailonSuszek/Mailos)
+
+---
+
+\<p align="center">
+&#x20; \*\*Mailos — Sistema operacional independente.\*\*
+&#x20; \<br>
+&#x20; Projeto em desenvolvimento.
+\</p>

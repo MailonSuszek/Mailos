@@ -8,6 +8,7 @@
  *   atualizar.sapp      consulta o GitHub Releases e instala o pacote .auto
  *   rede.sapp           le os dados da placa de rede (SYS_REDE_INFO)
  *   sistema.sapp        relogio, memoria livre, video e disco (SYS_*)
+ *   aplicativos.sapp    lista os apps nativos (.sapp) e instalados (.app)
  *   sobre.sapp          le os dados do sistema (SYS_SOBRE)
  *
  * O app e compilado como executavel SEPARADO (/sapp/configuracoes.sapp na
@@ -31,11 +32,12 @@ typedef unsigned char u8;
 #define CFG_FILA_EVENTOS   16
 
 /* secoes mostradas na barra lateral */
-#define CFG_SECAO_ATUALIZAR 0
-#define CFG_SECAO_REDE      1
-#define CFG_SECAO_SISTEMA   2
-#define CFG_SECAO_SOBRE     3
-#define CFG_SECAO_TOTAL     4
+#define CFG_SECAO_ATUALIZAR  0
+#define CFG_SECAO_REDE       1
+#define CFG_SECAO_SISTEMA    2
+#define CFG_SECAO_APLICATIVOS 3
+#define CFG_SECAO_SOBRE      4
+#define CFG_SECAO_TOTAL      5
 
 /* origem do sistema (SYS_SOBRE) */
 #define CFG_ORIGEM_ISO   1
@@ -52,7 +54,6 @@ typedef unsigned char u8;
 #define CFG_ACAO_REINICIAR 3
 #define CFG_ACAO_REDE      4
 #define CFG_ACAO_SOBRE     5
-#define CFG_ACAO_SISTEMA   6
 
 /* Fonte de texto: 12x24 do sistema (arquivo) ou 5x7 embutida (reserva). */
 typedef struct {
@@ -94,6 +95,10 @@ typedef struct {
     int video_ok;
     char disco_montado[16];
     int disco_ok;
+
+    /* Aplicativos (nativos .sapp e externos .app) */
+    info_app_t apps[MAILOS_APPS_MAXIMO];
+    int total_apps;
 
     /* Sobre */
     info_sistema_t sistema;
@@ -144,6 +149,9 @@ void cfg_rede_consultar(void);
 
 /* sistema.sapp */
 void cfg_sistema_consultar(void);
+
+/* aplicativos.sapp */
+void cfg_apps_consultar(void);
 
 /* sobre.sapp */
 void cfg_sobre_consultar(void);

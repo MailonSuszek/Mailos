@@ -407,7 +407,8 @@ ld -m elf_i386 -T src/userspace/shell.ld -o build/userspace/shell.elf \
     build/userspace/ult_discos.o \
     build/userspace/cfg_configuracoes.o build/userspace/cfg_interface.o \
     build/userspace/cfg_atualizar.o build/userspace/cfg_rede.o \
-    build/userspace/cfg_sistema.o build/userspace/cfg_sobre.o \
+    build/userspace/cfg_sistema.o build/userspace/cfg_aplicativos.o \
+    build/userspace/cfg_sobre.o \
     build/userspace/img_imagem.o build/userspace/img_interface.o \
     build/userspace/doc_docs.o build/userspace/doc_interface.o \
     build/libimagem.img build/libeventos.evt build/libfer.fer \
@@ -466,6 +467,12 @@ mkdir -p build/iso/atualização
 # mostra a raiz do meio de boot (arquivos de sistema). Dentro dela vai a
 # pasta docs/ do usuario.
 mkdir -p build/iso/usuario/docs
+# pasta de arquivos temporarios do sistema (na ISO ela e somente leitura:
+# o que for gravado dentro fica na RAM e some ao reiniciar)
+mkdir -p build/iso/tpra
+# pasta dos aplicativos externos (.app): na ISO tambem e RAM - instalar
+# pela ISO funciona, mas some ao reiniciar; no disco fica gravado
+mkdir -p build/iso/aplicativos
 cp build/leiame.txt build/iso/docs/LEIAME.TXT
 genisoimage -quiet -R -J -V "MAILOS_BETA_${CONSTRUCAO_PACOTE}" \
     -b inicio/iso/inimin.iso -no-emul-boot -boot-load-size 1 \
