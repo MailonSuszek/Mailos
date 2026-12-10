@@ -2,10 +2,10 @@
  *
  * UM modo so de versao: a construcao vem SEMPRE do sistema em execucao
  * (SYS_SOBRE, cujo valor nasce de src/include/versao.h no nucleo), no
- * formato do pacote de atualizacao: "0.24.2026" vira "0_24_2026".
+ * formato do pacote de atualizacao: "0.25.2026" vira "0_25_2026".
  *
  * Todo componente que se identifica usa estes helpers no padrao
- * <nome>-<construcao>, ex.: "ultra-0_24_2026" ou "nucleo-0_24_2026".
+ * <nome>-<construcao>, ex.: "ultra-0_25_2026" ou "nucleo-0_25_2026".
  * Nenhum app guarda um numero fixo: trocar a construcao em versao.h muda
  * tudo automaticamente.
  */
@@ -32,7 +32,7 @@ static inline void versao_construcao(char *saida, int maximo)
     saida[n] = 0;
 }
 
-/* "<nome>-<construcao>", ex.: "ULTRA-0_24_2026" ou "nucleo-0_24_2026". */
+/* "<nome>-<construcao>", ex.: "ULTRA-0_25_2026" ou "nucleo-0_25_2026". */
 static inline void versao_nome(char *saida, int maximo, const char *nome)
 {
     int n = 0;

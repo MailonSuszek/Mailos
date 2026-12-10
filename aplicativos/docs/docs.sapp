@@ -1,10 +1,13 @@
 /* Mailos Beta v0.1 - Docs: entrada e laco de eventos
  *
  * Abre a janela do docs (fantasma), carrega o arquivo .txt pedido no heap
- * do usuario e o exibe. Somente leitura: atende redimensionamento, rolagem
- * (setas/Home/End/Page Up/Page Down/roda) e Esc/X para fechar. Duas
- * instancias podem ficar abertas ao mesmo tempo (cada uma com a sua janela
- * e o seu arquivo).
+ * do usuario e o exibe. Atende redimensionamento, rolagem (setas/Home/End/
+ * Page Up/Page Down/roda) e Esc/X para fechar. Documentos da arvore do
+ * usuario (/usuario no disco e /iso/usuario na ISO, guardado na RAM, que some
+ * ao reiniciar) sao editaveis: digitar acrescenta no fim e Salvar (ou Ctrl+S)
+ * grava no mesmo arquivo e fecha a janela; os demais continuam somente
+ * leitura. Duas instancias podem ficar abertas ao mesmo tempo (cada uma com a
+ * sua janela e o seu arquivo).
  *
  * Modo cooperativo igual ao Imagem/Ultra/Gerenciador de Arquivos: cada
  * instancia tem seu proprio estado; a cada passo o estado da instancia e
@@ -58,8 +61,10 @@ static void docs_liberar_texto(void)
         docs.dados = 0;
     }
     docs.dados_tamanho = 0;
+    docs.dados_capacidade = 0;
     docs.texto_ok = 0;
     docs.total_linhas = 0;
+    docs.modificado = 0;
 }
 
 /* Conta as linhas do texto: uma por '\n' mais a ultima (mesmo vazia). */
@@ -109,6 +114,7 @@ static int docs_carregar_texto(void)
         docs_mensagem("Sem memoria para carregar o texto.", 1);
         return 0;
     }
+    docs.dados_capacidade = info.tamanho + 1;
     total = 0;
     while (total < (int)info.tamanho) {
         int lido = docs_syscall(SYS_LER_ARQUIVO, (u32)fd,
@@ -128,6 +134,95 @@ static int docs_carregar_texto(void)
     docs.texto_ok = 1;
     docs_contar_linhas();
     if (docs.total_linhas == 0) docs_mensagem("Arquivo vazio.", 0);
+    return 1;
+}
+
+/* Cresce o buffer de edicao mantendo o texto. Retorno: 1 ok, 0 sem memoria. */
+static int docs_garantir_capacidade(u32 extra)
+{
+    u32 necessario = docs.dados_tamanho + extra + 1;
+    u32 nova;
+    char *novo;
+
+    if (necessario <= docs.dados_capacidade) return 1;
+    nova = docs.dados_capacidade ? docs.dados_capacidade : 64;
+    while (nova < necessario) nova *= 2;
+    if (nova > DOCS_TAMANHO_MAXIMO + 1) nova = DOCS_TAMANHO_MAXIMO + 1;
+    if (nova < necessario) return 0;
+    novo = (char *)docs_syscall(SYS_ALOCAR, nova, 0, 0);
+    if (!novo) return 0;
+    docs_bytes_copiar(novo, docs.dados, docs.dados_tamanho + 1);
+    docs_syscall(SYS_LIBERAR, (u32)docs.dados, 0, 0);
+    docs.dados = novo;
+    docs.dados_capacidade = nova;
+    return 1;
+}
+
+/* Edicao simples: o cursor fica sempre no fim do texto. */
+static void docs_inserir_caractere(char c)
+{
+    if (!docs.editavel || !docs.texto_ok || !docs.dados) return;
+    if (!docs_garantir_capacidade(1)) {
+        docs_mensagem("Limite de 1 MB atingido.", 1);
+        return;
+    }
+    docs.dados[docs.dados_tamanho++] = c;
+    docs.dados[docs.dados_tamanho] = 0;
+    docs.modificado = 1;
+    docs.mensagem[0] = 0;
+    docs.mensagem_erro = 0;
+    docs.ir_para_fim = 1;
+    docs.precisa_redesenhar = 1;
+}
+
+static void docs_apagar_ultimo(void)
+{
+    if (!docs.editavel || !docs.texto_ok || !docs.dados ||
+        docs.dados_tamanho == 0)
+        return;
+    docs.dados_tamanho--;
+    while (docs.dados_tamanho > 0 &&
+           ((unsigned char)docs.dados[docs.dados_tamanho] & 0xC0) == 0x80)
+        docs.dados_tamanho--;
+    docs.dados[docs.dados_tamanho] = 0;
+    docs.modificado = 1;
+    docs.mensagem[0] = 0;
+    docs.mensagem_erro = 0;
+    docs.ir_para_fim = 1;
+    docs.precisa_redesenhar = 1;
+}
+
+/* Grava o texto no arquivo (documentos da arvore do usuario no disco e na
+ * ISO, onde ficam na RAM). Retorno: 1 salvo, 0 erro. */
+static int docs_salvar(void)
+{
+    int fd;
+    u32 total = 0;
+
+    if (!docs.editavel || !docs.texto_ok || !docs.dados) return 0;
+    /* sem CRIAR: se o documento foi renomeado/apagado por fora, o Salvar
+     * falha e a janela continua aberta em vez de recriar o nome antigo */
+    fd = docs_syscall(SYS_ABRIR, (u32)docs.caminho,
+                      MAILOS_ABRIR_ESCREVER | MAILOS_ABRIR_TRUNCAR, 0);
+    if (fd < 0) {
+        docs_mensagem("Nao foi possivel salvar o documento.", 1);
+        return 0;
+    }
+    while (total < docs.dados_tamanho) {
+        int escrito = docs_syscall(SYS_ESCREVER_ARQUIVO, (u32)fd,
+                                   (u32)(docs.dados + total),
+                                   docs.dados_tamanho - total);
+        if (escrito <= 0) break;
+        total += (u32)escrito;
+    }
+    docs_syscall(SYS_FECHAR, (u32)fd, 0, 0);
+    if (total != docs.dados_tamanho) {
+        docs_mensagem("Falha ao gravar o documento.", 1);
+        return 0;
+    }
+    docs_syscall(SYS_SINCRONIZAR, 0, 0, 0);
+    docs.modificado = 0;
+    docs.mensagem_erro = 0;
     return 1;
 }
 
@@ -180,6 +275,10 @@ int docs_iniciar(const char *caminho)
     mem_definir(&docs, 0, sizeof(docs));
     if (caminho) texto_copiar(docs.caminho, caminho, sizeof(docs.caminho));
     docs_definir_nome();
+    /* documentos gravaveis da arvore do usuario podem ser editados: no disco
+     * /usuario/... e pela ISO /iso/usuario/... (itens na RAM) */
+    docs.editavel = texto_comeca_com(docs.caminho, "/usuario/") ||
+                    texto_comeca_com(docs.caminho, "/iso/usuario/");
 
     versao_nome(titulo, sizeof(titulo), "DOCS");
     texto_concatenar(titulo, " - ", sizeof(titulo));
@@ -205,6 +304,16 @@ static void docs_descartar_eventos(int janela)
 {
     grafico_evento_t descarte;
     while (janela_evento_janela(janela, &descarte)) { }
+}
+
+/* Fecha a janela da instancia e libera o texto. Usado pelo Esc e pelo
+ * Salvar (que grava e fecha o Docs). */
+static void docs_encerrar(int id)
+{
+    janela_fechar(docs.janela);
+    docs_descartar_eventos(docs.janela);
+    docs_liberar_texto();
+    instancias[id].usado = 0;
 }
 
 /* Rolagem presa entre 0 e o fim do texto (a ultima pagina cheia). */
@@ -242,10 +351,7 @@ static void docs_passo(int id)
     while (janela_evento_janela(docs.janela, &evento)) {
         if (evento.tipo == GRAF_EVENTO_TECLA) {
             if (evento.codigo == 0x01) {           /* Esc fecha, igual ao X */
-                janela_fechar(docs.janela);
-                docs_descartar_eventos(docs.janela);
-                docs_liberar_texto();
-                instancias[id].usado = 0;
+                docs_encerrar(id);
                 return;
             }
             if (evento.codigo == EVENTO_CODIGO_ACIMA) docs_rolar(-1);
@@ -254,9 +360,38 @@ static void docs_passo(int id)
             else if (evento.codigo == EVENTO_CODIGO_FIM) docs_rolar(docs.total_linhas);
             else if (evento.codigo == 0x149) docs_rolar(-docs.linhas_visiveis);
             else if (evento.codigo == 0x151) docs_rolar(docs.linhas_visiveis);
+            if (docs.editavel) {
+                if ((evento.modificadores & EVENTO_MOD_CTRL) &&
+                    evento.codigo == 0x1F) {                /* Ctrl+S */
+                    if (docs_salvar()) {
+                        docs_encerrar(id);
+                        return;
+                    }
+                } else if (evento.codigo == 0x0E) {         /* Backspace */
+                    docs_apagar_ultimo();
+                } else if (evento.codigo == 0x1C) {         /* Enter */
+                    docs_inserir_caractere('\n');
+                } else if (evento.codigo == 0x0F) {         /* Tab */
+                    docs_inserir_caractere('\t');
+                } else if (evento.caractere >= 32 &&
+                           evento.caractere < 127) {
+                    docs_inserir_caractere((char)evento.caractere);
+                }
+            }
         } else if (evento.tipo == GRAF_EVENTO_RODA) {
             /* roda do mouse: codigo = notches, + = para baixo */
             docs_rolar(evento.codigo * 3);
+        } else if (evento.tipo == GRAF_EVENTO_BOTAO_BAIXO) {
+            if (docs.botao_salvar_largura > 0 &&
+                evento.x >= docs.botao_salvar_x &&
+                evento.x < docs.botao_salvar_x + docs.botao_salvar_largura &&
+                evento.y >= docs.botao_salvar_y &&
+                evento.y < docs.botao_salvar_y + docs.botao_salvar_altura) {
+                if (docs_salvar()) {
+                    docs_encerrar(id);
+                    return;
+                }
+            }
         }
     }
 

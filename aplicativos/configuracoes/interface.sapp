@@ -2,7 +2,7 @@
  *
  * Fonte e texto da area interna da janela, metricas do layout (barra
  * lateral, conteudo, botoes e lista) e desenho completo da tela do app:
- * as secoes Atualizar, Rede e Sobre e o dialogo de confirmacao.
+ * as secoes Atualizar, Rede, Sistema e Sobre e o dialogo de confirmacao.
  */
 #include "configuracoes.h"
 #include "janela.jan"
@@ -459,6 +459,8 @@ void cfg_metricas(void)
             }
         } else if (cfg.secao == CFG_SECAO_REDE) {
             cfg_adicionar_botao(&x, "Atualizar", CFG_ACAO_REDE);
+        } else if (cfg.secao == CFG_SECAO_SISTEMA) {
+            cfg_adicionar_botao(&x, "Atualizar", CFG_ACAO_SISTEMA);
         } else if (cfg.secao == CFG_SECAO_SOBRE) {
             cfg_adicionar_botao(&x, "Atualizar", CFG_ACAO_SOBRE);
         }
@@ -566,6 +568,7 @@ static const char *cfg_rotulo_botao(int acao)
         case CFG_ACAO_REINICIAR: return "Reiniciar";
         case CFG_ACAO_REDE:      return "Atualizar";
         case CFG_ACAO_SOBRE:     return "Atualizar";
+        case CFG_ACAO_SISTEMA:   return "Atualizar";
         default: return "";
     }
 }
@@ -574,7 +577,7 @@ static void cfg_desenhar_lateral(fer_buffer_t *b)
 {
     int th = cfg_texto_altura();
     static const char *const nomes[CFG_SECAO_TOTAL] = {
-        "Atualizar", "Rede", "Sobre"
+        "Atualizar", "Rede", "Sistema", "Sobre"
     };
 
     fer_retangulo(b, 0, 0, cfg.barra_lateral, cfg.altura, COR_BARRA);
@@ -826,6 +829,56 @@ static void cfg_desenhar_rede(fer_buffer_t *b)
     cfg_linha(b, x, &y, limite, linha, COR_TEXTO_FRACO, th + 6);
 }
 
+/* Informacoes do nucleo que nenhum outro app mostrava: relogio, memoria
+ * livre, modo de video e disco montado. */
+static void cfg_desenhar_sistema(fer_buffer_t *b)
+{
+    int th = cfg_texto_altura();
+    int x = cfg.conteudo_x;
+    int limite = cfg_limite_conteudo();
+    char linha[192];
+    char valor[64];
+    int y = cfg_desenhar_cabecalho(b, "Sistema",
+        "Relógio, memória, vídeo e disco do núcleo.");
+
+    cfg_rotulo_valor(linha, sizeof(linha), "Data e hora: ",
+                     cfg.hora[0] ? cfg.hora : "indisponível");
+    cfg_linha(b, x, &y, limite, linha, COR_TEXTO, th + 6);
+
+    cfg_tamanho_texto(cfg.memoria_livre, valor, sizeof(valor));
+    cfg_rotulo_valor(linha, sizeof(linha), "Memória livre: ", valor);
+    cfg_linha(b, x, &y, limite, linha, COR_TEXTO, th + 6);
+
+    if (cfg.video_ok && cfg.video.ativo) {
+        cfg_numero_texto(cfg.video.largura, valor, sizeof(valor));
+        texto_copiar(linha, "Vídeo: ", sizeof(linha));
+        texto_concatenar(linha, valor, sizeof(linha));
+        texto_concatenar(linha, " x ", sizeof(linha));
+        cfg_numero_texto(cfg.video.altura, valor, sizeof(valor));
+        texto_concatenar(linha, valor, sizeof(linha));
+        cfg_numero_texto(cfg.video.bpp, valor, sizeof(valor));
+        texto_concatenar(linha, " (", sizeof(linha));
+        texto_concatenar(linha, valor, sizeof(linha));
+        texto_concatenar(linha, " bpp)", sizeof(linha));
+    } else {
+        texto_copiar(linha, "Vídeo: indisponível", sizeof(linha));
+    }
+    cfg_linha(b, x, &y, limite, linha, COR_TEXTO, th + 6);
+
+    cfg_rotulo_valor(linha, sizeof(linha), "Disco montado: ",
+                     cfg.disco_ok && cfg.disco_montado[0]
+                         ? cfg.disco_montado : "nenhum");
+    cfg_linha(b, x, &y, limite, linha, COR_TEXTO, th + 6);
+
+    if (y < limite)
+        fer_retangulo(b, x, y, cfg.conteudo_largura, 1, COR_LINHA);
+    y += 12;
+    if (y < limite)
+        cfg_texto_quebrado(b, x, y,
+            "Os valores vêm do núcleo; use Atualizar para ler de novo.",
+            COR_TEXTO_FRACO, cfg.conteudo_largura, limite);
+}
+
 static void cfg_desenhar_sobre(fer_buffer_t *b)
 {
     int th = cfg_texto_altura();
@@ -873,6 +926,15 @@ static void cfg_desenhar_dialogo(fer_buffer_t *b)
     int limite = cfg.dlg_largura - 24;
     int y_limite = cfg.dlg_confirmar_y - 6;   /* nao escreve sobre os botoes */
     int instalar = cfg.dialogo == CFG_DIALOGO_INSTALAR;
+    const char *titulo = "Reiniciar";
+    const char *confirmar = "Reiniciar";
+    u32 cor_titulo = COR_VERMELHO;
+
+    if (instalar) {
+        titulo = "Instalar atualização";
+        confirmar = "Instalar";
+        cor_titulo = COR_AZUL;
+    }
 
     if (cfg.dlg_largura < 4 || cfg.dlg_altura < 4 || limite < 1) return;
     fer_retangulo(b, cfg.dlg_x + 6, cfg.dlg_y + 6, cfg.dlg_largura,
@@ -883,9 +945,7 @@ static void cfg_desenhar_dialogo(fer_buffer_t *b)
                   cfg.dlg_altura - 2, COR_BRANCO);
 
     if (y + th <= y_limite) {
-        cfg_texto_limite(b, x, y,
-                         instalar ? "Instalar atualização" : "Reiniciar",
-                         instalar ? COR_AZUL : COR_VERMELHO, limite);
+        cfg_texto_limite(b, x, y, titulo, cor_titulo, limite);
         y += th + 6;
     }
     if (y < y_limite) {
@@ -925,8 +985,7 @@ static void cfg_desenhar_dialogo(fer_buffer_t *b)
                        "Cancelar", 1, cfg.dialogo_hover == 1);
     cfg_desenhar_botao(b, cfg.dlg_confirmar_x, cfg.dlg_confirmar_y,
                        cfg.dlg_confirmar_largura, cfg.dlg_confirmar_altura,
-                       instalar ? "Instalar" : "Reiniciar", 1,
-                       cfg.dialogo_hover == 2);
+                       confirmar, 1, cfg.dialogo_hover == 2);
 }
 
 static void cfg_desenhar_rodape(fer_buffer_t *b)
@@ -969,6 +1028,7 @@ int cfg_desenhar(void)
 
     if (cfg.secao == CFG_SECAO_ATUALIZAR) cfg_desenhar_atualizar(&buffer);
     else if (cfg.secao == CFG_SECAO_REDE) cfg_desenhar_rede(&buffer);
+    else if (cfg.secao == CFG_SECAO_SISTEMA) cfg_desenhar_sistema(&buffer);
     else cfg_desenhar_sobre(&buffer);
 
     for (int i = 0; i < cfg.botoes_visiveis; i++)

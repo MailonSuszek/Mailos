@@ -336,6 +336,122 @@ void arq_metricas(void)
             arq.dlg_excluir_x = arq.dlg_x + arq.dlg_largura - 6 - bw;
         arq.dlg_excluir_y = arq.dlg_cancelar_y;
     }
+
+    /* dialogo de destino do mover (lista de pastas dentro de usuario) */
+    arq.dlgm_largura = arq.largura * 3 / 5;
+    if (arq.dlgm_largura < 220) arq.dlgm_largura = 220;
+    if (arq.dlgm_largura > arq.largura - 20)
+        arq.dlgm_largura = arq.largura - 20;
+    if (arq.dlgm_largura < 40) arq.dlgm_largura = 40;
+    arq.dlgm_linha_altura = altura_texto + 6;
+    arq.dlgm_altura = altura_texto * 2 + 6 * arq.dlgm_linha_altura + 58;
+    if (arq.dlgm_altura > arq.altura - 20) arq.dlgm_altura = arq.altura - 20;
+    if (arq.dlgm_altura < 70) arq.dlgm_altura = 70;
+    arq.dlgm_x = (arq.largura - arq.dlgm_largura) / 2;
+    if (arq.dlgm_x < 0) arq.dlgm_x = 0;
+    arq.dlgm_y = (arq.altura - arq.dlgm_altura) / 2;
+    if (arq.dlgm_y < 0) arq.dlgm_y = 0;
+    {
+        int bw = (arq.dlgm_largura - 3 * 12) / 2;
+        int bh = altura_texto + 8;
+        if (bw > 130) bw = 130;
+        if (bw < 20) bw = 20;
+        if (bh > arq.dlgm_altura - 16) bh = arq.dlgm_altura - 16;
+        if (bh < 8) bh = 8;
+        arq.dlgm_cancelar_largura = bw;
+        arq.dlgm_cancelar_altura = bh;
+        arq.dlgm_cancelar_x = arq.dlgm_x + 12;
+        arq.dlgm_cancelar_y = arq.dlgm_y + arq.dlgm_altura - 8 - bh;
+        if (arq.dlgm_cancelar_y < arq.dlgm_y + 6)
+            arq.dlgm_cancelar_y = arq.dlgm_y + 6;
+        arq.dlgm_mover_largura = bw;
+        arq.dlgm_mover_altura = bh;
+        arq.dlgm_mover_x = arq.dlgm_x + arq.dlgm_largura - 12 - bw;
+        if (arq.dlgm_mover_x <
+            arq.dlgm_cancelar_x + arq.dlgm_cancelar_largura + 4)
+            arq.dlgm_mover_x =
+                arq.dlgm_cancelar_x + arq.dlgm_cancelar_largura + 4;
+        if (arq.dlgm_mover_x + bw > arq.dlgm_x + arq.dlgm_largura - 6)
+            arq.dlgm_mover_x = arq.dlgm_x + arq.dlgm_largura - 6 - bw;
+        arq.dlgm_mover_y = arq.dlgm_cancelar_y;
+
+        arq.dlgm_topo_lista = arq.dlgm_y + 2 * altura_texto + 22;
+        {
+            int fim = arq.dlgm_cancelar_y - 8;
+            arq.dlgm_itens_visiveis =
+                (fim - arq.dlgm_topo_lista) / arq.dlgm_linha_altura;
+            if (arq.dlgm_itens_visiveis < 0)
+                arq.dlgm_itens_visiveis = 0;
+            if (arq.dlgm_itens_visiveis > arq.mover_total)
+                arq.dlgm_itens_visiveis = arq.mover_total;
+        }
+    }
+    if (arq.dialogo_mover) {
+        int maximo = arq.mover_total - arq.dlgm_itens_visiveis;
+        if (maximo < 0) maximo = 0;
+        if (arq.mover_rolagem > maximo) arq.mover_rolagem = maximo;
+        if (arq.mover_rolagem < 0) arq.mover_rolagem = 0;
+        if (arq.mover_selecionado >= 0 &&
+            arq.dlgm_itens_visiveis > 0 &&
+            arq.mover_selecionado >=
+                arq.mover_rolagem + arq.dlgm_itens_visiveis) {
+            arq.mover_rolagem =
+                arq.mover_selecionado - arq.dlgm_itens_visiveis + 1;
+            if (arq.mover_rolagem < 0) arq.mover_rolagem = 0;
+        }
+    }
+
+    /* dialogo de renomear: campo de texto e botoes Cancelar/Renomear */
+    arq.ren_largura = arq.largura * 3 / 5;
+    if (arq.ren_largura < 200) arq.ren_largura = 200;
+    if (arq.ren_largura > arq.largura - 20)
+        arq.ren_largura = arq.largura - 20;
+    if (arq.ren_largura < 40) arq.ren_largura = 40;
+    arq.ren_altura = altura_texto * 3 + 66;
+    if (arq.ren_altura < 100) arq.ren_altura = 100;
+    if (arq.ren_altura > arq.altura - 20) arq.ren_altura = arq.altura - 20;
+    if (arq.ren_altura < 40) arq.ren_altura = 40;
+    arq.ren_x = (arq.largura - arq.ren_largura) / 2;
+    if (arq.ren_x < 0) arq.ren_x = 0;
+    arq.ren_y = (arq.altura - arq.ren_altura) / 2;
+    if (arq.ren_y < 0) arq.ren_y = 0;
+    {
+        int bw = (arq.ren_largura - 3 * 12) / 2;
+        int bh = altura_texto + 8;
+        if (bw > 130) bw = 130;
+        if (bw < 20) bw = 20;
+        if (bh > arq.ren_altura - 16) bh = arq.ren_altura - 16;
+        if (bh < 8) bh = 8;
+        arq.ren_cancelar_largura = bw;
+        arq.ren_cancelar_altura = bh;
+        arq.ren_cancelar_x = arq.ren_x + 12;
+        arq.ren_cancelar_y = arq.ren_y + arq.ren_altura - 10 - bh;
+        if (arq.ren_cancelar_y < arq.ren_y + 6)
+            arq.ren_cancelar_y = arq.ren_y + 6;
+        arq.ren_confirmar_largura = bw;
+        arq.ren_confirmar_altura = bh;
+        arq.ren_confirmar_x = arq.ren_x + arq.ren_largura - 12 - bw;
+        if (arq.ren_confirmar_x <
+            arq.ren_cancelar_x + arq.ren_cancelar_largura + 4)
+            arq.ren_confirmar_x =
+                arq.ren_cancelar_x + arq.ren_cancelar_largura + 4;
+        if (arq.ren_confirmar_x + bw > arq.ren_x + arq.ren_largura - 6)
+            arq.ren_confirmar_x = arq.ren_x + arq.ren_largura - 6 - bw;
+        arq.ren_confirmar_y = arq.ren_cancelar_y;
+
+        arq.ren_campo_x = arq.ren_x + 12;
+        arq.ren_campo_y = arq.ren_y + 2 * altura_texto + 18;
+        arq.ren_campo_largura = arq.ren_largura - 24;
+        arq.ren_campo_altura = altura_texto + 8;
+        {
+            int fim = arq.ren_cancelar_y - 8;
+            int maior = fim - arq.ren_campo_y;
+            if (maior < 10) maior = 10;
+            if (arq.ren_campo_altura > maior)
+                arq.ren_campo_altura = maior;
+            if (arq.ren_campo_altura < 1) arq.ren_campo_altura = 1;
+        }
+    }
 }
 
 int arq_tamanho_icone(void)
@@ -540,6 +656,37 @@ static void arq_desenhar_lista(fer_buffer_t *b)
     }
 }
 
+/* Desenha um botao do rodape a partir da direita e guarda o retangulo no
+ * estado para o clique usar exatamente o mesmo desenho. */
+static int arq_botao_rodape(fer_buffer_t *b, int *direita, int y,
+                            const char *rotulo, u32 cor,
+                            int *bx, int *by, int *bl, int *ba)
+{
+    int largura;
+    int altura;
+    int x;
+    int yy;
+
+    *bx = 0;
+    *by = 0;
+    *bl = 0;
+    *ba = 0;
+    if (arq.rodape_altura < arq_texto_altura() + 4) return 0;
+    largura = arq_texto_largura(rotulo) + 12;
+    altura = arq_texto_altura() + 2;
+    x = *direita - largura;
+    yy = y + (arq.rodape_altura - altura) / 2;
+    if (yy < y) yy = y;
+    if (x <= 40) return 0;
+    arq_desenhar_botao_texto(b, x, yy, largura, altura, rotulo, cor, 0);
+    *bx = x;
+    *by = yy;
+    *bl = largura;
+    *ba = altura;
+    *direita = x - 8;
+    return 1;
+}
+
 static void arq_desenhar_rodape(fer_buffer_t *b)
 {
     int y;
@@ -551,35 +698,60 @@ static void arq_desenhar_rodape(fer_buffer_t *b)
     char tamanho[16];
     int largura_tamanho = 0;
 
+    arq.botao_excluir_largura = 0;
+    arq.botao_excluir_altura = 0;
+    arq.botao_novo_largura = 0;
+    arq.botao_novo_altura = 0;
+    arq.botao_pasta_largura = 0;
+    arq.botao_pasta_altura = 0;
+    arq.botao_mover_largura = 0;
+    arq.botao_mover_altura = 0;
+    arq.botao_renomear_largura = 0;
+    arq.botao_renomear_altura = 0;
     if (arq.rodape_altura <= 0) return;
     y = arq.altura - arq.rodape_altura;
     y_texto = y + (arq.rodape_altura - arq_texto_altura()) / 2;
     if (y_texto < y) y_texto = y;
-    direita = arq.largura - 14;
+    direita = arq.largura - 8;
 
     fer_retangulo(b, 0, y, arq.largura, arq.rodape_altura, COR_BARRA);
     fer_retangulo(b, 0, y, arq.largura, 1, COR_BARRA_BORDA);
 
-    /* Botao Excluir: so quando o item selecionado pode ser excluido.
-     * O retangulo fica no estado para o clique usar o mesmo desenho. */
-    arq.botao_excluir_largura = 0;
-    if (!arq.dialogo_exclusao && arq_pode_excluir(arq.selecionado) &&
-        arq.rodape_altura >= arq_texto_altura() + 4) {
-        int largura = arq_texto_largura("Excluir") + 12;
-        int altura = arq_texto_altura() + 2;
-        int bx = arq.largura - largura - 8;
-        int by = y + (arq.rodape_altura - altura) / 2;
-        if (by < y) by = y;
-        if (bx > 40) {
-            arq_desenhar_botao_texto(b, bx, by, largura, altura, "Excluir",
-                                     COR_AZUL, 0);
-            arq.botao_excluir_x = bx;
-            arq.botao_excluir_y = by;
-            arq.botao_excluir_largura = largura;
-            arq.botao_excluir_altura = altura;
-            direita = bx - 12;
-        }
+    /* Botoes de acao, da direita para a esquerda. Excluir aparece para
+     * pacotes .auto no disco e itens gravaveis de usuario; Novo doc apenas
+     * na pasta docs do meio de boot; Nova pasta, Mover e Renomear apenas
+     * dentro de usuario (a raiz e somente leitura, e a pasta docs do
+     * usuario nao pode ser movida, renomeada nem excluida). Pela ISO as
+     * pastas e documentos ficam na RAM e somem ao reiniciar. */
+    if (!arq.dialogo_exclusao && !arq.dialogo_mover &&
+        !arq.dialogo_renomear) {
+        if (arq_pode_excluir(arq.selecionado))
+            arq_botao_rodape(b, &direita, y, "Excluir", COR_AZUL,
+                            &arq.botao_excluir_x, &arq.botao_excluir_y,
+                            &arq.botao_excluir_largura,
+                            &arq.botao_excluir_altura);
+        if (arq_pode_criar_documento())
+            arq_botao_rodape(b, &direita, y, "Novo doc", COR_AZUL,
+                            &arq.botao_novo_x, &arq.botao_novo_y,
+                            &arq.botao_novo_largura,
+                            &arq.botao_novo_altura);
+        if (arq_pode_criar_pasta())
+            arq_botao_rodape(b, &direita, y, "Nova pasta", COR_AZUL,
+                            &arq.botao_pasta_x, &arq.botao_pasta_y,
+                            &arq.botao_pasta_largura,
+                            &arq.botao_pasta_altura);
+        if (arq_pode_mover(arq.selecionado))
+            arq_botao_rodape(b, &direita, y, "Mover", COR_AZUL,
+                            &arq.botao_mover_x, &arq.botao_mover_y,
+                            &arq.botao_mover_largura,
+                            &arq.botao_mover_altura);
+        if (arq_pode_renomear(arq.selecionado))
+            arq_botao_rodape(b, &direita, y, "Renomear", COR_AZUL,
+                            &arq.botao_renomear_x, &arq.botao_renomear_y,
+                            &arq.botao_renomear_largura,
+                            &arq.botao_renomear_altura);
     }
+    direita -= 4;
 
     if (arq.aviso[0]) {
         arq_texto_limite(b, 12, y_texto, arq.aviso,
@@ -616,6 +788,27 @@ static void arq_desenhar_dialogo(fer_buffer_t *b)
     int y = arq.dlg_y + 8;
     int limite = arq.dlg_largura - 24;
     int y_limite = arq.dlg_cancelar_y - 6;
+    int iso = !texto_igual(arq.raiz, "/");
+    int pasta = arq.selecionado >= 0 &&
+                arq.selecionado < arq.total_entradas &&
+                arq.entradas[arq.selecionado].tipo == MAILOS_TIPO_DIRETORIO;
+    const char *titulo;
+    const char *dica;
+
+    /* o mesmo dialogo serve para pacotes .auto e para itens do usuario */
+    if (arq.exclusao_pacote) {
+        titulo = "Excluir pacote";
+        dica = "O pacote sera apagado do disco.";
+    } else if (iso) {
+        titulo = pasta ? "Excluir pasta" : "Excluir arquivo";
+        dica = "O item sera apagado da RAM (some ao reiniciar).";
+    } else if (pasta) {
+        titulo = "Excluir pasta";
+        dica = "A pasta precisa estar vazia.";
+    } else {
+        titulo = "Excluir arquivo";
+        dica = "O arquivo sera apagado do disco.";
+    }
 
     if (arq.dlg_largura < 4 || arq.dlg_altura < 4 || limite < 1) return;
     fer_retangulo(b, arq.dlg_x + 6, arq.dlg_y + 6, arq.dlg_largura,
@@ -626,7 +819,7 @@ static void arq_desenhar_dialogo(fer_buffer_t *b)
                   arq.dlg_altura - 2, COR_BRANCO);
 
     if (y + th <= y_limite) {
-        arq_texto_limite(b, x, y, "Excluir pacote", COR_VERMELHO, limite);
+        arq_texto_limite(b, x, y, titulo, COR_VERMELHO, limite);
         y += th + 6;
     }
     if (y < y_limite) {
@@ -640,8 +833,7 @@ static void arq_desenhar_dialogo(fer_buffer_t *b)
         y += th + 6;
     }
     if (y + th <= y_limite)
-        arq_texto_limite(b, x, y, "O pacote sera apagado do disco.",
-                         COR_TEXTO_FRACO, limite);
+        arq_texto_limite(b, x, y, dica, COR_TEXTO_FRACO, limite);
 
     arq_desenhar_botao_texto(b, arq.dlg_cancelar_x, arq.dlg_cancelar_y,
                              arq.dlg_cancelar_largura,
@@ -651,6 +843,170 @@ static void arq_desenhar_dialogo(fer_buffer_t *b)
                              arq.dlg_excluir_largura,
                              arq.dlg_excluir_altura, "Excluir",
                              COR_VERMELHO, arq.dialogo_hover == 2);
+}
+
+/* Dialogo modal de escolha da pasta de destino ao mover. */
+static void arq_desenhar_dialogo_mover(fer_buffer_t *b)
+{
+    int th = arq_texto_altura();
+    int x = arq.dlgm_x + 12;
+    int y = arq.dlgm_y + 8;
+    int limite = arq.dlgm_largura - 24;
+    char rotulo[96];
+
+    if (arq.dlgm_largura < 4 || arq.dlgm_altura < 4 || limite < 1) return;
+    fer_retangulo(b, arq.dlgm_x + 6, arq.dlgm_y + 6, arq.dlgm_largura,
+                  arq.dlgm_altura, COR_BOTAO_BORDA_OFF);
+    fer_retangulo(b, arq.dlgm_x, arq.dlgm_y, arq.dlgm_largura,
+                  arq.dlgm_altura, COR_BOTAO_BORDA);
+    fer_retangulo(b, arq.dlgm_x + 1, arq.dlgm_y + 1,
+                  arq.dlgm_largura - 2, arq.dlgm_altura - 2, COR_BRANCO);
+
+    arq_texto_limite(b, x, y, "Mover para uma pasta", COR_TEXTO, limite);
+    y += th + 4;
+    rotulo[0] = 0;
+    if (arq.mover_origem >= 0 && arq.mover_origem < arq.total_entradas) {
+        texto_copiar(rotulo, "Item: ", sizeof(rotulo));
+        texto_concatenar(rotulo, arq.entradas[arq.mover_origem].nome,
+                         sizeof(rotulo));
+        arq_texto_limite(b, x, y, rotulo, COR_TEXTO_FRACO, limite);
+    }
+    y += th + 6;
+    fer_retangulo(b, x, y, limite, 1, COR_LINHA);
+
+    if (arq.dlgm_itens_visiveis > 0) {
+        for (int i = 0; i < arq.dlgm_itens_visiveis &&
+                        arq.mover_rolagem + i < arq.mover_total; i++) {
+            int indice = arq.mover_rolagem + i;
+            int yy = arq.dlgm_topo_lista + i * arq.dlgm_linha_altura;
+            int ty = yy + (arq.dlgm_linha_altura - th) / 2;
+            if (ty < yy) ty = yy;
+            if (indice == arq.mover_selecionado)
+                fer_retangulo(b, x, yy, limite, arq.dlgm_linha_altura,
+                              COR_AZUL_CLARO);
+            else if (indice == arq.mover_hover)
+                fer_retangulo(b, x, yy, limite, arq.dlgm_linha_altura,
+                              COR_HOVER);
+            arq_texto_limite(b, x + 4, ty, arq.mover_destinos[indice],
+                             COR_TEXTO, limite - 8);
+        }
+    } else {
+        arq_texto_limite(b, x, arq.dlgm_topo_lista,
+                         "Nenhuma pasta de destino.", COR_TEXTO_FRACO,
+                         limite);
+    }
+
+    /* barra de rolagem das pastas quando nao cabem todas */
+    if (arq.dlgm_itens_visiveis > 0 &&
+        arq.mover_total > arq.dlgm_itens_visiveis) {
+        int altura_total = arq.dlgm_itens_visiveis * arq.dlgm_linha_altura;
+        int altura = altura_total * arq.dlgm_itens_visiveis / arq.mover_total;
+        int maximo = arq.mover_total - arq.dlgm_itens_visiveis;
+        int folga;
+        int posicao;
+        if (altura < 12) altura = 12;
+        if (altura > altura_total) altura = altura_total;
+        folga = altura_total - altura;
+        posicao = arq.dlgm_topo_lista +
+                  (maximo > 0 ? folga * arq.mover_rolagem / maximo : 0);
+        fer_retangulo(b, x + limite - 4, arq.dlgm_topo_lista, 4,
+                      altura_total, COR_ROLAGEM);
+        fer_retangulo(b, x + limite - 4, posicao, 4, altura,
+                      COR_ROLAGEM_BOTAO);
+    }
+
+    arq_desenhar_botao_texto(b, arq.dlgm_cancelar_x,
+                             arq.dlgm_cancelar_y,
+                             arq.dlgm_cancelar_largura,
+                             arq.dlgm_cancelar_altura, "Cancelar",
+                             COR_TEXTO, arq.dialogo_hover == 1);
+    arq_desenhar_botao_texto(b, arq.dlgm_mover_x, arq.dlgm_mover_y,
+                             arq.dlgm_mover_largura,
+                             arq.dlgm_mover_altura, "Mover",
+                             COR_AZUL, arq.dialogo_hover == 2);
+}
+
+/* Dialogo modal de renomeacao de um item. */
+static void arq_desenhar_dialogo_renomear(fer_buffer_t *b)
+{
+    int th = arq_texto_altura();
+    int x = arq.ren_x + 12;
+    int y = arq.ren_y + 8;
+    int limite = arq.ren_largura - 24;
+    char rotulo[96];
+    char campo[80];
+    int tamanho;
+
+    if (arq.ren_largura < 4 || arq.ren_altura < 4 || limite < 1) return;
+    fer_retangulo(b, arq.ren_x + 6, arq.ren_y + 6, arq.ren_largura,
+                  arq.ren_altura, COR_BOTAO_BORDA_OFF);
+    fer_retangulo(b, arq.ren_x, arq.ren_y, arq.ren_largura,
+                  arq.ren_altura, COR_BOTAO_BORDA);
+    fer_retangulo(b, arq.ren_x + 1, arq.ren_y + 1,
+                  arq.ren_largura - 2, arq.ren_altura - 2, COR_BRANCO);
+
+    arq_texto_limite(b, x, y, "Renomear item", COR_TEXTO, limite);
+    y += th + 4;
+    rotulo[0] = 0;
+    if (arq.renomear_origem >= 0 &&
+        arq.renomear_origem < arq.total_entradas) {
+        texto_copiar(rotulo, "Atual: ", sizeof(rotulo));
+        texto_concatenar(rotulo, arq.entradas[arq.renomear_origem].nome,
+                         sizeof(rotulo));
+        arq_texto_limite(b, x, y, rotulo, COR_TEXTO_FRACO, limite);
+    }
+
+    /* campo de texto com o novo nome; a extensao do arquivo fica fixa a
+     * direita, em cor fraca, e o cursor indica onde o nome e digitado */
+    if (arq.ren_campo_largura > 2 && arq.ren_campo_altura > 2) {
+        int ty = arq.ren_campo_y + (arq.ren_campo_altura - th) / 2;
+        int px = arq.ren_campo_x + 4;
+        int maximo = arq.ren_campo_largura - 8;
+        int avanco = arq_texto_avanco();
+        int ext_largura = arq_texto_largura(arq.renomear_extensao);
+        int base_maximo = maximo;
+        int cursor;
+        if (ty < arq.ren_campo_y) ty = arq.ren_campo_y;
+        fer_retangulo(b, arq.ren_campo_x, arq.ren_campo_y,
+                      arq.ren_campo_largura, arq.ren_campo_altura,
+                      COR_BOTAO_OFF);
+        arq_contorno(b, arq.ren_campo_x, arq.ren_campo_y,
+                     arq.ren_campo_largura, arq.ren_campo_altura,
+                     COR_AZUL);
+        tamanho = arq.renomear_tamanho;
+        if (tamanho < 0) tamanho = 0;
+        if (tamanho > (int)sizeof(campo) - 2)
+            tamanho = (int)sizeof(campo) - 2;
+        for (int i = 0; i < tamanho; i++)
+            campo[i] = arq.renomear_nome[i];
+        campo[tamanho] = 0;
+        /* reserva o espaco da extensao para ela nunca ficar escondida */
+        if (arq.renomear_extensao[0] &&
+            ext_largura + 3 * avanco < maximo)
+            base_maximo = maximo - ext_largura - 2 * avanco;
+        if (maximo >= avanco)
+            arq_texto_limite(b, px, ty, campo, COR_TEXTO, base_maximo);
+        {
+            int exibidos = arq_texto_caracteres(campo);
+            int cabe = base_maximo / avanco;
+            if (exibidos > cabe) exibidos = cabe;
+            cursor = px + exibidos * avanco;
+        }
+        fer_retangulo(b, cursor, ty, 2, th, COR_AZUL);
+        if (arq.renomear_extensao[0])
+            arq_texto_limite(b, cursor + 4, ty, arq.renomear_extensao,
+                             COR_TEXTO_FRACO,
+                             px + maximo - (cursor + 4));
+    }
+
+    arq_desenhar_botao_texto(b, arq.ren_cancelar_x, arq.ren_cancelar_y,
+                             arq.ren_cancelar_largura,
+                             arq.ren_cancelar_altura, "Cancelar",
+                             COR_TEXTO, arq.dialogo_hover == 1);
+    arq_desenhar_botao_texto(b, arq.ren_confirmar_x, arq.ren_confirmar_y,
+                             arq.ren_confirmar_largura,
+                             arq.ren_confirmar_altura, "Renomear",
+                             COR_AZUL, arq.dialogo_hover == 2);
 }
 
 /* Desenha tudo na area interna e pede a recomposicao ao servidor grafico.
@@ -672,6 +1028,8 @@ int arq_desenhar(void)
     arq_desenhar_lista(&buffer);
     arq_desenhar_rodape(&buffer);
     if (arq.dialogo_exclusao) arq_desenhar_dialogo(&buffer);
+    if (arq.dialogo_mover) arq_desenhar_dialogo_mover(&buffer);
+    if (arq.dialogo_renomear) arq_desenhar_dialogo_renomear(&buffer);
     janela_atualizar(arq.janela, 0, 0, arq.largura, arq.altura);
     return 0;
 }

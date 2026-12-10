@@ -1,0 +1,28 @@
+/* Mailos Beta v0.1 - Configuracoes: Sistema
+ *
+ * Reune as informacoes do nucleo que nenhum outro app mostrava:
+ *   SYS_HORA_TEXTO         data e hora do relogio
+ *   SYS_MEMORIA            bytes de memoria fisica livres
+ *   SYS_VIDEO_INFO         resolucao, passo e bits por pixel do video
+ *   SYS_DISCO_ULTRA_MONTADO nome do disco Ultra montado
+ */
+#include "configuracoes.h"
+#include "texto.str"
+
+void cfg_sistema_consultar(void)
+{
+    cfg.hora[0] = 0;
+    cfg_syscall(SYS_HORA_TEXTO, (u32)cfg.hora, sizeof(cfg.hora), 0);
+
+    cfg.memoria_livre = (u32)cfg_syscall(SYS_MEMORIA, 0, 0, 0);
+
+    cfg.video_ok = 0;
+    mem_definir(&cfg.video, 0, sizeof(cfg.video));
+    if (cfg_syscall(SYS_VIDEO_INFO, (u32)&cfg.video, 0, 0) == 0)
+        cfg.video_ok = 1;
+
+    cfg.disco_ok = 0;
+    cfg.disco_montado[0] = 0;
+    if (cfg_syscall(SYS_DISCO_ULTRA_MONTADO, (u32)cfg.disco_montado, 0, 0) == 1)
+        cfg.disco_ok = 1;
+}

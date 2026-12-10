@@ -39,6 +39,8 @@ int  vfs_ler(int descritor, void *destino, u32 tamanho);
 int  vfs_escrever(int descritor, const void *origem, u32 tamanho);
 int  vfs_criar(const char *caminho, u32 tipo);
 int  vfs_remover(const char *caminho);
+int  vfs_mover(const char *origem, const char *destino); /* destino = pasta */
+int  vfs_renomear(const char *caminho, const char *novo_nome); /* item dentro de /usuario */
 int  vfs_estat(const char *caminho, vfs_info_t *saida);
 /* Lista um diretorio em saida (ate maximo entradas). Retorno: quantidade,
  * -1 = VFS indisponivel/argumento invalido, -2 = caminho nao e diretorio. */

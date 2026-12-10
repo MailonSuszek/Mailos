@@ -141,6 +141,26 @@ void syscall_despachar(registros_t *r)
                 r->eax = (u32)-1;
             break;
         }
+        case SYS_MOVER_ARQUIVO: {
+            char origem[VFS_MAX_CAMINHO];
+            char destino[VFS_MAX_CAMINHO];
+            if (syscall_texto(origem, r->ebx, sizeof(origem)) >= 0 &&
+                syscall_texto(destino, r->ecx, sizeof(destino)) >= 0)
+                r->eax = (u32)vfs_mover(origem, destino);
+            else
+                r->eax = (u32)-1;
+            break;
+        }
+        case SYS_RENOMEAR_ARQUIVO: {
+            char origem[VFS_MAX_CAMINHO];
+            char novo_nome[64];
+            if (syscall_texto(origem, r->ebx, sizeof(origem)) >= 0 &&
+                syscall_texto(novo_nome, r->ecx, sizeof(novo_nome)) >= 0)
+                r->eax = (u32)vfs_renomear(origem, novo_nome);
+            else
+                r->eax = (u32)-1;
+            break;
+        }
         case SYS_ESTAT: {
             char caminho[VFS_MAX_CAMINHO];
             if (syscall_texto(caminho, r->ebx, sizeof(caminho)) >= 0 &&
@@ -174,6 +194,10 @@ void syscall_despachar(registros_t *r)
                 r->eax = (u32)-1;
             break;
         }
+        case SYS_SINCRONIZAR:
+            vfs_sincronizar();
+            r->eax = 0;
+            break;
         case SYS_ALOCAR:
             r->eax = (u32)usuario_heap_alocar(r->ebx);
             break;

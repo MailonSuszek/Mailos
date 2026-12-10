@@ -112,6 +112,8 @@ int  ultra_ler(u32 numero, u32 deslocamento, void *destino, u32 tamanho);
 int  ultra_escrever(u32 numero, u32 deslocamento, const void *origem, u32 tamanho);
 int  ultra_truncar(u32 numero);
 int  ultra_remover(u32 pai, const char *nome);
+int  ultra_mover(u32 pai_origem, const char *nome, u32 pai_destino);
+int  ultra_renomear(u32 pai, const char *nome, const char *novo_nome);
 void ultra_sincronizar(void);
 
 #endif

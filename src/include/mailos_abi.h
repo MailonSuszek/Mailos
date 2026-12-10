@@ -75,8 +75,18 @@ enum {
     SYS_VIDEO_CAPTURAR = 40,
     SYS_IPC_ENVIAR_MENSAGEM = 41,
     SYS_LISTAR_DIRETORIO = 42,
+    SYS_SINCRONIZAR = 43,
+    SYS_MOVER_ARQUIVO = 44,
+    SYS_RENOMEAR_ARQUIVO = 45,
     SYS_YIELD = SYS_CEDER
 };
+
+/* Flags de abertura de arquivo (SYS_ABRIR) - mesmos valores do VFS do nucleo */
+#define MAILOS_ABRIR_LER      0x01
+#define MAILOS_ABRIR_ESCREVER 0x02
+#define MAILOS_ABRIR_CRIAR    0x04
+#define MAILOS_ABRIR_TRUNCAR  0x08
+#define MAILOS_ABRIR_ANEXAR   0x10
 
 /* ------------------------------------------------------------------------- */
 /* Limites compartilhados                                                    */
@@ -220,6 +230,10 @@ typedef struct {
 #define MAILOS_TIPO_ARQUIVO     1
 #define MAILOS_TIPO_DIRETORIO   2
 #define MAILOS_TIPO_DISPOSITIVO 3
+
+/* Itens virtuais criados na RAM (pela ISO, em /iso/usuario) usam inodes a
+ * partir deste valor; os inodes do UltraFS e os LBA da ISO ficam abaixo. */
+#define MAILOS_INODE_RAM 0xFFFFFF00u
 
 typedef struct {
     unsigned int inode;

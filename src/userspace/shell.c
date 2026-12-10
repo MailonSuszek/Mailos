@@ -9,7 +9,10 @@
  *   arquivos                abre o Gerenciador de Arquivos (janela grafica;
  *                           navega pelas pastas com o mouse ou as setas)
  *   config                  abre as Configuracoes (janela grafica: atualizar,
- *                           rede e sobre; atualizar so no sistema do disco)
+ *                           rede, sistema e sobre; atualizar so no sistema
+ *                           do disco)
+ *   desligar                desliga o computador (ACPI/fallback do QEMU)
+ *   reiniciar               reinicia o computador
  *   ajuda                   mostra estes comandos
  */
 
@@ -483,6 +486,18 @@ static void comando_configuracoes(int origem_iso)
         print("Nao foi possivel abrir outra janela das Configuracoes.\n");
 }
 
+static void comando_desligar(void)
+{
+    syscall(SYS_DESLIGAR, 0, 0, 0);
+    print("Nao foi possivel desligar.\n");
+}
+
+static void comando_reiniciar(void)
+{
+    syscall(SYS_REINICIAR, 0, 0, 0);
+    print("Nao foi possivel reiniciar.\n");
+}
+
 static void comando_ajuda(int origem_iso)
 {
     print("Comandos disponiveis:\n");
@@ -491,7 +506,9 @@ static void comando_ajuda(int origem_iso)
     else
         print("  ultra                   abre o Ultra: discos (somente leitura; janela grafica)\n");
     print("  arquivos                abre o Gerenciador de Arquivos (janela grafica)\n");
-    print("  config                  abre as Configuracoes (atualizar, rede e sobre)\n");
+    print("  config                  abre as Configuracoes (atualizar, rede, sistema e sobre)\n");
+    print("  desligar                desliga o computador\n");
+    print("  reiniciar               reinicia o computador\n");
     print("  ajuda                   mostra esta lista\n");
 }
 
@@ -517,6 +534,10 @@ void _start(void)
             comando_arquivos(origem_iso);
         } else if (texto_igual(palavra1, "config")) {
             comando_configuracoes(origem_iso);
+        } else if (texto_igual(palavra1, "desligar")) {
+            comando_desligar();
+        } else if (texto_igual(palavra1, "reiniciar")) {
+            comando_reiniciar();
         } else if (texto_igual(palavra1, "ajuda")) {
             comando_ajuda(origem_iso);
         } else {

@@ -25,6 +25,9 @@ typedef unsigned char u8;
 #define ARQ_HISTORICO_MAXIMO 24
 #define ARQ_CAMINHO_MAXIMO   256
 #define ARQ_FONTE_TAMANHO    (256 * 24 * 2)
+#define ARQ_MOVER_MAXIMO     20
+#define ARQ_MOVER_LISTA_MAXIMO 64
+#define ARQ_NOME_MAXIMO      55
 
 /* Fonte de texto: 12x24 do sistema (arquivo) ou 5x7 embutida (reserva). */
 typedef struct {
@@ -55,11 +58,39 @@ typedef struct {
     char aviso[80];                      /* mensagem do rodape */
     int aviso_erro;
     int dialogo_exclusao;                /* 1 = confirmacao aberta */
-    int dialogo_hover;                   /* 0 nenhum; 1 cancelar; 2 excluir */
+    int exclusao_pacote;                 /* 1 = o item e um pacote .auto */
+    int dialogo_hover;                   /* 0 nenhum; 1 cancelar; 2 confirmar */
     int dlg_x, dlg_y, dlg_largura, dlg_altura;
     int dlg_cancelar_x, dlg_cancelar_y, dlg_cancelar_largura, dlg_cancelar_altura;
     int dlg_excluir_x, dlg_excluir_y, dlg_excluir_largura, dlg_excluir_altura;
     int botao_excluir_x, botao_excluir_y, botao_excluir_largura, botao_excluir_altura;
+    int botao_novo_x, botao_novo_y, botao_novo_largura, botao_novo_altura;
+    int botao_pasta_x, botao_pasta_y, botao_pasta_largura, botao_pasta_altura;
+    int botao_mover_x, botao_mover_y, botao_mover_largura, botao_mover_altura;
+    int botao_renomear_x, botao_renomear_y, botao_renomear_largura, botao_renomear_altura;
+    /* renomear: novo nome de um item dentro de /usuario */
+    int dialogo_renomear;                /* 1 = renomeacao aberta */
+    int renomear_origem;                 /* indice do item selecionado ao abrir */
+    char renomear_nome[64];              /* parte editavel do nome (sem a extensao) */
+    char renomear_extensao[64];          /* extensao fixa de arquivo, ex. ".txt" */
+    int renomear_tamanho;
+    int renomear_tocado;                 /* 1 = usuario ja alterou o nome */
+    int ren_x, ren_y, ren_largura, ren_altura;
+    int ren_campo_x, ren_campo_y, ren_campo_largura, ren_campo_altura;
+    int ren_cancelar_x, ren_cancelar_y, ren_cancelar_largura, ren_cancelar_altura;
+    int ren_confirmar_x, ren_confirmar_y, ren_confirmar_largura, ren_confirmar_altura;
+    /* mover: escolha da pasta de destino dentro de /usuario */
+    int dialogo_mover;                   /* 1 = escolha de destino aberta */
+    int mover_origem;                    /* indice do item selecionado ao abrir */
+    int mover_total;
+    int mover_selecionado;
+    int mover_rolagem;
+    int mover_hover;                     /* linha sob o mouse, -1 nenhuma */
+    char mover_destinos[ARQ_MOVER_MAXIMO][ARQ_CAMINHO_MAXIMO];
+    int dlgm_x, dlgm_y, dlgm_largura, dlgm_altura;
+    int dlgm_topo_lista, dlgm_linha_altura, dlgm_itens_visiveis;
+    int dlgm_cancelar_x, dlgm_cancelar_y, dlgm_cancelar_largura, dlgm_cancelar_altura;
+    int dlgm_mover_x, dlgm_mover_y, dlgm_mover_largura, dlgm_mover_altura;
     /* metricas do layout, recalculadas a cada desenho */
     int barra_altura;
     int linha_altura;
@@ -108,7 +139,11 @@ void arq_juntar_caminho(const char *base, const char *nome, char *saida,
 void arq_formatar_tamanho(u32 bytes, char *saida, int maximo);
 
 /* arquivos.sapp */
-int  arq_pode_excluir(int indice);  /* 1 = pacote .auto de /atualização no disco */
+int  arq_pode_excluir(int indice);  /* 1 = pacote .auto no disco ou item gravavel de usuario */
+int  arq_pode_criar_documento(void); /* 1 = pasta usuario/docs (ISO: arquivo na RAM) */
+int  arq_pode_criar_pasta(void);    /* 1 = pasta dentro de usuario (ISO: RAM) */
+int  arq_pode_mover(int indice);    /* 1 = item dentro de usuario (raiz e leitura) */
+int  arq_pode_renomear(int indice); /* 1 = item dentro de usuario pode ser renomeado */
 #define ARQ_MAX_INSTANCIAS 2
 int  arquivos_iniciar(void);   /* abre uma instancia; retorna o id ou -1 */
 void arquivos_bombear(void);   /* um passo de cada instancia aberta */

@@ -21,6 +21,22 @@
 
 #define VFS_INODE_DEV 0xFFFFFFFEu
 
+/* Arquivos e pastas criados na RAM pela arvore /iso/usuario (somem ao
+ * reiniciar). O CD e somente leitura; estes itens ficam no heap do nucleo. */
+#define VFS_RAM_MAXIMO 32
+#define VFS_RAM_ARQUIVO_MAXIMO (1024u * 1024u)
+#define VFS_RAM_ISO_USUARIO "/iso/usuario"
+#define VFS_RAM_ISO_USUARIO_PREFIXO "/iso/usuario/"
+
+typedef struct {
+    int usado;
+    u32 tipo;            /* VFS_TIPO_ARQUIVO ou VFS_TIPO_DIR */
+    u32 tamanho;
+    u32 capacidade;
+    u8 *dados;
+    char caminho[VFS_MAX_CAMINHO];
+} arquivo_ram_t;
+
 enum {
     DISPOSITIVO_NENHUM = 0,
     DISPOSITIVO_CONSOLE,
@@ -36,7 +52,8 @@ enum {
 typedef struct {
     int usado;
     int iso;            /* 1 = arquivo da ISO (somente leitura, em /iso) */
-    u32 inode;
+    int ram;            /* 1 = item da arvore /iso/usuario guardado na RAM */
+    u32 inode;          /* UltraFS: inode; RAM: indice em arquivos_ram[] */
     u32 tipo;
     u32 posicao;
     u32 flags;
@@ -46,6 +63,7 @@ typedef struct {
 
 static dispositivo_bloco_t *disco_montado_global;
 static arquivo_vfs_t arquivos[VFS_MAX_ABERTOS];
+static arquivo_ram_t arquivos_ram[VFS_RAM_MAXIMO];
 static char diretorio_atual[VFS_MAX_CAMINHO] = "/";
 static int vfs_pronto;
 static int iso_montado;   /* ISO do CD carregada na memoria e lida em /iso */
@@ -112,6 +130,14 @@ int vfs_iniciar(void)
     memset(arquivos, 0, sizeof(arquivos));
     strcpy(diretorio_atual, "/");
     vfs_pronto = 1;
+    /* pasta do usuario: o Gerenciador de Arquivos abre direto nela; discos
+     * instalados antes desta versao ganham a pasta no primeiro boot */
+    if (!vfs_existe("/usuario") &&
+        vfs_criar("/usuario", VFS_TIPO_DIR))
+        vfs_sincronizar();
+    if (!vfs_existe("/usuario/docs") &&
+        vfs_criar("/usuario/docs", VFS_TIPO_DIR))
+        vfs_sincronizar();
     return 1;
 }
 
@@ -241,11 +267,209 @@ static int separar_pai(const char *absoluto, char *pai, char *nome)
     return nome[0] != 0;
 }
 
+/* Pastas que nao podem ser movidas, renomeadas nem removidas. A pasta docs
+ * do usuario e a pasta de documentos do meio de boot: o conteudo dela pode
+ * mudar, mas ela mesma fica sempre no lugar. */
+static int caminho_protegido(const char *absoluto)
+{
+    return strcmp(absoluto, "/usuario/docs") == 0 ||
+           strcmp(absoluto, "/iso/usuario/docs") == 0;
+}
+
+/* 1 = caminho dentro da pasta do usuario (/usuario): dados do usuario, que
+ * a atualizacao nunca escreve nem remove. */
+static int caminho_do_usuario(const char *absoluto)
+{
+    return strcmp(absoluto, "/usuario") == 0 ||
+           strncmp(absoluto, "/usuario/", 9) == 0;
+}
+
+/* Nome simples de arquivo/pasta (sem caminho): 1 = valido. */
+static int nome_simples_valido(const char *nome)
+{
+    if (!nome || !*nome) return 0;
+    u32 tamanho = (u32)strlen(nome);
+    if (tamanho > ULTRA_MAX_NOME) return 0;
+    if (strcmp(nome, ".") == 0 || strcmp(nome, "..") == 0) return 0;
+    for (u32 i = 0; i < tamanho; i++) {
+        unsigned char c = (unsigned char)nome[i];
+        if (c == '/' || c < 32 || c == 127) return 0;
+    }
+    return 1;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Arvore /iso/usuario guardada na RAM (arquivos e pastas)                  */
+/*                                                                          */
+/* O CD e somente leitura. Para testar a criacao de documentos e pastas pela */
+/* ISO, /iso/usuario aceita itens virtuais no heap do nucleo. Eles aparecem  */
+/* na listagem, abrem no Docs, podem ser salvos e movidos, mas somem quando  */
+/* a maquina reinicia. Nada e gravado no disco.                              */
+/* ------------------------------------------------------------------------- */
+static int ram_caminho_permitido(const char *absoluto)
+{
+    if (!absoluto) return 0;
+    if (strcmp(absoluto, VFS_RAM_ISO_USUARIO) == 0) return 1;
+    return strncmp(absoluto, VFS_RAM_ISO_USUARIO_PREFIXO,
+                   sizeof(VFS_RAM_ISO_USUARIO_PREFIXO) - 1) == 0;
+}
+
+static int ram_indice(const char *absoluto)
+{
+    for (int i = 0; i < VFS_RAM_MAXIMO; i++) {
+        if (arquivos_ram[i].usado &&
+            strcmp(arquivos_ram[i].caminho, absoluto) == 0)
+            return i;
+    }
+    return -1;
+}
+
+static void ram_limpar(int indice)
+{
+    if (indice < 0 || indice >= VFS_RAM_MAXIMO) return;
+    if (arquivos_ram[indice].dados) kfree(arquivos_ram[indice].dados);
+    memset(&arquivos_ram[indice], 0, sizeof(arquivos_ram[indice]));
+}
+
+static int ram_criar(const char *absoluto, u32 tipo)
+{
+    int i = ram_indice(absoluto);
+    if (i >= 0) return i;
+    if (!ram_caminho_permitido(absoluto) ||
+        strcmp(absoluto, VFS_RAM_ISO_USUARIO) == 0)
+        return -1;
+    if (tipo != VFS_TIPO_ARQUIVO && tipo != VFS_TIPO_DIR) return -1;
+    for (i = 0; i < VFS_RAM_MAXIMO; i++) {
+        if (arquivos_ram[i].usado) continue;
+        memset(&arquivos_ram[i], 0, sizeof(arquivos_ram[i]));
+        arquivos_ram[i].usado = 1;
+        arquivos_ram[i].tipo = tipo;
+        strncpy(arquivos_ram[i].caminho, absoluto, VFS_MAX_CAMINHO - 1);
+        arquivos_ram[i].caminho[VFS_MAX_CAMINHO - 1] = 0;
+        return i;
+    }
+    return -1;
+}
+
+static int ram_ler(int indice, u32 posicao, void *destino, u32 tamanho)
+{
+    if (indice < 0 || indice >= VFS_RAM_MAXIMO) return -1;
+    arquivo_ram_t *r = &arquivos_ram[indice];
+    if (!r->usado) return -1;
+    if (posicao >= r->tamanho) return 0;
+    u32 restante = r->tamanho - posicao;
+    if (restante > tamanho) restante = tamanho;
+    memcpy(destino, r->dados + posicao, restante);
+    return (int)restante;
+}
+
+static int ram_escrever(int indice, u32 posicao, const void *origem,
+                        u32 tamanho)
+{
+    if (indice < 0 || indice >= VFS_RAM_MAXIMO) return -1;
+    arquivo_ram_t *r = &arquivos_ram[indice];
+    if (!r->usado) return -1;
+    if (posicao >= VFS_RAM_ARQUIVO_MAXIMO ||
+        tamanho > VFS_RAM_ARQUIVO_MAXIMO - posicao)
+        return -1;
+
+    u32 fim = posicao + tamanho;
+    if (fim > r->capacidade) {
+        u32 nova = r->capacidade ? r->capacidade : 256;
+        while (nova < fim) {
+            if (nova > VFS_RAM_ARQUIVO_MAXIMO / 2) {
+                nova = VFS_RAM_ARQUIVO_MAXIMO;
+                break;
+            }
+            nova *= 2;
+        }
+        u8 *dados = (u8 *)krealloc(r->dados, nova);
+        if (!dados) return -1;
+        r->dados = dados;
+        r->capacidade = nova;
+    }
+    if (posicao > r->tamanho)
+        memset(r->dados + r->tamanho, 0, posicao - r->tamanho);
+    if (tamanho) memcpy(r->dados + posicao, origem, tamanho);
+    if (fim > r->tamanho) r->tamanho = fim;
+    return (int)tamanho;
+}
+
+/* Acrescenta na listagem os arquivos RAM cujo pai e o diretorio pedido. */
+static u32 ram_listar(const char *diretorio, vfs_info_t *saida, u32 maximo,
+                      u32 inicio)
+{
+    char pai[VFS_MAX_CAMINHO];
+    char nome[64];
+    u32 qtd = inicio;
+    for (int i = 0; i < VFS_RAM_MAXIMO && qtd < maximo; i++) {
+        if (!arquivos_ram[i].usado) continue;
+        if (!separar_pai(arquivos_ram[i].caminho, pai, nome)) continue;
+        if (strcmp(pai, diretorio) != 0) continue;
+        int repetido = 0;
+        for (u32 j = 0; j < inicio; j++) {
+            if (strcmp(saida[j].nome, nome) == 0) { repetido = 1; break; }
+        }
+        if (repetido) continue;
+        memset(&saida[qtd], 0, sizeof(saida[qtd]));
+        saida[qtd].inode = MAILOS_INODE_RAM | (u32)i;
+        saida[qtd].tipo = arquivos_ram[i].tipo;
+        saida[qtd].tamanho = arquivos_ram[i].tamanho;
+        strncpy(saida[qtd].nome, nome, sizeof(saida[qtd].nome) - 1);
+        qtd++;
+    }
+    return qtd;
+}
+
+/* 1 = a pasta RAM ainda tem filhos (nao pode ser removida). */
+static int ram_tem_filhos(int indice)
+{
+    char prefixo[VFS_MAX_CAMINHO];
+    u32 tamanho = (u32)strlen(arquivos_ram[indice].caminho);
+    if (tamanho + 2 > VFS_MAX_CAMINHO) return 0;
+    memcpy(prefixo, arquivos_ram[indice].caminho, tamanho);
+    prefixo[tamanho] = '/';
+    prefixo[tamanho + 1] = 0;
+    for (int i = 0; i < VFS_RAM_MAXIMO; i++) {
+        if (!arquivos_ram[i].usado || i == indice) continue;
+        if (strncmp(arquivos_ram[i].caminho, prefixo, tamanho + 1) == 0)
+            return 1;
+    }
+    return 0;
+}
+
 int vfs_abrir(const char *caminho, u32 flags)
 {
     if (!caminho) return -1;
     char absoluto[VFS_MAX_CAMINHO];
     vfs_caminho_absoluto(caminho, absoluto, sizeof(absoluto));
+
+    /* Primeiro a RAM: ela sombreia a ISO e aceita escrita/criacao. */
+    int ram = ram_indice(absoluto);
+    if (ram < 0 && (flags & VFS_CRIAR) &&
+        ram_caminho_permitido(absoluto) &&
+        strcmp(absoluto, VFS_RAM_ISO_USUARIO) != 0)
+        ram = ram_criar(absoluto, VFS_TIPO_ARQUIVO);
+    if (ram >= 0) {
+        if (arquivos_ram[ram].tipo == VFS_TIPO_DIR) return -1;
+        if (flags & VFS_TRUNCAR) arquivos_ram[ram].tamanho = 0;
+        for (int i = 0; i < VFS_MAX_ABERTOS; i++) {
+            if (arquivos[i].usado) continue;
+            memset(&arquivos[i], 0, sizeof(arquivos[i]));
+            arquivos[i].usado = 1;
+            arquivos[i].ram = 1;
+            arquivos[i].inode = (u32)ram;
+            arquivos[i].tipo = VFS_TIPO_ARQUIVO;
+            arquivos[i].posicao = (flags & VFS_ANEXAR)
+                                      ? arquivos_ram[ram].tamanho : 0;
+            arquivos[i].flags = flags;
+            arquivos[i].dispositivo = DISPOSITIVO_NENHUM;
+            strncpy(arquivos[i].caminho, absoluto, VFS_MAX_CAMINHO - 1);
+            arquivos[i].caminho[VFS_MAX_CAMINHO - 1] = 0;
+            return i;
+        }
+        return -1;
+    }
 
     if (caminho_da_iso(absoluto)) {
         vfs_info_t info;
@@ -287,8 +511,10 @@ int vfs_abrir(const char *caminho, u32 flags)
     u32 flags_cpu = desabilitar_interrupcoes();
     for (int i = 0; i < VFS_MAX_ABERTOS; i++) {
         if (arquivos[i].usado) continue;
+        memset(&arquivos[i], 0, sizeof(arquivos[i]));
         arquivos[i].usado = 1;
         arquivos[i].iso = 0;
+        arquivos[i].ram = 0;
         arquivos[i].inode = inode;
         arquivos[i].tipo = disp >= 0 ? VFS_TIPO_DISP : tipo;
         arquivos[i].posicao = 0;
@@ -405,6 +631,11 @@ int vfs_ler(int descritor, void *destino, u32 tamanho)
     if (descritor < 0 || descritor >= VFS_MAX_ABERTOS || !destino) return -1;
     arquivo_vfs_t *a = &arquivos[descritor];
     if (!a->usado) return -1;
+    if (a->ram) {
+        int lido = ram_ler((int)a->inode, a->posicao, destino, tamanho);
+        if (lido > 0) a->posicao += (u32)lido;
+        return lido;
+    }
     if (a->iso) {
         int lido = iso9660_ler(a->caminho + 4, a->posicao, destino, tamanho);
         if (lido > 0) a->posicao += (u32)lido;
@@ -439,8 +670,18 @@ int vfs_escrever(int descritor, const void *origem, u32 tamanho)
 {
     if (descritor < 0 || descritor >= VFS_MAX_ABERTOS || !origem) return -1;
     arquivo_vfs_t *a = &arquivos[descritor];
-    if (!a->usado || a->iso) return -1;
+    if (!a->usado) return -1;
     if (!(a->flags & VFS_ESCREVER)) return -1;
+    if (a->ram) {
+        if (a->flags & VFS_ANEXAR) {
+            if (a->inode < VFS_RAM_MAXIMO)
+                a->posicao = arquivos_ram[a->inode].tamanho;
+        }
+        int escrito = ram_escrever((int)a->inode, a->posicao, origem, tamanho);
+        if (escrito > 0) a->posicao += (u32)escrito;
+        return escrito;
+    }
+    if (a->iso) return -1;
     if (a->tipo == VFS_TIPO_DISP) return escrever_dispositivo(a, origem, tamanho);
 
     if (a->flags & VFS_ANEXAR) {
@@ -455,9 +696,25 @@ int vfs_escrever(int descritor, const void *origem, u32 tamanho)
 
 int vfs_criar(const char *caminho, u32 tipo)
 {
-    if (!vfs_pronto || !caminho) return 0;
+    if (!caminho) return 0;
     char absoluto[VFS_MAX_CAMINHO];
     vfs_caminho_absoluto(caminho, absoluto, sizeof(absoluto));
+
+    /* Arvore do usuario da ISO: arquivos e pastas ficam na RAM, nunca no
+     * disco. */
+    if (ram_caminho_permitido(absoluto) &&
+        strcmp(absoluto, VFS_RAM_ISO_USUARIO) != 0) {
+        if (tipo != VFS_TIPO_ARQUIVO && tipo != VFS_TIPO_DIR) return 0;
+        if (vfs_existe(absoluto)) return 0;
+        char pai[VFS_MAX_CAMINHO];
+        char nome[64];
+        vfs_info_t info;
+        if (!separar_pai(absoluto, pai, nome)) return 0;
+        if (!vfs_estat(pai, &info) || info.tipo != VFS_TIPO_DIR) return 0;
+        return ram_criar(absoluto, tipo) >= 0;
+    }
+
+    if (!vfs_pronto) return 0;
     if (strcmp(absoluto, "/") == 0 || strcmp(absoluto, "/dev") == 0) return 0;
     if (strncmp(absoluto, "/dev/", 5) == 0) return 0;
 
@@ -472,9 +729,21 @@ int vfs_criar(const char *caminho, u32 tipo)
 
 int vfs_remover(const char *caminho)
 {
-    if (!vfs_pronto || !caminho) return 0;
+    if (!caminho) return 0;
     char absoluto[VFS_MAX_CAMINHO];
     vfs_caminho_absoluto(caminho, absoluto, sizeof(absoluto));
+    if (caminho_protegido(absoluto)) return 0;
+
+    int ram = ram_indice(absoluto);
+    if (ram >= 0) {
+        if (arquivos_ram[ram].tipo == VFS_TIPO_DIR &&
+            ram_tem_filhos(ram))
+            return 0;
+        ram_limpar(ram);
+        return 1;
+    }
+
+    if (!vfs_pronto) return 0;
     if (strcmp(absoluto, "/") == 0 || strcmp(absoluto, "/dev") == 0) return 0;
     if (strncmp(absoluto, "/dev/", 5) == 0) return 0;
     char pai_caminho[VFS_MAX_CAMINHO];
@@ -486,11 +755,233 @@ int vfs_remover(const char *caminho)
     return ultra_remover(pai, nome);
 }
 
+/* Move um item da RAM para outra pasta virtual (mantem o nome).
+ * 0 ok, -1 invalido, -2 mesma pasta, -3 nome ocupado, -4 dentro dela mesma,
+ * -5 fora da arvore do usuario. */
+static int ram_mover(int indice, const char *destino)
+{
+    if (indice < 0 || indice >= VFS_RAM_MAXIMO ||
+        !arquivos_ram[indice].usado)
+        return -1;
+    if (!ram_caminho_permitido(destino)) return -5;
+
+    const char *origem = arquivos_ram[indice].caminho;
+    char pai[VFS_MAX_CAMINHO];
+    char nome[64];
+    if (!separar_pai(origem, pai, nome)) return -1;
+    if (strcmp(pai, destino) == 0) return -2;
+
+    vfs_info_t info;
+    if (!vfs_estat(destino, &info) || info.tipo != VFS_TIPO_DIR)
+        return -1;
+
+    char novo[VFS_MAX_CAMINHO];
+    u32 tam_destino = (u32)strlen(destino);
+    u32 tam_nome = (u32)strlen(nome);
+    if (tam_destino + 1 + tam_nome + 1 > VFS_MAX_CAMINHO) return -1;
+    strcpy(novo, destino);
+    if (tam_destino > 1) strcat(novo, "/");
+    strcat(novo, nome);
+
+    u32 tam_origem = (u32)strlen(origem);
+    if (arquivos_ram[indice].tipo == VFS_TIPO_DIR) {
+        if (strcmp(destino, origem) == 0 ||
+            (strncmp(destino, origem, tam_origem) == 0 &&
+             destino[tam_origem] == '/'))
+            return -4;
+    }
+    if (vfs_existe(novo)) return -3;
+
+    u32 tam_novo = (u32)strlen(novo);
+    /* valida todos os caminhos antes de alterar qualquer entrada */
+    for (int i = 0; i < VFS_RAM_MAXIMO; i++) {
+        if (!arquivos_ram[i].usado) continue;
+        const char *caminho = arquivos_ram[i].caminho;
+        int afetado = strcmp(caminho, origem) == 0 ||
+                      (strncmp(caminho, origem, tam_origem) == 0 &&
+                       caminho[tam_origem] == '/');
+        if (!afetado) continue;
+        u32 extra = (u32)strlen(caminho) - tam_origem;
+        if (tam_novo + extra + 1 > VFS_MAX_CAMINHO) return -1;
+        if (strcmp(caminho, origem) != 0) {
+            char verificado[VFS_MAX_CAMINHO];
+            strcpy(verificado, novo);
+            strcat(verificado, caminho + tam_origem);
+            if (vfs_existe(verificado)) return -3;
+        }
+    }
+
+    for (int i = 0; i < VFS_RAM_MAXIMO; i++) {
+        if (!arquivos_ram[i].usado) continue;
+        const char *caminho = arquivos_ram[i].caminho;
+        int afetado = strcmp(caminho, origem) == 0 ||
+                      (strncmp(caminho, origem, tam_origem) == 0 &&
+                       caminho[tam_origem] == '/');
+        if (!afetado) continue;
+        char temp[VFS_MAX_CAMINHO];
+        strcpy(temp, novo);
+        strcat(temp, caminho + tam_origem);
+        strcpy(arquivos_ram[i].caminho, temp);
+    }
+    return 0;
+}
+
+/* Troca o nome de um item da RAM (pasta mantem os filhos).
+ * 0 ok, -1 invalido, -2 o nome nao mudou, -3 nome ocupado. */
+static int ram_renomear(int indice, const char *novo_nome)
+{
+    if (indice < 0 || indice >= VFS_RAM_MAXIMO ||
+        !arquivos_ram[indice].usado)
+        return -1;
+
+    const char *origem = arquivos_ram[indice].caminho;
+    char pai[VFS_MAX_CAMINHO];
+    char nome[64];
+    if (!separar_pai(origem, pai, nome)) return -1;
+    if (strcmp(nome, novo_nome) == 0) return -2;
+
+    char novo[VFS_MAX_CAMINHO];
+    u32 tam_pai = (u32)strlen(pai);
+    u32 tam_nome = (u32)strlen(novo_nome);
+    if (tam_pai + (tam_pai > 1 ? 1 : 0) + tam_nome + 1 > VFS_MAX_CAMINHO)
+        return -1;
+    strcpy(novo, pai);
+    if (tam_pai > 1) strcat(novo, "/");
+    strcat(novo, novo_nome);
+    if (vfs_existe(novo)) return -3;
+
+    u32 tam_origem = (u32)strlen(origem);
+    u32 tam_novo = (u32)strlen(novo);
+    /* valida todos os caminhos antes de alterar qualquer entrada */
+    for (int i = 0; i < VFS_RAM_MAXIMO; i++) {
+        if (!arquivos_ram[i].usado) continue;
+        const char *caminho = arquivos_ram[i].caminho;
+        int afetado = strcmp(caminho, origem) == 0 ||
+                      (strncmp(caminho, origem, tam_origem) == 0 &&
+                       caminho[tam_origem] == '/');
+        if (!afetado) continue;
+        u32 extra = (u32)strlen(caminho) - tam_origem;
+        if (tam_novo + extra + 1 > VFS_MAX_CAMINHO) return -1;
+        if (strcmp(caminho, origem) != 0) {
+            char verificado[VFS_MAX_CAMINHO];
+            strcpy(verificado, novo);
+            strcat(verificado, caminho + tam_origem);
+            if (vfs_existe(verificado)) return -3;
+        }
+    }
+
+    for (int i = 0; i < VFS_RAM_MAXIMO; i++) {
+        if (!arquivos_ram[i].usado) continue;
+        const char *caminho = arquivos_ram[i].caminho;
+        int afetado = strcmp(caminho, origem) == 0 ||
+                      (strncmp(caminho, origem, tam_origem) == 0 &&
+                       caminho[tam_origem] == '/');
+        if (!afetado) continue;
+        char temp[VFS_MAX_CAMINHO];
+        strcpy(temp, novo);
+        strcat(temp, caminho + tam_origem);
+        strcpy(arquivos_ram[i].caminho, temp);
+    }
+    return 0;
+}
+
+/* Move um item para a pasta destino (o nome e mantido).
+ * 0 ok, -1 invalido, -2 mesma pasta, -3 nome ocupado, -4 destino dentro da
+ * propria pasta, -5 fora da arvore /usuario (raiz somente leitura). */
+int vfs_mover(const char *origem, const char *destino)
+{
+    if (!origem || !destino) return -1;
+    char abs_origem[VFS_MAX_CAMINHO];
+    char abs_destino[VFS_MAX_CAMINHO];
+    vfs_caminho_absoluto(origem, abs_origem, sizeof(abs_origem));
+    vfs_caminho_absoluto(destino, abs_destino, sizeof(abs_destino));
+    if (caminho_protegido(abs_origem)) return -5;
+
+    int ram = ram_indice(abs_origem);
+    if (ram >= 0) return ram_mover(ram, abs_destino);
+    if (caminho_da_iso(abs_origem)) return -5; /* CD somente leitura */
+    if (!vfs_pronto) return -1;
+
+    /* /usuario e a raiz gravavel do usuario */
+    if (strcmp(abs_origem, "/usuario") == 0 ||
+        strncmp(abs_origem, "/usuario/", 9) != 0)
+        return -5;
+    if (strcmp(abs_destino, "/usuario") != 0 &&
+        strncmp(abs_destino, "/usuario/", 9) != 0)
+        return -5;
+
+    char pai_caminho[VFS_MAX_CAMINHO];
+    char nome[64];
+    if (!separar_pai(abs_origem, pai_caminho, nome)) return -1;
+    u32 pai_origem, tipo_origem;
+    u32 inode_destino, tipo_destino;
+    if (!resolver(pai_caminho, &pai_origem, &tipo_origem) ||
+        tipo_origem != VFS_TIPO_DIR)
+        return -1;
+    if (!resolver(abs_destino, &inode_destino, &tipo_destino) ||
+        tipo_destino != VFS_TIPO_DIR)
+        return -1;
+    if (pai_origem == inode_destino) return -2;
+
+    int r = ultra_mover(pai_origem, nome, inode_destino);
+    if (r == -2) return -2;
+    if (r == -3) return -4;
+    if (r == -4) return -3;
+    if (r <= 0) return -1;
+    return 0;
+}
+
+/* Troca o nome de um item dentro da propria pasta (pasta mantem os filhos).
+ * 0 ok, -1 invalido, -2 o nome nao mudou, -3 nome ocupado, -5 fora da arvore
+ * /usuario (raiz e pastas de sistema somente leitura). */
+int vfs_renomear(const char *caminho, const char *novo_nome)
+{
+    if (!caminho || !nome_simples_valido(novo_nome)) return -1;
+    char absoluto[VFS_MAX_CAMINHO];
+    vfs_caminho_absoluto(caminho, absoluto, sizeof(absoluto));
+    if (caminho_protegido(absoluto)) return -5;
+
+    int ram = ram_indice(absoluto);
+    if (ram >= 0) return ram_renomear(ram, novo_nome);
+    if (caminho_da_iso(absoluto)) return -5; /* CD somente leitura */
+    if (!vfs_pronto) return -1;
+
+    /* nao permite renomear a propria pasta /usuario */
+    if (strncmp(absoluto, "/usuario/", 9) != 0) return -5;
+
+    char pai_caminho[VFS_MAX_CAMINHO];
+    char nome[64];
+    if (!separar_pai(absoluto, pai_caminho, nome)) return -1;
+    u32 pai, tipo_pai;
+    if (!resolver(pai_caminho, &pai, &tipo_pai) || tipo_pai != VFS_TIPO_DIR)
+        return -1;
+
+    int r = ultra_renomear(pai, nome, novo_nome);
+    if (r == -2) return -2;
+    if (r == -3) return -3;
+    if (r <= 0) return -1;
+    return 0;
+}
+
 int vfs_estat(const char *caminho, vfs_info_t *saida)
 {
     if (!caminho || !saida) return 0;
     char absoluto[VFS_MAX_CAMINHO];
     vfs_caminho_absoluto(caminho, absoluto, sizeof(absoluto));
+
+    int ram = ram_indice(absoluto);
+    if (ram >= 0) {
+        char pai[VFS_MAX_CAMINHO];
+        char nome[64];
+        memset(saida, 0, sizeof(*saida));
+        saida->inode = MAILOS_INODE_RAM | (u32)ram;
+        saida->tipo = arquivos_ram[ram].tipo;
+        saida->tamanho = arquivos_ram[ram].tamanho;
+        if (separar_pai(absoluto, pai, nome))
+            strncpy(saida->nome, nome, sizeof(saida->nome) - 1);
+        return 1;
+    }
+
     if (caminho_da_iso(absoluto))
         return iso9660_estat(relativo_da_iso(absoluto), saida);
     if (!vfs_pronto) return 0;
@@ -531,8 +1022,11 @@ int vfs_listar_diretorio(const char *caminho, vfs_info_t *saida, u32 maximo)
     if (!saida || !maximo) return -1;
     char absoluto[VFS_MAX_CAMINHO];
     vfs_caminho_absoluto(caminho, absoluto, sizeof(absoluto));
-    if (caminho_da_iso(absoluto))
-        return iso9660_listar(relativo_da_iso(absoluto), saida, maximo);
+    if (caminho_da_iso(absoluto)) {
+        int total = iso9660_listar(relativo_da_iso(absoluto), saida, maximo);
+        if (total < 0) total = 0;
+        return (int)ram_listar(absoluto, saida, maximo, (u32)total);
+    }
     if (!vfs_pronto) return -1;
 
     /* /dev e sintetico: lista os dispositivos conhecidos */
@@ -865,7 +1359,7 @@ int vfs_instalar_sistema(const char *nome)
     if (vfs_existe("/shell.usr")) vfs_remover("/shell.usr");
     static const char *const pastas[] = {
         "/nucleo", "/usr", "/fontes", "/disco", "/docs", "/atualização",
-        "/imagem", "/sapp"
+        "/imagem", "/sapp", "/usuario", "/usuario/docs"
     };
     for (u32 i = 0; i < sizeof(pastas) / sizeof(pastas[0]); i++) {
         if (!vfs_existe(pastas[i]) &&
@@ -1040,6 +1534,24 @@ static int tar_pular_entrada(fonte_tar_t *f, u32 tamanho)
     return fonte_pular_bytes(f, tamanho) && fonte_pular_bytes(f, resto);
 }
 
+/* Nome de entrada do pacote: caminho relativo sem "." nem ".." em nenhum
+ * componente. Isso impede que um pacote escape para fora da arvore (ex.:
+ * "sapp/../../usuario/docs/x") e alcance dados do usuario. */
+static int nome_pacote_valido(const char *nome)
+{
+    if (!nome || !*nome || nome[0] == '/') return 0;
+    const char *p = nome;
+    while (*p) {
+        while (*p == '/') p++;
+        const char *inicio = p;
+        while (*p && *p != '/') p++;
+        u32 n = (u32)(p - inicio);
+        if (n == 1 && inicio[0] == '.') return 0;
+        if (n == 2 && inicio[0] == '.' && inicio[1] == '.') return 0;
+    }
+    return 1;
+}
+
 /* REGRA DO PROJETO: o que muda na ISO muda no disco pela atualizacao.
  * Cada entrada do pacote e gravada no disco no MESMO caminho relativo que
  * tem na ISO (ex.: usr/shell.usr -> /usr/shell.usr; novo/x -> /novo/x),
@@ -1063,6 +1575,10 @@ static const char *destino_do_pacote(const char *nome)
     if (strlen(nome) + 2 > sizeof(destino)) return NULL;
     destino[0] = '/';
     strcpy(destino + 1, nome);
+    /* /usuario e do usuario: a atualizacao nunca grava nem apaga ali, para
+     * nenhum arquivo criado pelo usuario sumir (mesmo que o pacote traga
+     * um caminho com esse nome) */
+    if (caminho_do_usuario(destino)) return NULL;
     return destino;
 }
 
@@ -1134,6 +1650,7 @@ int vfs_aplicar_pacote(const char *nome)
         int r = tar_ler_cabecalho(&fonte, &entrada);
         if (r < 0) { valido = 0; break; }
         if (r == 0) break;
+        if (!nome_pacote_valido(entrada.nome)) { valido = 0; break; }
         int qual;
         int mascara = pacote_entrada_boot(entrada.nome, entrada.tamanho, &qual);
         int eh_boot =

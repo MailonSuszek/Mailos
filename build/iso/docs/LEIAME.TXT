@@ -1,4 +1,4 @@
-MAILOS BETA v0.1 - CONSTRUCAO 0.24.2026
+MAILOS BETA v0.1 - CONSTRUCAO 0.25.2026
 Sistema operacional independente para arquitetura x86 (32 bits).
 ISO inicializavel (El Torito sem emulacao) lendo arquivos do CD-ROM.
 Layout (cada arquivo separado, sem imagem de disquete dentro):
@@ -25,14 +25,30 @@ Layout (cada arquivo separado, sem imagem de disquete dentro):
   usr/libeventos.evt       biblioteca de eventos compilada (teclado e mouse)
   sapp/arquivos.sapp       Gerenciador de Arquivos (app de sistema, executavel)
   sapp/ultra.sapp          Ultra (gerenciador de discos: listar/formatar/instalar)
-  sapp/configuracoes.sapp  Configuracoes (atualizar, rede e sobre em janela)
+  sapp/configuracoes.sapp  Configuracoes (atualizar, rede, sistema e sobre em janela)
   sapp/imagem.sapp         Imagem (visualizador de imagens MIMG, somente leitura)
-  sapp/docs.sapp           Docs (visualizador de texto .txt, somente leitura)
+  sapp/docs.sapp           Docs (leitor/editor de texto .txt; salva na pasta do usuario)
   usr/imagem.img           cabecalho do decodificador de imagens MIMG
   usr/libimagem.img        decodificador de imagens MIMG compilado
   imagem/logo.img          logo do boot (exibida 3 s antes do shell)
+  usuario/                 pasta do usuario (o Gerenciador de Arquivos abre nela)
+  usuario/docs/            pasta de documentos do usuario
   atualização/             pasta vazia: destino dos pacotes baixados do GitHub
   docs/LEIAME.TXT          este arquivo
+No Gerenciador de Arquivos, abra usuario/docs e use "Novo doc" para criar
+um texto; o Docs abre para editar; "Salvar" (ou Ctrl+S) grava no mesmo
+arquivo e fecha a janela. Dentro de usuario, "Nova pasta" cria pastas,
+"Mover" leva o item selecionado para outra pasta escolhida e "Renomear"
+troca o nome de um arquivo ou pasta (a extensao do arquivo e mantida),
+sempre dentro de usuario; a raiz principal e somente leitura e nao recebe
+arquivos. Dentro de usuario, "Excluir" (tecla Del ou botao) apaga os
+arquivos e pastas criados pelo usuario; a pasta docs do usuario e
+protegida: nao pode ser movida, renomeada nem excluida (o conteudo dela
+pode). No disco documentos e
+pastas do usuario ficam gravados; pela ISO ficam na RAM e somem ao
+reiniciar (o CD e somente leitura; nada e gravado no disco).
+No shell, os comandos "desligar" e "reiniciar" desligam ou reiniciam o
+computador.
 Atualizacoes: a pasta atualização/ vai vazia para o disco; no sistema
 instalado, o comando "atualizar" baixa os pacotes dos Releases do GitHub
 para essa pasta e instala o escolhido.

@@ -36,7 +36,7 @@
 static void mostrar_titulo(void)
 {
     /* identificacao no padrao <nome>-<construcao>, sempre derivada de
-     * versao.h: "0.24.2026" vira "0_24_2026" (nucleo-0_24_2026) */
+     * versao.h: "0.25.2026" vira "0_25_2026" (nucleo-0_25_2026) */
     char construcao[16];
     int n = 0;
     for (int i = 0; MAILOS_CONSTRUCAO[i] && n < (int)sizeof(construcao) - 1; i++) {

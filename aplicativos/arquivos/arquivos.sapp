@@ -40,6 +40,7 @@ static int arq_nome_eh_imagem(const char *nome);
 static int arq_nome_eh_texto(const char *nome);
 static void arq_pedir_imagem(const char *nome);
 static void arq_pedir_docs(const char *nome);
+static void arq_abrir_arquivo(const char *nome);
 
 static void arq_abrir_selecionado(void)
 {
@@ -52,14 +53,11 @@ static void arq_abrir_selecionado(void)
         return;
     }
     /* arquivo: abre no visualizador da extensao (igual ao duplo clique) */
-    if (arq_nome_eh_imagem(arq.entradas[arq.selecionado].nome))
-        arq_pedir_imagem(arq.entradas[arq.selecionado].nome);
-    else if (arq_nome_eh_texto(arq.entradas[arq.selecionado].nome))
-        arq_pedir_docs(arq.entradas[arq.selecionado].nome);
+    arq_abrir_arquivo(arq.entradas[arq.selecionado].nome);
 }
 
 /* ------------------------------------------------------------------------- */
-/* Exclusao: somente pacotes de atualizacao (.auto) no disco                 */
+/* Exclusao: pacotes .auto no disco e itens do usuario                        */
 /* ------------------------------------------------------------------------- */
 
 static int arq_dentro(int x, int y, int bx, int by, int bl, int ba)
@@ -74,9 +72,13 @@ static int arq_nome_eh_pacote(const char *nome)
     return texto_igual(nome + n - 5, ".auto");
 }
 
-/* Regra atual: apenas arquivos .auto dentro de /atualização no disco.
- * Pela ISO (raiz /iso) nada e excluivel: o CD e somente leitura. */
-int arq_pode_excluir(int indice)
+/* Helpers definidos mais abaixo (depois da navegacao). */
+static int arq_na_arvore_usuario(void);
+static int arq_eh_pasta_docs(int indice);
+static int arq_item_gravavel(int indice);
+
+/* 1 = pacote .auto dentro de /atualização no disco. */
+static int arq_eh_pacote_atualizacao(int indice)
 {
     if (indice < 0 || indice >= arq.total_entradas) return 0;
     if (arq.entradas[indice].tipo == MAILOS_TIPO_DIRETORIO) return 0;
@@ -86,19 +88,37 @@ int arq_pode_excluir(int indice)
     return arq_nome_eh_pacote(arq.entradas[indice].nome);
 }
 
+/* 1 = o item pode ser excluido: pacotes .auto no disco e arquivos/pastas
+ * gravaveis dentro de usuario (a pasta docs e protegida). */
+int arq_pode_excluir(int indice)
+{
+    if (indice < 0 || indice >= arq.total_entradas) return 0;
+    if (arq_eh_pacote_atualizacao(indice)) return 1;
+    if (arq.entradas[indice].tipo == MAILOS_TIPO_DISPOSITIVO) return 0;
+    return arq_item_gravavel(indice);
+}
+
 static void arq_abrir_dialogo_exclusao(void)
 {
     if (!arq_pode_excluir(arq.selecionado)) {
         if (arq.selecionado >= 0 && arq.selecionado < arq.total_entradas) {
-            texto_copiar(arq.aviso,
-                         "Somente pacotes de atualizacao no disco podem ser excluidos.",
-                         sizeof(arq.aviso));
+            if (arq_eh_pasta_docs(arq.selecionado))
+                texto_copiar(arq.aviso,
+                             "A pasta docs do usuario nao pode ser excluida.",
+                             sizeof(arq.aviso));
+            else if (arq_na_arvore_usuario())
+                texto_copiar(arq.aviso, "Este item e somente leitura.",
+                             sizeof(arq.aviso));
+            else
+                texto_copiar(arq.aviso, "Este item nao pode ser excluido.",
+                             sizeof(arq.aviso));
             arq.aviso_erro = 1;
             arq.precisa_redesenhar = 1;
         }
         return;
     }
     arq.aviso[0] = 0;
+    arq.exclusao_pacote = arq_eh_pacote_atualizacao(arq.selecionado);
     arq.dialogo_exclusao = 1;
     arq.dialogo_hover = 0;
     arq.precisa_redesenhar = 1;
@@ -108,6 +128,11 @@ static void arq_excluir_confirmado(void)
 {
     char caminho[ARQ_CAMINHO_MAXIMO];
     int resultado;
+    int pacote = arq.exclusao_pacote;
+    int iso = !texto_igual(arq.raiz, "/");
+    int pasta = arq.selecionado >= 0 &&
+                arq.selecionado < arq.total_entradas &&
+                arq.entradas[arq.selecionado].tipo == MAILOS_TIPO_DIRETORIO;
 
     arq.dialogo_exclusao = 0;
     arq.dialogo_hover = 0;
@@ -119,12 +144,26 @@ static void arq_excluir_confirmado(void)
                        caminho, sizeof(caminho));
     resultado = (int)arq_syscall(SYS_REMOVER_ARQUIVO, (u32)caminho, 0, 0);
     if (resultado > 0) {
+        if (!iso)
+            arq_syscall(SYS_SINCRONIZAR, 0, 0, 0);
         arq_listar();
-        texto_copiar(arq.aviso, "Pacote excluido do disco.",
-                     sizeof(arq.aviso));
+        if (pacote)
+            texto_copiar(arq.aviso, "Pacote excluido do disco.",
+                         sizeof(arq.aviso));
+        else if (iso)
+            texto_copiar(arq.aviso, "Item excluido da RAM.",
+                         sizeof(arq.aviso));
+        else
+            texto_copiar(arq.aviso, "Item excluido.",
+                         sizeof(arq.aviso));
         arq.aviso_erro = 0;
+    } else if (pasta) {
+        texto_copiar(arq.aviso,
+                     "A pasta precisa estar vazia para ser excluida.",
+                     sizeof(arq.aviso));
+        arq.aviso_erro = 1;
     } else {
-        texto_copiar(arq.aviso, "Nao foi possivel excluir o pacote.",
+        texto_copiar(arq.aviso, "Nao foi possivel excluir.",
                      sizeof(arq.aviso));
         arq.aviso_erro = 1;
     }
@@ -173,10 +212,660 @@ static void arq_pedir_docs(const char *nome)
     pedido_apps.abrir_docs = 1;
 }
 
+/* Confere a magia MIMG antes de entregar um .img ao visualizador: /usr tem
+ * bibliotecas do sistema com extensao .img que nao sao imagens. */
+static int arq_arquivo_eh_mimg(const char *nome)
+{
+    char caminho[ARQ_CAMINHO_MAXIMO];
+    unsigned int magia = 0;
+    int fd;
+
+    arq_juntar_caminho(arq.caminho, nome, caminho, sizeof(caminho));
+    fd = (int)arq_syscall(SYS_ABRIR, (u32)caminho, 1, 0);
+    if (fd < 0) return 0;
+    if (arq_syscall(SYS_LER_ARQUIVO, (u32)fd, (u32)&magia,
+                   sizeof(magia)) != (int)sizeof(magia)) {
+        arq_syscall(SYS_FECHAR, (u32)fd, 0, 0);
+        return 0;
+    }
+    arq_syscall(SYS_FECHAR, (u32)fd, 0, 0);
+    return magia == MAILOS_MIMG_MAGIA;
+}
+
+/* Abre um arquivo no visualizador da extensao (duplo clique ou Enter).
+ * .img so vai para o app Imagem quando o conteudo e mesmo MIMG. */
+static void arq_abrir_arquivo(const char *nome)
+{
+    arq.aviso[0] = 0;
+    arq.aviso_erro = 0;
+    if (arq_nome_eh_imagem(nome)) {
+        if (arq_arquivo_eh_mimg(nome)) {
+            arq_pedir_imagem(nome);
+        } else {
+            texto_copiar(arq.aviso, "Nao e uma imagem MIMG.",
+                         sizeof(arq.aviso));
+            arq.aviso_erro = 1;
+        }
+    } else if (arq_nome_eh_texto(nome)) {
+        arq_pedir_docs(nome);
+    }
+    arq.precisa_redesenhar = 1;
+}
+
+/* 1 = a pasta exibida e a pasta de documentos do meio de boot. O botao
+ * aparece tanto no disco (/usuario/docs) quanto na ISO (/iso/usuario/docs). */
+int arq_pode_criar_documento(void)
+{
+    char pasta[ARQ_CAMINHO_MAXIMO];
+    char prefixo[ARQ_CAMINHO_MAXIMO];
+    arq_juntar_caminho(arq.raiz, "usuario/docs", pasta, sizeof(pasta));
+    arq_juntar_caminho(pasta, "", prefixo, sizeof(prefixo));
+    return texto_igual(arq.caminho, pasta) ||
+           texto_comeca_com(arq.caminho, prefixo);
+}
+
+/* 1 = a pasta exibida esta dentro de usuario, a raiz gravavel do usuario.
+ * A raiz principal do meio de boot e somente leitura/visualizacao. */
+static int arq_na_arvore_usuario(void)
+{
+    char usuario[ARQ_CAMINHO_MAXIMO];
+    char prefixo[ARQ_CAMINHO_MAXIMO];
+    arq_juntar_caminho(arq.raiz, "usuario", usuario, sizeof(usuario));
+    arq_juntar_caminho(usuario, "", prefixo, sizeof(prefixo));
+    return texto_igual(arq.caminho, usuario) ||
+           texto_comeca_com(arq.caminho, prefixo);
+}
+
+/* 1 = pode criar pasta na pasta exibida (disco grava; ISO cria na RAM). */
+int arq_pode_criar_pasta(void)
+{
+    return arq_na_arvore_usuario();
+}
+
+/* 1 = o item e a pasta docs do usuario, que e protegida: nao pode ser
+ * movida, renomeada nem excluida (o conteudo dela pode). */
+static int arq_eh_pasta_docs(int indice)
+{
+    char caminho[ARQ_CAMINHO_MAXIMO];
+    char docs[ARQ_CAMINHO_MAXIMO];
+    if (indice < 0 || indice >= arq.total_entradas) return 0;
+    if (arq.entradas[indice].tipo != MAILOS_TIPO_DIRETORIO) return 0;
+    arq_juntar_caminho(arq.caminho, arq.entradas[indice].nome, caminho,
+                       sizeof(caminho));
+    arq_juntar_caminho(arq.raiz, "usuario/docs", docs, sizeof(docs));
+    return texto_igual(caminho, docs);
+}
+
+/* 1 = item virtual guardado na RAM. Pela ISO o CD e somente leitura; so os
+ * itens criados pelo usuario (na RAM) podem ser alterados. */
+static int arq_item_na_ram(int indice)
+{
+    return arq.entradas[indice].inode >= MAILOS_INODE_RAM;
+}
+
+/* 1 = o item pode ser alterado (mover, renomear ou excluir): precisa estar
+ * dentro de usuario e ser gravavel - no disco qualquer item, pela ISO
+ * somente os da RAM. A pasta docs do usuario nunca entra. */
+static int arq_item_gravavel(int indice)
+{
+    if (indice < 0 || indice >= arq.total_entradas) return 0;
+    if (!arq_na_arvore_usuario()) return 0;
+    if (arq_eh_pasta_docs(indice)) return 0;
+    if (texto_igual(arq.raiz, "/")) return 1;
+    return arq_item_na_ram(indice);
+}
+
+/* 1 = o item selecionado pode ser movido para outra pasta dentro de
+ * usuario. A raiz principal e as pastas de sistema ficam de fora. */
+int arq_pode_mover(int indice)
+{
+    if (indice < 0 || indice >= arq.total_entradas) return 0;
+    if (arq.entradas[indice].tipo == MAILOS_TIPO_DISPOSITIVO) return 0;
+    return arq_item_gravavel(indice);
+}
+
+/* 1 = o item selecionado pode ser renomeado: mesmo criterio do mover. */
+int arq_pode_renomear(int indice)
+{
+    if (indice < 0 || indice >= arq.total_entradas) return 0;
+    if (arq.entradas[indice].tipo == MAILOS_TIPO_DISPOSITIVO) return 0;
+    return arq_item_gravavel(indice);
+}
+
+/* Pasta pai de um caminho absoluto ("/a/b" -> "/a"; "/a" -> "/"). */
+static void arq_pai_caminho(const char *caminho, char *saida, int maximo)
+{
+    int n;
+    texto_copiar(saida, caminho, maximo);
+    n = texto_comprimento(saida);
+    while (n > 1 && saida[n - 1] == '/') n--;
+    while (n > 1 && saida[n - 1] != '/') n--;
+    if (n > 1) n--;
+    saida[n] = 0;
+    if (!saida[0]) texto_copiar(saida, "/", maximo);
+}
+
+static int arq_nome_ocupado_em(const char *pasta, const char *nome)
+{
+    char caminho[ARQ_CAMINHO_MAXIMO];
+    vfs_info_t info;
+    arq_juntar_caminho(pasta, nome, caminho, sizeof(caminho));
+    return arq_syscall(SYS_ESTAT, (u32)caminho, (u32)&info, 0) == 0;
+}
+
+/* Cria um documento novo e abre direto no app Docs.
+ * No disco grava em /usuario/docs. Pela ISO o CD e somente leitura, mas a
+ * pasta docs do CD aceita arquivos na RAM (o VFS guarda no heap); eles somem
+ * ao reiniciar e nada e gravado no disco. */
+static void arq_criar_documento(void)
+{
+    char nome[32];
+    char caminho[ARQ_CAMINHO_MAXIMO];
+    int iso = !texto_igual(arq.raiz, "/");
+    int numero;
+
+    for (numero = 1; numero <= 999; numero++) {
+        char contador[8];
+        if (numero == 1) {
+            texto_copiar(nome, "documento.txt", sizeof(nome));
+        } else {
+            texto_copiar(nome, "documento", sizeof(nome));
+            numero_para_texto(numero, contador, sizeof(contador));
+            texto_concatenar(nome, contador, sizeof(nome));
+            texto_concatenar(nome, ".txt", sizeof(nome));
+        }
+        if (!arq_nome_ocupado_em(arq.caminho, nome)) break;
+    }
+    if (numero > 999) {
+        texto_copiar(arq.aviso, "Muitos documentos nesta pasta.",
+                     sizeof(arq.aviso));
+        arq.aviso_erro = 1;
+        arq.precisa_redesenhar = 1;
+        return;
+    }
+    arq_juntar_caminho(arq.caminho, nome, caminho, sizeof(caminho));
+    if (arq_syscall(SYS_CRIAR_ARQUIVO, (u32)caminho, 0, 0) != 0) {
+        texto_copiar(arq.aviso,
+                     iso ? "Sem memoria para criar o documento na RAM."
+                         : "Nao foi possivel criar o documento.",
+                     sizeof(arq.aviso));
+        arq.aviso_erro = 1;
+        arq.precisa_redesenhar = 1;
+        return;
+    }
+    if (!iso)
+        arq_syscall(SYS_SINCRONIZAR, 0, 0, 0);
+    arq_listar();
+    arq_pedir_docs(nome);
+    texto_copiar(arq.aviso,
+                 iso ? "Documento criado na RAM (some ao reiniciar)."
+                     : "Documento criado. Edite e clique em Salvar.",
+                 sizeof(arq.aviso));
+    arq.aviso_erro = 0;
+    arq.precisa_redesenhar = 1;
+}
+
+/* Cria uma pasta "Nova pasta", "Nova pasta2"... na pasta exibida.
+ * No disco fica gravada; pela ISO a pasta fica na RAM (some ao reiniciar). */
+static void arq_criar_pasta(void)
+{
+    char nome[32];
+    char contador[8];
+    char caminho[ARQ_CAMINHO_MAXIMO];
+    int iso = !texto_igual(arq.raiz, "/");
+    int numero;
+    int indice;
+
+    if (!arq_pode_criar_pasta()) {
+        texto_copiar(arq.aviso,
+                     "A raiz principal e somente leitura. Use a pasta usuario.",
+                     sizeof(arq.aviso));
+        arq.aviso_erro = 1;
+        arq.precisa_redesenhar = 1;
+        return;
+    }
+    for (numero = 1; numero <= 999; numero++) {
+        if (numero == 1) {
+            texto_copiar(nome, "Nova pasta", sizeof(nome));
+        } else {
+            texto_copiar(nome, "Nova pasta", sizeof(nome));
+            numero_para_texto(numero, contador, sizeof(contador));
+            texto_concatenar(nome, contador, sizeof(nome));
+        }
+        if (!arq_nome_ocupado_em(arq.caminho, nome)) break;
+    }
+    if (numero > 999) {
+        texto_copiar(arq.aviso, "Muitas pastas nesta pasta.",
+                     sizeof(arq.aviso));
+        arq.aviso_erro = 1;
+        arq.precisa_redesenhar = 1;
+        return;
+    }
+    arq_juntar_caminho(arq.caminho, nome, caminho, sizeof(caminho));
+    if (arq_syscall(SYS_CRIAR_ARQUIVO, (u32)caminho, 1, 0) != 0) {
+        texto_copiar(arq.aviso,
+                     iso ? "Sem memoria para criar a pasta na RAM."
+                         : "Nao foi possivel criar a pasta.",
+                     sizeof(arq.aviso));
+        arq.aviso_erro = 1;
+        arq.precisa_redesenhar = 1;
+        return;
+    }
+    if (!iso)
+        arq_syscall(SYS_SINCRONIZAR, 0, 0, 0);
+    arq_listar();
+    for (indice = 0; indice < arq.total_entradas; indice++) {
+        if (texto_igual(arq.entradas[indice].nome, nome)) {
+            arq.selecionado = indice;
+            arq_garantir_visivel();
+            break;
+        }
+    }
+    texto_copiar(arq.aviso,
+                 iso ? "Pasta criada na RAM (some ao reiniciar)."
+                     : "Pasta criada.",
+                 sizeof(arq.aviso));
+    arq.aviso_erro = 0;
+    arq.precisa_redesenhar = 1;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Mover: escolhe uma pasta de destino dentro de usuario                     */
+/* ------------------------------------------------------------------------- */
+
+/* Fila e listagem auxiliares da busca pelas pastas de destino. Ficam fora
+ * do estado (que e copiado entre instancias) para nao pesar a cada passo. */
+static char arq_mover_fila[ARQ_MOVER_MAXIMO][ARQ_CAMINHO_MAXIMO];
+static vfs_info_t arq_mover_lista[ARQ_MOVER_LISTA_MAXIMO];
+
+/* Percorre /usuario em largura e guarda em mover_destinos todas as pastas
+ * que podem receber o item: fora da pasta atual e, quando o item e uma
+ * pasta, fora dela mesma e de suas subpastas. */
+static void arq_mover_reunir(void)
+{
+    char usuario[ARQ_CAMINHO_MAXIMO];
+    char origem[ARQ_CAMINHO_MAXIMO];
+    char prefixo[ARQ_CAMINHO_MAXIMO];
+    char pai_origem[ARQ_CAMINHO_MAXIMO];
+    int origem_eh_pasta;
+    int inicio = 0;
+    int fim = 0;
+
+    arq.mover_total = 0;
+    arq_juntar_caminho(arq.raiz, "usuario", usuario, sizeof(usuario));
+    arq_juntar_caminho(arq.caminho, arq.entradas[arq.mover_origem].nome,
+                       origem, sizeof(origem));
+    origem_eh_pasta =
+        arq.entradas[arq.mover_origem].tipo == MAILOS_TIPO_DIRETORIO;
+    arq_juntar_caminho(origem, "", prefixo, sizeof(prefixo));
+    arq_pai_caminho(origem, pai_origem, sizeof(pai_origem));
+
+    texto_copiar(arq_mover_fila[fim++], usuario, ARQ_CAMINHO_MAXIMO);
+    while (inicio < fim && arq.mover_total < ARQ_MOVER_MAXIMO) {
+        char pasta[ARQ_CAMINHO_MAXIMO];
+        int total;
+        int i;
+
+        texto_copiar(pasta, arq_mover_fila[inicio++], sizeof(pasta));
+        if (!texto_igual(pasta, pai_origem)) {
+            int dentro = origem_eh_pasta &&
+                         (texto_igual(pasta, origem) ||
+                          texto_comeca_com(pasta, prefixo));
+            if (!dentro)
+                texto_copiar(arq.mover_destinos[arq.mover_total++], pasta,
+                             ARQ_CAMINHO_MAXIMO);
+        }
+        if (fim >= ARQ_MOVER_MAXIMO) continue;
+
+        total = (int)arq_syscall(SYS_LISTAR_DIRETORIO, (u32)pasta,
+                                 (u32)arq_mover_lista,
+                                 ARQ_MOVER_LISTA_MAXIMO);
+        for (i = 0; i < total && fim < ARQ_MOVER_MAXIMO; i++) {
+            char filho[ARQ_CAMINHO_MAXIMO];
+            if (arq_mover_lista[i].tipo != MAILOS_TIPO_DIRETORIO) continue;
+            arq_juntar_caminho(pasta, arq_mover_lista[i].nome, filho,
+                               sizeof(filho));
+            if (origem_eh_pasta &&
+                (texto_igual(filho, origem) ||
+                 texto_comeca_com(filho, prefixo)))
+                continue;
+            texto_copiar(arq_mover_fila[fim++], filho, ARQ_CAMINHO_MAXIMO);
+        }
+    }
+}
+
+static void arq_mover_garantir_visivel(void)
+{
+    if (arq.mover_selecionado < 0) return;
+    if (arq.dlgm_itens_visiveis < 1) return;
+    if (arq.mover_selecionado < arq.mover_rolagem)
+        arq.mover_rolagem = arq.mover_selecionado;
+    if (arq.mover_selecionado >= arq.mover_rolagem + arq.dlgm_itens_visiveis)
+        arq.mover_rolagem =
+            arq.mover_selecionado - arq.dlgm_itens_visiveis + 1;
+    arq.precisa_redesenhar = 1;
+}
+
+static void arq_abrir_dialogo_mover(void)
+{
+    if (!arq_pode_mover(arq.selecionado)) {
+        if (arq.selecionado >= 0 && arq.selecionado < arq.total_entradas) {
+            if (arq_eh_pasta_docs(arq.selecionado))
+                texto_copiar(arq.aviso,
+                             "A pasta docs do usuario nao pode ser movida.",
+                             sizeof(arq.aviso));
+            else if (arq_na_arvore_usuario())
+                texto_copiar(arq.aviso, "Este item e somente leitura.",
+                             sizeof(arq.aviso));
+            else
+                texto_copiar(arq.aviso,
+                             "Somente itens dentro de usuario podem ser movidos.",
+                             sizeof(arq.aviso));
+            arq.aviso_erro = 1;
+            arq.precisa_redesenhar = 1;
+        }
+        return;
+    }
+    arq.aviso[0] = 0;
+    arq.mover_origem = arq.selecionado;
+    arq.mover_rolagem = 0;
+    arq.mover_selecionado = -1;
+    arq.mover_hover = -1;
+    arq_mover_reunir();
+    if (arq.mover_total <= 0) {
+        texto_copiar(arq.aviso, "Crie uma pasta para mover.",
+                     sizeof(arq.aviso));
+        arq.aviso_erro = 1;
+        arq.precisa_redesenhar = 1;
+        return;
+    }
+    arq.mover_selecionado = 0;
+    arq.dialogo_mover = 1;
+    arq.dialogo_hover = 0;
+    arq.precisa_redesenhar = 1;
+}
+
+static void arq_mover_confirmado(void)
+{
+    char origem[ARQ_CAMINHO_MAXIMO];
+    int indice = arq.mover_origem;
+    int destino = arq.mover_selecionado;
+    int resultado;
+
+    arq.dialogo_mover = 0;
+    arq.dialogo_hover = 0;
+    arq.mover_hover = -1;
+    arq.precisa_redesenhar = 1;
+    if (indice < 0 || indice >= arq.total_entradas ||
+        destino < 0 || destino >= arq.mover_total)
+        return;
+    arq_juntar_caminho(arq.caminho, arq.entradas[indice].nome, origem,
+                       sizeof(origem));
+    resultado = (int)arq_syscall(SYS_MOVER_ARQUIVO, (u32)origem,
+                                 (u32)arq.mover_destinos[destino], 0);
+    if (resultado == 0) {
+        int iso = !texto_igual(arq.raiz, "/");
+        if (!iso)
+            arq_syscall(SYS_SINCRONIZAR, 0, 0, 0);
+        arq_listar();
+        texto_copiar(arq.aviso,
+                     iso ? "Movido na RAM (some ao reiniciar)."
+                         : "Item movido.",
+                     sizeof(arq.aviso));
+        arq.aviso_erro = 0;
+        arq.precisa_redesenhar = 1;
+        return;
+    }
+    if (resultado == -2)
+        texto_copiar(arq.aviso, "O item ja esta nessa pasta.",
+                     sizeof(arq.aviso));
+    else if (resultado == -3)
+        texto_copiar(arq.aviso, "Nome ja usado na pasta.",
+                     sizeof(arq.aviso));
+    else if (resultado == -4)
+        texto_copiar(arq.aviso, "Escolha uma pasta fora dela.",
+                     sizeof(arq.aviso));
+    else if (resultado == -5)
+        texto_copiar(arq.aviso, "Este item e somente leitura.",
+                     sizeof(arq.aviso));
+    else
+        texto_copiar(arq.aviso, "Nao foi possivel mover.",
+                     sizeof(arq.aviso));
+    arq.aviso_erro = 1;
+    arq.precisa_redesenhar = 1;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Renomear: troca o nome de um item dentro de usuario                        */
+/* ------------------------------------------------------------------------- */
+
+static int arq_caractere_nome_valido(int c)
+{
+    return c >= 32 && c < 127 && c != '/' && c != '\\';
+}
+
+static int arq_minuscula(int c)
+{
+    return (c >= 'A' && c <= 'Z') ? c + ('a' - 'A') : c;
+}
+
+/* 1 = texto termina com sufixo, sem diferenciar maiusculas/minusculas. */
+static int arq_termina_com_ci(const char *texto, const char *sufixo)
+{
+    int n = texto_comprimento(texto);
+    int m = texto_comprimento(sufixo);
+    if (m <= 0 || m > n) return 0;
+    for (int i = 0; i < m; i++) {
+        if (arq_minuscula(texto[n - m + i]) != arq_minuscula(sufixo[i]))
+            return 0;
+    }
+    return 1;
+}
+
+static void arq_renomear_digitar(int c)
+{
+    int ext = texto_comprimento(arq.renomear_extensao);
+    if (!arq_caractere_nome_valido(c)) return;
+    /* o nome atual vem preenchido: o primeiro caractere digitado substitui
+     * a parte editavel. A extensao do arquivo (ex. ".txt") fica fixa: ela
+     * define como o item abre, entao nunca some na renomeacao. */
+    if (!arq.renomear_tocado) {
+        arq.renomear_tocado = 1;
+        arq.renomear_tamanho = 0;
+        arq.renomear_nome[0] = 0;
+    }
+    if (arq.renomear_tamanho + ext >= ARQ_NOME_MAXIMO) return;
+    arq.renomear_nome[arq.renomear_tamanho++] = (char)c;
+    arq.renomear_nome[arq.renomear_tamanho] = 0;
+    arq.precisa_redesenhar = 1;
+}
+
+static void arq_renomear_apagar(void)
+{
+    if (!arq.renomear_tocado) {
+        arq.renomear_tocado = 1;
+        arq.renomear_tamanho = 0;
+        arq.renomear_nome[0] = 0;
+        arq.precisa_redesenhar = 1;
+        return;
+    }
+    if (arq.renomear_tamanho > 0) {
+        arq.renomear_tamanho--;
+        arq.renomear_nome[arq.renomear_tamanho] = 0;
+        arq.precisa_redesenhar = 1;
+    }
+}
+
+static void arq_abrir_dialogo_renomear(void)
+{
+    if (!arq_pode_renomear(arq.selecionado)) {
+        if (arq.selecionado >= 0 && arq.selecionado < arq.total_entradas) {
+            if (arq_eh_pasta_docs(arq.selecionado))
+                texto_copiar(arq.aviso,
+                             "A pasta docs do usuario nao pode ser renomeada.",
+                             sizeof(arq.aviso));
+            else if (arq_na_arvore_usuario())
+                texto_copiar(arq.aviso, "Este item e somente leitura.",
+                             sizeof(arq.aviso));
+            else
+                texto_copiar(arq.aviso,
+                             "Somente itens dentro de usuario podem ser renomeados.",
+                             sizeof(arq.aviso));
+            arq.aviso_erro = 1;
+            arq.precisa_redesenhar = 1;
+        }
+        return;
+    }
+    arq.aviso[0] = 0;
+    arq.renomear_origem = arq.selecionado;
+    texto_copiar(arq.renomear_nome, arq.entradas[arq.selecionado].nome,
+                 sizeof(arq.renomear_nome));
+    /* arquivo com extensao: separa a extensao, que fica fixa no dialogo */
+    arq.renomear_extensao[0] = 0;
+    if (arq.entradas[arq.selecionado].tipo != MAILOS_TIPO_DIRETORIO) {
+        int n = texto_comprimento(arq.renomear_nome);
+        int ponto = -1;
+        for (int i = n - 1; i > 0; i--) {
+            if (arq.renomear_nome[i] == '.') { ponto = i; break; }
+        }
+        if (ponto > 0 && ponto < n - 1) {
+            texto_copiar(arq.renomear_extensao, arq.renomear_nome + ponto,
+                         sizeof(arq.renomear_extensao));
+            arq.renomear_nome[ponto] = 0;
+        }
+    }
+    arq.renomear_tamanho = texto_comprimento(arq.renomear_nome);
+    arq.renomear_tocado = 0;
+    arq.dialogo_renomear = 1;
+    arq.dialogo_hover = 0;
+    arq.precisa_redesenhar = 1;
+}
+
+static void arq_renomear_confirmado(void)
+{
+    char origem[ARQ_CAMINHO_MAXIMO];
+    char nome[64];
+    int indice = arq.renomear_origem;
+    int resultado;
+
+    if (indice < 0 || indice >= arq.total_entradas) {
+        arq.dialogo_renomear = 0;
+        arq.dialogo_hover = 0;
+        arq.precisa_redesenhar = 1;
+        return;
+    }
+    texto_copiar(nome, arq.renomear_nome, sizeof(nome));
+    if (!nome[0]) {
+        texto_copiar(arq.aviso, "Digite um nome para o item.",
+                     sizeof(arq.aviso));
+        arq.aviso_erro = 1;
+        arq.precisa_redesenhar = 1;
+        return;
+    }
+    /* a extensao fixa do arquivo entra de volta no nome final (sem
+     * duplicar se o usuario ja digitou ela mesma) */
+    if (arq.renomear_extensao[0] &&
+        !arq_termina_com_ci(nome, arq.renomear_extensao)) {
+        if (texto_comprimento(nome) +
+                texto_comprimento(arq.renomear_extensao) + 1 >
+            (int)sizeof(nome)) {
+            texto_copiar(arq.aviso, "Nome muito longo.",
+                         sizeof(arq.aviso));
+            arq.aviso_erro = 1;
+            arq.precisa_redesenhar = 1;
+            return;
+        }
+        texto_concatenar(nome, arq.renomear_extensao, sizeof(nome));
+    }
+    arq_juntar_caminho(arq.caminho, arq.entradas[indice].nome, origem,
+                       sizeof(origem));
+    resultado = (int)arq_syscall(SYS_RENOMEAR_ARQUIVO, (u32)origem,
+                                 (u32)nome, 0);
+    if (resultado == 0) {
+        int iso = !texto_igual(arq.raiz, "/");
+        int i;
+        arq.dialogo_renomear = 0;
+        arq.dialogo_hover = 0;
+        if (!iso)
+            arq_syscall(SYS_SINCRONIZAR, 0, 0, 0);
+        arq_listar();
+        for (i = 0; i < arq.total_entradas; i++) {
+            if (texto_igual(arq.entradas[i].nome, nome)) {
+                arq.selecionado = i;
+                arq_garantir_visivel();
+                break;
+            }
+        }
+        texto_copiar(arq.aviso,
+                     iso ? "Renomeado na RAM (some ao reiniciar)."
+                         : "Item renomeado.",
+                     sizeof(arq.aviso));
+        arq.aviso_erro = 0;
+        arq.precisa_redesenhar = 1;
+        return;
+    }
+    if (resultado == -2)
+        texto_copiar(arq.aviso, "O nome nao mudou.", sizeof(arq.aviso));
+    else if (resultado == -3)
+        texto_copiar(arq.aviso, "Ja existe um item com esse nome.",
+                     sizeof(arq.aviso));
+    else if (resultado == -5)
+        texto_copiar(arq.aviso, "Este item e somente leitura.",
+                     sizeof(arq.aviso));
+    else
+        texto_copiar(arq.aviso, "Nao foi possivel renomear.",
+                     sizeof(arq.aviso));
+    arq.aviso_erro = 1;
+    arq.precisa_redesenhar = 1;
+}
+
 static void arq_clique(int x, int y, unsigned int ticks)
 {
     int tamanho;
     int y_botoes;
+
+    /* dialogo de renomear: botoes Cancelar/Renomear */
+    if (arq.dialogo_renomear) {
+        if (arq_dentro(x, y, arq.ren_cancelar_x, arq.ren_cancelar_y,
+                       arq.ren_cancelar_largura, arq.ren_cancelar_altura)) {
+            arq.dialogo_renomear = 0;
+            arq.dialogo_hover = 0;
+            arq.precisa_redesenhar = 1;
+        } else if (arq_dentro(x, y, arq.ren_confirmar_x,
+                              arq.ren_confirmar_y,
+                              arq.ren_confirmar_largura,
+                              arq.ren_confirmar_altura)) {
+            arq_renomear_confirmado();
+        }
+        return;
+    }
+
+    /* dialogo de escolha da pasta de destino (mover) */
+    if (arq.dialogo_mover) {
+        if (arq_dentro(x, y, arq.dlgm_cancelar_x, arq.dlgm_cancelar_y,
+                       arq.dlgm_cancelar_largura,
+                       arq.dlgm_cancelar_altura)) {
+            arq.dialogo_mover = 0;
+            arq.dialogo_hover = 0;
+            arq.mover_hover = -1;
+            arq.precisa_redesenhar = 1;
+        } else if (arq_dentro(x, y, arq.dlgm_mover_x, arq.dlgm_mover_y,
+                              arq.dlgm_mover_largura,
+                              arq.dlgm_mover_altura)) {
+            arq_mover_confirmado();
+        } else if (arq.dlgm_itens_visiveis > 0 &&
+                   y >= arq.dlgm_topo_lista &&
+                   y < arq.dlgm_topo_lista +
+                       arq.dlgm_itens_visiveis * arq.dlgm_linha_altura) {
+            int linha = (y - arq.dlgm_topo_lista) / arq.dlgm_linha_altura;
+            int indice = arq.mover_rolagem + linha;
+            if (indice >= 0 && indice < arq.mover_total) {
+                arq.mover_selecionado = indice;
+                arq.precisa_redesenhar = 1;
+            }
+        }
+        return;
+    }
 
     /* dialogo de confirmacao de exclusao */
     if (arq.dialogo_exclusao) {
@@ -206,8 +895,33 @@ static void arq_clique(int x, int y, unsigned int ticks)
         return;
     }
 
-    /* rodape: botao Excluir (quando o item selecionado permite) */
+    /* rodape: botoes Novo doc / Nova pasta / Mover / Renomear / Excluir */
     if (y >= arq.altura - arq.rodape_altura) {
+        if (arq.botao_novo_largura > 0 &&
+            arq_dentro(x, y, arq.botao_novo_x, arq.botao_novo_y,
+                       arq.botao_novo_largura, arq.botao_novo_altura)) {
+            arq_criar_documento();
+            return;
+        }
+        if (arq.botao_pasta_largura > 0 &&
+            arq_dentro(x, y, arq.botao_pasta_x, arq.botao_pasta_y,
+                       arq.botao_pasta_largura, arq.botao_pasta_altura)) {
+            arq_criar_pasta();
+            return;
+        }
+        if (arq.botao_mover_largura > 0 &&
+            arq_dentro(x, y, arq.botao_mover_x, arq.botao_mover_y,
+                       arq.botao_mover_largura, arq.botao_mover_altura)) {
+            arq_abrir_dialogo_mover();
+            return;
+        }
+        if (arq.botao_renomear_largura > 0 &&
+            arq_dentro(x, y, arq.botao_renomear_x, arq.botao_renomear_y,
+                       arq.botao_renomear_largura,
+                       arq.botao_renomear_altura)) {
+            arq_abrir_dialogo_renomear();
+            return;
+        }
         if (arq.botao_excluir_largura > 0 &&
             arq_dentro(x, y, arq.botao_excluir_x, arq.botao_excluir_y,
                        arq.botao_excluir_largura,
@@ -230,29 +944,32 @@ static void arq_clique(int x, int y, unsigned int ticks)
         return;
     }
 
-    /* lista: pasta entra, arquivo seleciona (ainda nao abre arquivos) */
+    /* lista: clique seleciona; duplo clique abre pasta/arquivo */
     if (y >= arq.topo_lista + arq.altura_lista || arq.itens_visiveis < 1) return;
     {
         int linha = (y - arq.topo_lista) / arq.linha_altura;
         int indice = arq.rolagem + linha;
         if (indice < 0 || indice >= arq.total_entradas) return;
-        if (arq.entradas[indice].tipo == MAILOS_TIPO_DIRETORIO) {
-            char novo[ARQ_CAMINHO_MAXIMO];
-            arq_juntar_caminho(arq.caminho, arq.entradas[indice].nome, novo,
-                               sizeof(novo));
-            arq_navegar(novo, 1);
-        } else {
-            /* duplo clique num arquivo abre o visualizador certo */
+        /* clique seleciona (para Mover/Renomear); duplo clique abre:
+         * pasta entra nela, arquivo abre no visualizador da extensao */
+        {
             int duplo = arq.ultimo_clique_indice == indice &&
                         ticks - arq.ultimo_clique_ticks <= 60u;
             arq.ultimo_clique_indice = indice;
             arq.ultimo_clique_ticks = ticks;
             arq.selecionado = indice;
             arq.aviso[0] = 0;
-            if (duplo && arq_nome_eh_imagem(arq.entradas[indice].nome))
-                arq_pedir_imagem(arq.entradas[indice].nome);
-            else if (duplo && arq_nome_eh_texto(arq.entradas[indice].nome))
-                arq_pedir_docs(arq.entradas[indice].nome);
+            if (duplo) {
+                if (arq.entradas[indice].tipo == MAILOS_TIPO_DIRETORIO) {
+                    char novo[ARQ_CAMINHO_MAXIMO];
+                    arq_juntar_caminho(arq.caminho,
+                                       arq.entradas[indice].nome, novo,
+                                       sizeof(novo));
+                    arq_navegar(novo, 1);
+                    return;
+                }
+                arq_abrir_arquivo(arq.entradas[indice].nome);
+            }
             arq.precisa_redesenhar = 1;
         }
     }
@@ -303,6 +1020,54 @@ static void arq_descartar_eventos(int janela)
 /* Retorno: 1 = sair do aplicativo. */
 static int arq_tecla(const grafico_evento_t *evento)
 {
+    /* dialogo de renomear: digita o novo nome; Enter confirma, Esc cancela */
+    if (arq.dialogo_renomear) {
+        if (evento->codigo == 0x1C) {                  /* Enter */
+            arq_renomear_confirmado();
+        } else if (evento->codigo == 0x01) {           /* Esc */
+            arq.dialogo_renomear = 0;
+            arq.dialogo_hover = 0;
+            arq.precisa_redesenhar = 1;
+        } else if (evento->codigo == 0x0E) {           /* Backspace */
+            arq_renomear_apagar();
+        } else if (!(evento->modificadores & EVENTO_MOD_CTRL) &&
+                   evento->caractere >= 32 && evento->caractere < 127) {
+            arq_renomear_digitar(evento->caractere);
+        }
+        return 0;
+    }
+    /* dialogo de destino do mover: setas escolhem, Enter confirma, Esc sai */
+    if (arq.dialogo_mover) {
+        if (evento->codigo == 0x1C) {                  /* Enter */
+            arq_mover_confirmado();
+        } else if (evento->codigo == 0x01) {           /* Esc */
+            arq.dialogo_mover = 0;
+            arq.dialogo_hover = 0;
+            arq.mover_hover = -1;
+            arq.precisa_redesenhar = 1;
+        } else if (evento->codigo == EVENTO_CODIGO_ACIMA ||
+                   evento->codigo == EVENTO_CODIGO_ABAIXO) {
+            int passo = evento->codigo == EVENTO_CODIGO_ACIMA ? -1 : 1;
+            if (arq.mover_total > 0) {
+                if (arq.mover_selecionado < 0)
+                    arq.mover_selecionado = 0;
+                else
+                    arq.mover_selecionado += passo;
+                if (arq.mover_selecionado < 0)
+                    arq.mover_selecionado = 0;
+                if (arq.mover_selecionado >= arq.mover_total)
+                    arq.mover_selecionado = arq.mover_total - 1;
+                arq_mover_garantir_visivel();
+            }
+        } else if (evento->codigo == EVENTO_CODIGO_HOME) {
+            arq.mover_selecionado = 0;
+            arq_mover_garantir_visivel();
+        } else if (evento->codigo == EVENTO_CODIGO_FIM) {
+            arq.mover_selecionado = arq.mover_total - 1;
+            arq_mover_garantir_visivel();
+        }
+        return 0;
+    }
     /* com o dialogo aberto, Enter confirma e Esc cancela (Esc nao sai) */
     if (arq.dialogo_exclusao) {
         if (evento->codigo == 0x1C) {                  /* Enter */
@@ -343,6 +1108,49 @@ static int arq_tecla(const grafico_evento_t *evento)
 static void arq_atualizar_hover(int x, int y)
 {
     int novo = -1;
+
+    if (arq.dialogo_renomear) {
+        int dialogo = 0;
+        if (arq_dentro(x, y, arq.ren_cancelar_x, arq.ren_cancelar_y,
+                       arq.ren_cancelar_largura, arq.ren_cancelar_altura))
+            dialogo = 1;
+        else if (arq_dentro(x, y, arq.ren_confirmar_x, arq.ren_confirmar_y,
+                            arq.ren_confirmar_largura,
+                            arq.ren_confirmar_altura))
+            dialogo = 2;
+        if (dialogo != arq.dialogo_hover) {
+            arq.dialogo_hover = dialogo;
+            arq.precisa_redesenhar = 1;
+        }
+        return;
+    }
+
+    if (arq.dialogo_mover) {
+        int botao = 0;
+        int linha = -1;
+        if (arq_dentro(x, y, arq.dlgm_cancelar_x, arq.dlgm_cancelar_y,
+                       arq.dlgm_cancelar_largura,
+                       arq.dlgm_cancelar_altura))
+            botao = 1;
+        else if (arq_dentro(x, y, arq.dlgm_mover_x, arq.dlgm_mover_y,
+                            arq.dlgm_mover_largura,
+                            arq.dlgm_mover_altura))
+            botao = 2;
+        else if (arq.dlgm_itens_visiveis > 0 &&
+                 y >= arq.dlgm_topo_lista &&
+                 y < arq.dlgm_topo_lista +
+                     arq.dlgm_itens_visiveis * arq.dlgm_linha_altura) {
+            int i = (y - arq.dlgm_topo_lista) / arq.dlgm_linha_altura;
+            int indice = arq.mover_rolagem + i;
+            if (indice >= 0 && indice < arq.mover_total) linha = indice;
+        }
+        if (linha != arq.mover_hover || botao != arq.dialogo_hover) {
+            arq.mover_hover = linha;
+            arq.dialogo_hover = botao;
+            arq.precisa_redesenhar = 1;
+        }
+        return;
+    }
 
     if (arq.dialogo_exclusao) {
         int dialogo = 0;
@@ -435,7 +1243,16 @@ int arquivos_iniciar(void)
     }
 
     arq_fonte_carregar();
-    arq_navegar(arq.raiz, 1);
+    /* abre direto na pasta do usuario; o historico ja guarda a raiz para o
+     * botao "voltar" mostrar os arquivos de sistema */
+    {
+        char inicial[ARQ_CAMINHO_MAXIMO];
+        arq_juntar_caminho(arq.raiz, "usuario", inicial, sizeof(inicial));
+        arq.historico_pos = 0;
+        texto_copiar(arq.historico[0], arq.raiz, ARQ_CAMINHO_MAXIMO);
+        arq.historico_total = 1;
+        arq_navegar(inicial, 1);
+    }
 
     instancias[id].usado = 1;
     instancias[id].janela = arq.janela;
@@ -476,14 +1293,27 @@ static void arq_passo(int id)
         } else if (evento->tipo == GRAF_EVENTO_BOTAO_CIMA) {
             arq.botao_pressionado = 0;
         } else if (evento->tipo == GRAF_EVENTO_RODA) {
-            /* roda do mouse: rola a lista (codigo = notches, + = para baixo) */
-            int maximo = arq.total_entradas - arq.itens_visiveis;
-            if (maximo < 0) maximo = 0;
-            if (arq.itens_visiveis > 0) {
-                arq.rolagem += evento->codigo * 3;
-                if (arq.rolagem < 0) arq.rolagem = 0;
-                if (arq.rolagem > maximo) arq.rolagem = maximo;
+            /* roda do mouse: na escolha do destino rola as pastas; na lista
+             * de arquivos rola os itens (codigo = notches, + = baixo).
+             * O dialogo de renomear nao rola nada. */
+            if (arq.dialogo_renomear) {
+                /* sem rolagem enquanto digita o novo nome */
+            } else if (arq.dialogo_mover) {
+                int maximo = arq.mover_total - arq.dlgm_itens_visiveis;
+                if (maximo < 0) maximo = 0;
+                arq.mover_rolagem += evento->codigo * 2;
+                if (arq.mover_rolagem < 0) arq.mover_rolagem = 0;
+                if (arq.mover_rolagem > maximo) arq.mover_rolagem = maximo;
                 arq.precisa_redesenhar = 1;
+            } else {
+                int maximo = arq.total_entradas - arq.itens_visiveis;
+                if (maximo < 0) maximo = 0;
+                if (arq.itens_visiveis > 0) {
+                    arq.rolagem += evento->codigo * 3;
+                    if (arq.rolagem < 0) arq.rolagem = 0;
+                    if (arq.rolagem > maximo) arq.rolagem = maximo;
+                    arq.precisa_redesenhar = 1;
+                }
             }
         } else if (evento->tipo == GRAF_EVENTO_TECLA) {
             sair = arq_tecla(evento);

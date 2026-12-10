@@ -1,10 +1,13 @@
-/* Mailos Beta v0.1 - Docs: visualizador de texto (.txt)
+/* Mailos Beta v0.1 - Docs: leitor/editor de texto (.txt)
  *
- * Aplicativo grafico de janela que mostra um arquivo de texto puro. Somente
- * leitura: abre o arquivo pedido, carrega no heap do usuario e desenha linha
- * a linha, com rolagem pelo teclado (setas, Home/End, Page Up/Down) e pela
- * roda do mouse. A janela e "fantasma": nao conta no limite das janelas
- * normais, igual ao visualizador de imagens.
+ * Aplicativo grafico de janela que mostra um arquivo de texto puro. Abre o
+ * arquivo pedido, carrega no heap do usuario e desenha linha a linha, com
+ * rolagem pelo teclado (setas, Home/End, Page Up/Down) e pela roda do mouse.
+ * Documentos dentro de /usuario no disco tambem podem ser editados; na ISO,
+ * /iso/usuario fica na RAM e some ao reiniciar. O botao Salvar
+ * (ou Ctrl+S) grava o texto no mesmo arquivo e fecha a janela. A janela
+ * e "fantasma": nao conta no limite das janelas normais, igual ao
+ * visualizador de imagens.
  *
  * Fontes em aplicativos/docs/:
  *   docs.sapp     entrada, instancias e laco cooperativo de eventos
@@ -47,7 +50,11 @@ typedef struct {
     char nome[64];
     char *dados;                         /* texto do arquivo no heap do usuario */
     u32 dados_tamanho;
+    u32 dados_capacidade;                /* bytes alocados em dados (com o '\0') */
     int texto_ok;
+    int editavel;                        /* 1 = documento dentro de /usuario */
+    int modificado;                      /* 1 = alteracoes ainda nao salvas */
+    int ir_para_fim;                     /* rolagem acompanha o fim apos editar */
     int total_linhas;
     int linhas_visiveis;
     int rolagem;                         /* primeira linha visivel */
@@ -56,6 +63,7 @@ typedef struct {
     /* metricas do layout, recalculadas a cada desenho */
     int rodape_altura;
     int margem;
+    int botao_salvar_x, botao_salvar_y, botao_salvar_largura, botao_salvar_altura;
 } docs_estado_t;
 
 extern docs_estado_t docs;

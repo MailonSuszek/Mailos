@@ -431,6 +431,107 @@ int ultra_remover(u32 pai, const char *nome)
     return 0;
 }
 
+int ultra_mover(u32 pai_origem, const char *nome, u32 pai_destino)
+{
+    inode_ultra_t dir_origem, dir_destino, inode;
+    if (!montado || !nome || !*nome) return 0;
+    if (!ultra_ler_inode(pai_origem, &dir_origem)) return 0;
+    if (!ultra_ler_inode(pai_destino, &dir_destino)) return 0;
+    if (dir_origem.tipo != ULTRA_DIRETORIO ||
+        dir_destino.tipo != ULTRA_DIRETORIO)
+        return 0;
+    if (pai_origem == pai_destino) return -2;
+
+    u32 total_entradas = dir_origem.tamanho / ULTRA_TAMANHO_ENTRADA;
+    for (u32 i = 0; i < total_entradas; i++) {
+        entrada_ultra_t entrada;
+        int r = ultra_listar(pai_origem, i, &entrada);
+        if (r <= 0) break;
+        if (r == 2 || strcmp(entrada.nome, nome) != 0) continue;
+        if (!ultra_ler_inode(entrada.inode, &inode)) return 0;
+
+        /* um diretorio nao pode ser movido para dentro dele mesmo */
+        if (inode.tipo == ULTRA_DIRETORIO) {
+            u32 atual = pai_destino;
+            u32 passos = 0;
+            while (atual && atual != ULTRA_INODE_RAIZ && passos < 4096) {
+                if (atual == entrada.inode) return -3;
+                inode_ultra_t pai;
+                if (!ultra_ler_inode(atual, &pai)) break;
+                atual = pai.pai;
+                passos++;
+            }
+            if (atual == entrada.inode) return -3;
+        }
+        if (ultra_encontrar(pai_destino, nome, NULL)) return -4;
+
+        /* adiciona no destino antes de remover da origem: se algo falhar,
+         * o item continua acessivel na origem */
+        if (!adicionar_entrada(pai_destino, nome, entrada.inode, inode.tipo))
+            return 0;
+
+        u32 deslocamento = i * ULTRA_TAMANHO_ENTRADA;
+        u8 buffer[TAMANHO_SETOR];
+        u32 bloco = dir_origem.inicio + deslocamento / TAMANHO_SETOR;
+        if (!ler_bloco(bloco, buffer)) return 0;
+        memset(buffer + deslocamento % TAMANHO_SETOR, 0,
+               ULTRA_TAMANHO_ENTRADA);
+        if (!gravar_bloco(bloco, buffer)) return 0;
+
+        inode.pai = pai_destino;
+        inode.modificado = timer_segundos();
+        if (!ultra_gravar_inode(entrada.inode, &inode)) return 0;
+        ultra_sincronizar();
+        return 1;
+    }
+    return 0;
+}
+
+/* Troca o nome de um item dentro do proprio diretorio.
+ * 1 ok, 0 invalido/nao encontrado, -2 o nome nao mudou, -3 nome ocupado. */
+int ultra_renomear(u32 pai, const char *nome, const char *novo_nome)
+{
+    inode_ultra_t dir, inode;
+    if (!montado || !nome || !*nome || !novo_nome || !*novo_nome) return 0;
+    if (strlen(novo_nome) > ULTRA_MAX_NOME) return 0;
+    if (strchr(novo_nome, '/') || strcmp(novo_nome, ".") == 0 ||
+        strcmp(novo_nome, "..") == 0)
+        return 0;
+    if (!ultra_ler_inode(pai, &dir)) return 0;
+    if (dir.tipo != ULTRA_DIRETORIO) return 0;
+    if (strcmp(nome, novo_nome) == 0) return -2;
+    if (ultra_encontrar(pai, novo_nome, NULL)) return -3;
+
+    u32 total_entradas = dir.tamanho / ULTRA_TAMANHO_ENTRADA;
+    for (u32 i = 0; i < total_entradas; i++) {
+        entrada_ultra_t entrada;
+        int r = ultra_listar(pai, i, &entrada);
+        if (r <= 0) break;
+        if (r == 2 || strcmp(entrada.nome, nome) != 0) continue;
+        if (!ultra_ler_inode(entrada.inode, &inode)) return 0;
+
+        /* renomeia a entrada do diretorio e o nome guardado no inode */
+        memset(entrada.nome, 0, sizeof(entrada.nome));
+        strncpy(entrada.nome, novo_nome, sizeof(entrada.nome) - 1);
+
+        u32 deslocamento = i * ULTRA_TAMANHO_ENTRADA;
+        u8 buffer[TAMANHO_SETOR];
+        u32 bloco = dir.inicio + deslocamento / TAMANHO_SETOR;
+        if (!ler_bloco(bloco, buffer)) return 0;
+        memcpy(buffer + deslocamento % TAMANHO_SETOR, &entrada,
+               ULTRA_TAMANHO_ENTRADA);
+        if (!gravar_bloco(bloco, buffer)) return 0;
+
+        memset(inode.nome, 0, sizeof(inode.nome));
+        strncpy(inode.nome, novo_nome, sizeof(inode.nome) - 1);
+        inode.modificado = timer_segundos();
+        if (!ultra_gravar_inode(entrada.inode, &inode)) return 0;
+        ultra_sincronizar();
+        return 1;
+    }
+    return 0;
+}
+
 void ultra_sincronizar(void)
 {
     if (!montado) return;

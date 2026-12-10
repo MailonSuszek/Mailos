@@ -178,14 +178,30 @@ Layout (cada arquivo separado, sem imagem de disquete dentro):
   usr/libeventos.evt       biblioteca de eventos compilada (teclado e mouse)
   sapp/arquivos.sapp       Gerenciador de Arquivos (app de sistema, executavel)
   sapp/ultra.sapp          Ultra (gerenciador de discos: listar/formatar/instalar)
-  sapp/configuracoes.sapp  Configuracoes (atualizar, rede e sobre em janela)
+  sapp/configuracoes.sapp  Configuracoes (atualizar, rede, sistema e sobre em janela)
   sapp/imagem.sapp         Imagem (visualizador de imagens MIMG, somente leitura)
-  sapp/docs.sapp           Docs (visualizador de texto .txt, somente leitura)
+  sapp/docs.sapp           Docs (leitor/editor de texto .txt; salva na pasta do usuario)
   usr/imagem.img           cabecalho do decodificador de imagens MIMG
   usr/libimagem.img        decodificador de imagens MIMG compilado
   imagem/logo.img          logo do boot (exibida 3 s antes do shell)
+  usuario/                 pasta do usuario (o Gerenciador de Arquivos abre nela)
+  usuario/docs/            pasta de documentos do usuario
   atualização/             pasta vazia: destino dos pacotes baixados do GitHub
   docs/LEIAME.TXT          este arquivo
+No Gerenciador de Arquivos, abra usuario/docs e use "Novo doc" para criar
+um texto; o Docs abre para editar; "Salvar" (ou Ctrl+S) grava no mesmo
+arquivo e fecha a janela. Dentro de usuario, "Nova pasta" cria pastas,
+"Mover" leva o item selecionado para outra pasta escolhida e "Renomear"
+troca o nome de um arquivo ou pasta (a extensao do arquivo e mantida),
+sempre dentro de usuario; a raiz principal e somente leitura e nao recebe
+arquivos. Dentro de usuario, "Excluir" (tecla Del ou botao) apaga os
+arquivos e pastas criados pelo usuario; a pasta docs do usuario e
+protegida: nao pode ser movida, renomeada nem excluida (o conteudo dela
+pode). No disco documentos e
+pastas do usuario ficam gravados; pela ISO ficam na RAM e somem ao
+reiniciar (o CD e somente leitura; nada e gravado no disco).
+No shell, os comandos "desligar" e "reiniciar" desligam ou reiniciam o
+computador.
 Atualizacoes: a pasta atualização/ vai vazia para o disco; no sistema
 instalado, o comando "atualizar" baixa os pacotes dos Releases do GitHub
 para essa pasta e instala o escolhido.
@@ -293,7 +309,7 @@ for fonte in aplicativos/imagem/*.sapp; do
         -x c -c "$fonte" -o "build/userspace/img_${nome}.o"
 done
 
-echo "      gcc aplicativos/docs/*.sapp (Docs - visualizador de texto)"
+echo "      gcc aplicativos/docs/*.sapp (Docs - leitor/editor de texto)"
 for fonte in aplicativos/docs/*.sapp; do
     nome="$(basename "$fonte" .sapp)"
     gcc -m32 -std=gnu11 -O2 -ffreestanding -fno-pie -fno-pic -fno-stack-protector \
@@ -391,7 +407,7 @@ ld -m elf_i386 -T src/userspace/shell.ld -o build/userspace/shell.elf \
     build/userspace/ult_discos.o \
     build/userspace/cfg_configuracoes.o build/userspace/cfg_interface.o \
     build/userspace/cfg_atualizar.o build/userspace/cfg_rede.o \
-    build/userspace/cfg_sobre.o \
+    build/userspace/cfg_sistema.o build/userspace/cfg_sobre.o \
     build/userspace/img_imagem.o build/userspace/img_interface.o \
     build/userspace/doc_docs.o build/userspace/doc_interface.o \
     build/libimagem.img build/libeventos.evt build/libfer.fer \
@@ -446,6 +462,10 @@ cp build/docs.sapp build/iso/sapp/docs.sapp
 # na ISO: apenas a pasta atualização/ vazia, para passar ao disco - e ali que
 # o comando "atualizar" baixa do GitHub e instala os pacotes .auto
 mkdir -p build/iso/atualização
+# pasta do usuario: o Gerenciador de Arquivos abre direto nela; "voltar"
+# mostra a raiz do meio de boot (arquivos de sistema). Dentro dela vai a
+# pasta docs/ do usuario.
+mkdir -p build/iso/usuario/docs
 cp build/leiame.txt build/iso/docs/LEIAME.TXT
 genisoimage -quiet -R -J -V "MAILOS_BETA_${CONSTRUCAO_PACOTE}" \
     -b inicio/iso/inimin.iso -no-emul-boot -boot-load-size 1 \
@@ -521,12 +541,14 @@ QEMU=(
     -monitor none
     -vga std
     -rtc base=localtime
-    -no-reboot
 )
+# Sem -no-reboot no modo interativo: o comando "reiniciar" reinicia mesmo o
+# convidado. No modo de teste (sem tela) o QEMU encerra quando o sistema
+# reinicia, para uma execucao automatizada nao ficar presa.
 
 echo "Iniciando QEMU..."
 if [ "$MODO_TESTE" -eq 1 ]; then
-    exec "${QEMU[@]}" -display none
+    exec "${QEMU[@]}" -no-reboot -display none
 else
     exec "${QEMU[@]}"
 fi

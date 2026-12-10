@@ -2,7 +2,9 @@
  *
  * Fonte e texto da area interna da janela, metricas do layout e desenho: o
  * texto do arquivo e desenhado linha a linha a partir da linha de rolagem,
- * com o rodape mostrando o nome do arquivo e a posicao. Somente leitura.
+ * com o rodape mostrando o nome do arquivo e a posicao. Nos documentos da
+ * arvore do usuario (/usuario no disco e /iso/usuario na RAM) o rodape tambem
+ * mostra o botao Salvar e o cursor.
  */
 #include "docs.h"
 #include "janela.jan"
@@ -16,6 +18,11 @@
 #define COR_TEXTO_FRACO  FER_RGB(122, 136, 158)
 #define COR_ERRO         FER_RGB(190, 55, 55)
 #define COR_AVISO        FER_RGB(90, 100, 125)
+#define COR_OK           FER_RGB(40, 140, 70)
+#define COR_CURSOR       FER_RGB(40, 90, 210)
+#define COR_BOTAO        FER_RGB(255, 255, 255)
+#define COR_BOTAO_BORDA  FER_RGB(198, 208, 222)
+#define COR_BOTAO_TEXTO  FER_RGB(45, 95, 170)
 
 static unsigned char docs_fonte_arquivo[DOCS_FONTE_TAMANHO];
 docs_fonte_t docs_fonte;
@@ -117,6 +124,118 @@ int docs_texto_largura(const char *texto)
     return docs_texto_caracteres(texto) * docs_texto_avanco();
 }
 
+/* Colunas de texto que cabem na largura atual (sem contar as margens). */
+static int docs_colunas(void)
+{
+    int avanco = docs_texto_avanco();
+    int colunas = (docs.largura - 2 * docs.margem) / avanco;
+    if (colunas < 1) colunas = 1;
+    return colunas;
+}
+
+/* Calcula a linha visual que comeca em 'inicio'. Retorna o inicio da proxima
+ * linha e grava em 'fim_desenho' onde o desenho da linha atual termina.
+ * Quebra no ultimo espaco quando a palavra seguinte cabe inteira na linha
+ * de baixo; palavras maiores que a janela sao cortadas no limite da largura
+ * (quebra por caractere). Assim nada some para fora da janela. */
+static u32 docs_linha_visual(u32 inicio, u32 *fim_desenho)
+{
+    int colunas = docs_colunas();
+    u32 tam = docs.dados_tamanho;
+    u32 i = inicio;
+    u32 quebra = 0;              /* inicio da linha apos o ultimo espaco */
+    int col = 0;
+    int apos_espaco = 1;
+
+    while (i < tam) {
+        unsigned char c = (unsigned char)docs.dados[i];
+        if (c == '\n') {
+            *fim_desenho = i;
+            return i + 1;
+        }
+        if (c == '\r') { i++; continue; }
+        if (c == '\t') {
+            int alvo = col + 4;
+            if (alvo > colunas) {
+                if (quebra > inicio) {
+                    *fim_desenho = quebra - 1;
+                    return quebra;
+                }
+                /* tab na virada nao tem o que desenhar: descarta */
+                *fim_desenho = i;
+                return i + 1;
+            }
+            col = alvo;
+            i++;
+            apos_espaco = 1;
+            continue;
+        }
+        if (c == ' ') {
+            col++;
+            i++;
+            quebra = i;
+            apos_espaco = 1;
+            if (col >= colunas) {
+                *fim_desenho = i - 1;   /* nao desenha o espaco da virada */
+                return i;
+            }
+            continue;
+        }
+        if (apos_espaco && col > 0) {
+            /* tamanho da palavra seguinte, em caracteres */
+            u32 j = i;
+            int palavra = 0;
+            while (j < tam) {
+                unsigned char cj = (unsigned char)docs.dados[j];
+                if (cj == ' ' || cj == '\n' || cj == '\r' || cj == '\t')
+                    break;
+                const char *pj = docs.dados + j;
+                docs_utf8_cp(&pj);
+                j = (u32)(pj - docs.dados);
+                palavra++;
+            }
+            if (quebra > inicio && palavra <= colunas &&
+                col + palavra > colunas) {
+                *fim_desenho = quebra - 1;   /* quebra antes da palavra */
+                return quebra;
+            }
+        }
+        if (col >= colunas) {
+            *fim_desenho = i;
+            return i;
+        }
+        {
+            const char *p = docs.dados + i;
+            docs_utf8_cp(&p);
+            i = (u32)(p - docs.dados);
+        }
+        col++;
+        apos_espaco = 0;
+    }
+    *fim_desenho = i;
+    return i;
+}
+
+/* Conta as linhas visuais do texto na largura atual da janela. */
+static int docs_contar_linhas_visuais(void)
+{
+    int total = 0;
+    u32 i = 0;
+    u32 tam = docs.dados_tamanho;
+
+    if (!docs.texto_ok || !docs.dados || tam == 0) return 0;
+    while (i < tam) {
+        u32 fim;
+        u32 proximo = docs_linha_visual(i, &fim);
+        total++;
+        if (proximo <= i) proximo = i + 1;
+        i = proximo;
+    }
+    /* texto terminando em '\n' mantem a linha vazia final, como antes */
+    if (docs.dados[tam - 1] == '\n') total++;
+    return total;
+}
+
 /* Desenha os pixels acesos de um glifo no buffer (fundo preservado). */
 static void docs_glifo(fer_buffer_t *b, int x, int y, u32 c, u32 cor)
 {
@@ -207,10 +326,16 @@ void docs_metricas(void)
         docs.linhas_visiveis = linha_altura > 0 ? area / linha_altura : 0;
         if (docs.linhas_visiveis < 1) docs.linhas_visiveis = 1;
     }
+    docs.total_linhas = docs_contar_linhas_visuais();
     {
         int maximo = docs.total_linhas - docs.linhas_visiveis;
         if (maximo < 0) maximo = 0;
-        if (docs.rolagem > maximo) docs.rolagem = maximo;
+        if (docs.ir_para_fim) {
+            docs.rolagem = maximo;
+            docs.ir_para_fim = 0;
+        } else if (docs.rolagem > maximo) {
+            docs.rolagem = maximo;
+        }
     }
 }
 
@@ -219,10 +344,13 @@ static void docs_desenhar_texto(fer_buffer_t *b)
 {
     int linha_altura = docs_texto_altura() + 2;
     int avanco = docs_texto_avanco();
-    int limite;
     int y;
     int desenhadas = 0;
     int linha = 0;
+    int fim_alcancado = 0;
+    int ultimo_x = docs.margem;
+    int ultimo_y = docs.margem;
+    int ultimo_nova = 0;
     u32 i = 0;
     u32 tam;
 
@@ -235,41 +363,72 @@ static void docs_desenhar_texto(fer_buffer_t *b)
     }
 
     tam = docs.dados_tamanho;
-    limite = docs.largura - docs.margem;
     y = docs.margem;
 
-    /* pula as linhas acima da rolagem */
+    /* pula as linhas visuais acima da rolagem */
     while (i < tam && linha < docs.rolagem) {
-        if (docs.dados[i] == '\n') linha++;
-        i++;
+        u32 fim;
+        u32 proximo = docs_linha_visual(i, &fim);
+        if (proximo <= i) proximo = i + 1;
+        i = proximo;
+        linha++;
     }
 
     while (i < tam && desenhadas < docs.linhas_visiveis) {
+        u32 fim;
+        u32 proximo = docs_linha_visual(i, &fim);
+        u32 k = i;
         int x = docs.margem;
-        while (i < tam && docs.dados[i] != '\n') {
-            const char *p = docs.dados + i;
+
+        while (k < fim) {
+            const char *p = docs.dados + k;
             u32 cp = docs_utf8_cp(&p);
-            i = (u32)(p - docs.dados);
+            k = (u32)(p - docs.dados);
             if (cp == '\r') continue;
             if (cp == '\t') {
-                for (int t = 0; t < 4; t++) {
-                    if (x + avanco > limite) break;
-                    x += avanco;
-                }
+                x += 4 * avanco;
                 continue;
-            }
-            if (x + avanco > limite) {
-                /* linha longa: corta o resto (sem quebrar) */
-                while (i < tam && docs.dados[i] != '\n') i++;
-                break;
             }
             docs_glifo(b, x, y, docs_glifo_cp(cp), COR_TEXTO);
             x += avanco;
         }
-        if (i < tam && docs.dados[i] == '\n') i++;
+        if (proximo >= tam) {
+            fim_alcancado = 1;
+            ultimo_x = x;
+            ultimo_y = y;
+            ultimo_nova = (fim < tam && docs.dados[fim] == '\n');
+        }
+        if (proximo <= i) proximo = i + 1;
+        i = proximo;
         y += linha_altura;
         desenhadas++;
     }
+
+    /* cursor de edicao no fim do texto (somente documentos do usuario) */
+    if (docs.editavel) {
+        if (tam == 0) {
+            if (docs.rolagem == 0)
+                fer_retangulo(b, docs.margem, docs.margem, 1,
+                              docs_texto_altura(), COR_CURSOR);
+        } else if (fim_alcancado) {
+            int cx = ultimo_nova ? docs.margem : ultimo_x;
+            int cy = ultimo_nova ? ultimo_y + linha_altura : ultimo_y;
+            if (cy + docs_texto_altura() <= docs.altura - docs.rodape_altura)
+                fer_retangulo(b, cx, cy, 1, docs_texto_altura(), COR_CURSOR);
+        }
+    }
+}
+
+/* Botao de texto do rodape (usado pelo "Salvar" dos documentos do usuario). */
+static void docs_botao_texto(fer_buffer_t *b, int x, int y, int largura,
+                             int altura, const char *texto)
+{
+    int largura_texto = docs_texto_largura(texto);
+    fer_retangulo(b, x, y, largura, altura, COR_BOTAO_BORDA);
+    fer_retangulo(b, x + 1, y + 1, largura - 2, altura - 2, COR_BOTAO);
+    docs_texto(b, x + (largura - largura_texto) / 2,
+                  y + (altura - docs_texto_altura()) / 2,
+                  texto, COR_BOTAO_TEXTO);
 }
 
 static void docs_desenhar_rodape(fer_buffer_t *b)
@@ -280,6 +439,8 @@ static void docs_desenhar_rodape(fer_buffer_t *b)
     char posicao[32];
     char numero[16];
 
+    docs.botao_salvar_largura = 0;
+    docs.botao_salvar_altura = 0;
     if (docs.rodape_altura <= 0) return;
     y = docs.altura - docs.rodape_altura;
     y_texto = y + (docs.rodape_altura - docs_texto_altura()) / 2;
@@ -288,6 +449,26 @@ static void docs_desenhar_rodape(fer_buffer_t *b)
 
     fer_retangulo(b, 0, y, docs.largura, docs.rodape_altura, COR_BARRA);
     fer_retangulo(b, 0, y, docs.largura, 1, COR_BARRA_BORDA);
+
+    /* Botao Salvar: so para documentos editaveis da arvore do usuario
+     * (/usuario no disco e /iso/usuario na RAM). Ao salvar, o Docs grava e
+     * fecha a janela. O retangulo fica no estado para o clique usar o mesmo
+     * desenho. */
+    if (docs.editavel && docs.rodape_altura >= docs_texto_altura() + 4) {
+        int largura = docs_texto_largura("Salvar") + 12;
+        int altura = docs_texto_altura() + 2;
+        int bx = docs.largura - largura - 8;
+        int by = y + (docs.rodape_altura - altura) / 2;
+        if (by < y) by = y;
+        if (bx > 40) {
+            docs_botao_texto(b, bx, by, largura, altura, "Salvar");
+            docs.botao_salvar_x = bx;
+            docs.botao_salvar_y = by;
+            docs.botao_salvar_largura = largura;
+            docs.botao_salvar_altura = altura;
+            direita = bx - 12;
+        }
+    }
 
     if (docs.texto_ok && docs.total_linhas > 0) {
         numero_para_texto(docs.rolagem + 1, numero, sizeof(numero));
@@ -301,12 +482,21 @@ static void docs_desenhar_rodape(fer_buffer_t *b)
             direita -= docs_texto_largura(posicao) + 12;
         }
     }
-    if (docs.mensagem[0] && !docs.texto_ok)
-        docs_texto_limite(b, 10, y_texto, docs.mensagem, COR_ERRO,
+    if (docs.mensagem[0]) {
+        docs_texto_limite(b, 10, y_texto, docs.mensagem,
+                            docs.mensagem_erro ? COR_ERRO : COR_OK,
                             direita - 10);
-    else
-        docs_texto_limite(b, 10, y_texto, docs.nome, COR_TEXTO,
+    } else {
+        char exibicao[80];
+        if (docs.modificado) {
+            texto_copiar(exibicao, "* ", sizeof(exibicao));
+            texto_concatenar(exibicao, docs.nome, sizeof(exibicao));
+        } else {
+            texto_copiar(exibicao, docs.nome, sizeof(exibicao));
+        }
+        docs_texto_limite(b, 10, y_texto, exibicao, COR_TEXTO,
                             direita - 10);
+    }
 }
 
 /* Desenha tudo na area interna e pede a recomposicao ao servidor grafico.
