@@ -12,6 +12,7 @@
 static u32 bitmap[PALAVRAS];
 static u32 paginas_livres_total;
 static u32 paginas_usadas_total;
+static u32 paginas_fisicas_total;
 static u32 dica_alocacao;
 
 static inline int testar_bit(u32 pagina)
@@ -55,6 +56,7 @@ void pmm_iniciar(void)
 {
     paginas_livres_total = 0;
     paginas_usadas_total = 0;
+    paginas_fisicas_total = 0;
     dica_alocacao = 0;
     memset(bitmap, 0xFF, sizeof(bitmap)); /* tudo ocupado por padrao */
 
@@ -76,6 +78,9 @@ void pmm_iniciar(void)
         }
     }
 
+    /* total de paginas realmente utilizaveis (RAM reportada pelo BIOS) */
+    paginas_fisicas_total = paginas_livres_total;
+
     /* memoria baixa, nucleo, pilha, BIOS, VGA e framebuffer sao reservados */
     pmm_reservar_faixa(0, 0x100000);
     extern u8 __bss_end[];
@@ -89,7 +94,7 @@ void pmm_iniciar(void)
         pmm_reservar_faixa(v->framebuffer, tam);
     }
 
-    paginas_usadas_total = PMM_PAGINAS - paginas_livres_total;
+    paginas_usadas_total = paginas_fisicas_total - paginas_livres_total;
 }
 
 
@@ -127,7 +132,8 @@ u32 pmm_bytes_livres(void) { return paginas_livres_total * TAMANHO_PAGINA; }
 
 void pmm_estatisticas(u32 *total, u32 *livres, u32 *usadas)
 {
-    if (total) *total = paginas_livres_total + paginas_usadas_total;
-    if (livres) *livres = paginas_livres_total;
-    if (usadas) *usadas = paginas_usadas_total;
+    /* valores em bytes, somente da RAM realmente utilizavel */
+    if (total) *total = paginas_fisicas_total * TAMANHO_PAGINA;
+    if (livres) *livres = paginas_livres_total * TAMANHO_PAGINA;
+    if (usadas) *usadas = paginas_usadas_total * TAMANHO_PAGINA;
 }

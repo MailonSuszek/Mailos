@@ -2,6 +2,7 @@
 #include "timer.h"
 #include "io.h"
 #include "scheduler.h"
+#include "usuario.h"
 #include "rede.h"
 
 static volatile u32 ticks;
@@ -24,6 +25,7 @@ void timer_interrupcao(void)
     ticks++;
     if ((ticks % TIMER_FREQUENCIA) == 0) segundos++;
     scheduler_tick();
+    usuario_tick();
     /* O driver e1000 e por polling: sem o daemon de rede (o escalonador
      * nao esta ativo nesta construcao), os pacotes sao processados aqui,
      * no contexto da IRQ do timer, a cada 2 ticks (20 ms em 100 Hz).

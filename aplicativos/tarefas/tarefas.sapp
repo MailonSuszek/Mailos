@@ -1,0 +1,291 @@
+/* Mailos Beta v0.1 - Tarefas: entrada, amostragem e laco de eventos
+ *
+ * Le a lista de tarefas do nucleo (SYS_LISTAR_TAREFAS) e as estatisticas de
+ * memoria fisica (SYS_MEMORIA_INFO) uma vez por segundo, calcula o uso de
+ * CPU de cada tarefa pela variacao dos ticks desde a amostra anterior e
+ * entrega o estado para a interface desenhar. Atende o botao Atualizar, o
+ * redimensionamento e a roda do mouse (rolagem da lista).
+ *
+ * Modo cooperativo igual aos outros apps: cada instancia tem seu proprio
+ * estado; a cada passo o estado da instancia e carregado no global "tar",
+ * processado e guardado de volta.
+ */
+#include "tarefas.h"
+#include "grafico_protocolo.h"
+#include "janela.jan"
+#include "texto.str"
+#include "versao_util.h"
+
+tar_estado_t tar;
+
+static int tar_dentro(int x, int y, int bx, int by, int bl, int ba)
+{
+    return x >= bx && x < bx + bl && y >= by && y < by + ba;
+}
+
+/* Le a amostra atual do nucleo e calcula a CPU em relacao a amostra
+ * anterior da mesma instancia. */
+void tar_amostrar(void)
+{
+    int total;
+    unsigned int agora;
+    u32 intervalo = 0;
+    int i, j;
+
+    total = (int)tar_syscall(SYS_LISTAR_TAREFAS, (u32)tar.tarefas,
+                             MAILOS_TAREFAS_MAXIMO, 0);
+    agora = (unsigned int)tar_syscall(SYS_OBTER_TEMPO, 0, 0, 0);
+
+    if (total < 0) {
+        total = 0;
+        texto_copiar(tar.mensagem, "Falha ao ler as tarefas do sistema.",
+                     sizeof(tar.mensagem));
+        tar.mensagem_erro = 1;
+    } else {
+        tar.mensagem[0] = 0;
+        tar.mensagem_erro = 0;
+    }
+    if (total > MAILOS_TAREFAS_MAXIMO) total = MAILOS_TAREFAS_MAXIMO;
+    tar.total_tarefas = total;
+
+    /* CPU da tarefa = ticks gastos no intervalo / ticks do intervalo. */
+    if (tar.amostra_ok && agora > tar.anterior_segundo)
+        intervalo = (agora - tar.anterior_segundo) * TAR_TICKS_POR_SEGUNDO;
+    for (i = 0; i < total; i++) {
+        tar.cpu_pct[i] = 0;
+        if (!intervalo) continue;
+        for (j = 0; j < tar.anterior_total; j++) {
+            if (tar.anterior[j].pid != tar.tarefas[i].pid) continue;
+            {
+                u32 delta = tar.tarefas[i].ticks - tar.anterior[j].ticks;
+                u32 pct = delta * 100u / intervalo;
+                if (pct > 100u) pct = 100u;
+                tar.cpu_pct[i] = pct;
+            }
+            break;
+        }
+    }
+
+    mem_copiar(tar.anterior, tar.tarefas,
+               (texto_tamanho_t)(total * sizeof(info_tarefa_t)));
+    tar.anterior_total = total;
+    tar.anterior_segundo = agora;
+    tar.amostra_ok = 1;
+
+    {
+        info_memoria_sistema_t memoria;
+        mem_definir(&memoria, 0, sizeof(memoria));
+        if (tar_syscall(SYS_MEMORIA_INFO, (u32)&memoria, 0, 0) == 0) {
+            tar.memoria = memoria;
+            tar.memoria_ok = 1;
+        } else {
+            tar.memoria_ok = 0;
+        }
+    }
+
+    tar.segundo = agora;
+    tar.segundos_ligado = agora;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Eventos                                                                   */
+/* ------------------------------------------------------------------------- */
+static void tar_clique(int x, int y)
+{
+    if (tar_dentro(x, y, tar.botao_x, tar.botao_y, tar.botao_largura,
+                   tar.botao_altura)) {
+        tar_amostrar();
+        tar.precisa_redesenhar = 1;
+    }
+}
+
+static void tar_atualizar_hover(int x, int y)
+{
+    int novo = tar_dentro(x, y, tar.botao_x, tar.botao_y,
+                          tar.botao_largura, tar.botao_altura);
+    if (novo != tar.botao_hover) {
+        tar.botao_hover = novo;
+        tar.precisa_redesenhar = 1;
+    }
+}
+
+static void tar_roda(int passos)
+{
+    int maximo = tar.total_tarefas - tar.itens_visiveis;
+    if (maximo < 0) maximo = 0;
+    tar.rolagem += passos;
+    if (tar.rolagem < 0) tar.rolagem = 0;
+    if (tar.rolagem > maximo) tar.rolagem = maximo;
+    tar.precisa_redesenhar = 1;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Instancias                                                                */
+/* ------------------------------------------------------------------------- */
+typedef struct {
+    int usado;
+    int janela;
+    int fila_total;
+    grafico_evento_t fila[TAR_FILA_EVENTOS];
+    tar_estado_t estado;
+} tar_instancia_t;
+
+static tar_instancia_t instancias[TAR_MAX_INSTANCIAS];
+
+/* copia por bytes (o espaco de usuario freestanding nao tem memcpy) */
+static void tar_bytes_copiar(void *destino, const void *origem, unsigned int n)
+{
+    unsigned char *d = (unsigned char *)destino;
+    const unsigned char *o = (const unsigned char *)origem;
+    while (n--) *d++ = *o++;
+}
+
+static void tar_usar(int id)
+{
+    tar_bytes_copiar(&tar, &instancias[id].estado, sizeof(tar));
+}
+
+static void tar_guardar(int id)
+{
+    tar_bytes_copiar(&instancias[id].estado, &tar, sizeof(tar));
+}
+
+/* Descarta os eventos ainda na fila da janela que acabou de fechar. */
+static void tar_descartar_eventos(int janela)
+{
+    grafico_evento_t descarte;
+    while (janela_evento_janela(janela, &descarte)) { }
+}
+
+/* Geometria inicial da janela: cabe na tela com folga nos dois sentidos. */
+static void tar_geometria_inicial(int id, int *x, int *y,
+                                  int *largura, int *altura)
+{
+    int tela_largura = 1024;
+    int tela_altura = 768;
+    fer_modo_t modo;
+    if (fer_iniciar(&modo) && modo.largura && modo.altura) {
+        tela_largura = (int)modo.largura;
+        tela_altura = (int)modo.altura;
+    }
+
+    int l = tela_largura - 160;
+    int a = tela_altura - 160;
+    if (l > 760) l = 760;
+    if (a > 560) a = 560;
+    if (l < 340) l = 340;
+    if (a < 260) a = 260;
+
+    *largura = l;
+    *altura = a;
+    *x = (tela_largura - l) / 2 + id * 24;
+    *y = (tela_altura - a) / 2 + id * 24;
+}
+
+/* Abre uma nova instancia do Gerenciador de Tarefas (janela propria).
+ * Retorno: id da instancia (>= 0) ou -1 se nao ha vaga/janela. */
+int tar_iniciar(void)
+{
+    int id = -1;
+    for (int i = 0; i < TAR_MAX_INSTANCIAS; i++)
+        if (!instancias[i].usado) { id = i; break; }
+    if (id < 0) return -1;
+
+    mem_definir(&tar, 0, sizeof(tar));
+    tar.botao_hover = 0;
+
+    char titulo[GRAF_TITULO_MAX];
+    int x, y, largura, altura;
+    versao_nome(titulo, sizeof(titulo), "TAREFAS");
+    if (id > 0) texto_concatenar(titulo, " 2", sizeof(titulo));
+    tar_geometria_inicial(id, &x, &y, &largura, &altura);
+    tar.janela = janela_abrir(titulo, x, y, largura, altura);
+    if (tar.janela < 0) return -1;
+
+    tar_fonte_carregar();
+    tar_amostrar();
+    tar.precisa_redesenhar = 1;
+
+    instancias[id].usado = 1;
+    instancias[id].janela = tar.janela;
+    instancias[id].fila_total = 0;
+    tar_guardar(id);
+    return id;
+}
+
+/* Um passo da instancia: processa os eventos que chegaram para ela, le uma
+ * nova amostra a cada segundo e redesenha. Nao bloqueia - o shell continua
+ * rodando. */
+static void tar_passo(int id)
+{
+    tar_usar(id);
+
+    if (!janela_ativa(tar.janela)) {
+        tar_descartar_eventos(tar.janela);
+        instancias[id].usado = 0;
+        return;
+    }
+
+    {
+        janela_superficie_t superficie;
+        if (janela_superficie(tar.janela, &superficie) == 0 &&
+            (superficie.largura != tar.largura ||
+             superficie.altura != tar.altura))
+            tar.precisa_redesenhar = 1;
+    }
+
+    for (int e = 0; e < instancias[id].fila_total; e++) {
+        grafico_evento_t *evento = &instancias[id].fila[e];
+        if (evento->tipo == GRAF_EVENTO_MOVER) {
+            if (!tar.botao_pressionado)
+                tar_atualizar_hover(evento->x, evento->y);
+        } else if (evento->tipo == GRAF_EVENTO_BOTAO_BAIXO) {
+            tar.botao_pressionado = 1;
+            tar_clique(evento->x, evento->y);
+        } else if (evento->tipo == GRAF_EVENTO_BOTAO_CIMA) {
+            tar.botao_pressionado = 0;
+        } else if (evento->tipo == GRAF_EVENTO_RODA) {
+            tar_roda(evento->codigo);
+        }
+    }
+    instancias[id].fila_total = 0;
+
+    /* nova amostra a cada segundo (e na primeira vez) */
+    {
+        unsigned int agora = (unsigned int)tar_syscall(SYS_OBTER_TEMPO, 0, 0, 0);
+        if (!tar.amostra_ok || agora != tar.segundo) {
+            tar_amostrar();
+            tar.precisa_redesenhar = 1;
+        }
+    }
+
+    if (tar.precisa_redesenhar) {
+        tar_desenhar();
+        tar.precisa_redesenhar = 0;
+    }
+    tar_guardar(id);
+}
+
+/* Distribui os eventos do servidor grafico para a instancia dona da janela
+ * e roda um passo de cada uma. Chamado pelo shell no laco ocioso. */
+void tar_bombear(void)
+{
+    for (int i = 0; i < TAR_MAX_INSTANCIAS; i++) {
+        grafico_evento_t evento;
+        if (!instancias[i].usado) continue;
+        while (instancias[i].fila_total < TAR_FILA_EVENTOS &&
+               janela_evento_janela(instancias[i].janela, &evento)) {
+            tar_bytes_copiar(&instancias[i].fila[instancias[i].fila_total++],
+                             &evento, sizeof(evento));
+        }
+        tar_passo(i);
+    }
+}
+
+int tar_abertos(void)
+{
+    int total = 0;
+    for (int i = 0; i < TAR_MAX_INSTANCIAS; i++)
+        if (instancias[i].usado) total++;
+    return total;
+}

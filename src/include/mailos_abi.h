@@ -15,7 +15,7 @@
 #ifndef MAILOS_ABI_H
 #define MAILOS_ABI_H
 
-#define MAILOS_ABI_VERSAO 2
+#define MAILOS_ABI_VERSAO 3
 
 /* Cabecalho no comeco de usr/shell.usr (secao .inicio). O nucleo valida a
  * magia e a versao antes de criar os processos de usuario. */
@@ -86,6 +86,8 @@ enum {
     SYS_OPERACAO_INICIAR = 51,
     SYS_OPERACAO_ESTADO = 52,
     SYS_OPERACAO_LISTA = 53,
+    SYS_LISTAR_TAREFAS = 54,
+    SYS_MEMORIA_INFO = 55,
     SYS_YIELD = SYS_CEDER
 };
 
@@ -260,6 +262,44 @@ typedef struct {
 } operacao_status_t;
 
 /* ------------------------------------------------------------------------- */
+/* Tarefas do sistema (SYS_LISTAR_TAREFAS)                                   */
+/*                                                                          */
+/* Visao SOMENTE LEITURA das tarefas do escalonador (e dos processos de
+ * usuario ring 3, com PID a partir de MAILOS_PID_USUARIO_BASE), usada pelo
+ * Gerenciador de Tarefas (tarefas.sapp). Tarefas livres/mortas nao entram. */
+/* ------------------------------------------------------------------------- */
+#define MAILOS_TAREFAS_MAXIMO 32   /* igual a MAX_TAREFAS do escalonador */
+#define MAILOS_TAREFA_NOME_MAX 32  /* igual a NOME_TAREFA do escalonador */
+/* PID dos processos de usuario (ring 3), que nao sao tarefas do escalonador */
+#define MAILOS_PID_USUARIO_BASE 1000u
+
+/* mesmos valores de estado_tarefa_t (scheduler.h) */
+#define MAILOS_TAREFA_LIVRE      0
+#define MAILOS_TAREFA_PRONTA     1
+#define MAILOS_TAREFA_EXECUTANDO 2
+#define MAILOS_TAREFA_BLOQUEADA  3
+#define MAILOS_TAREFA_DORMINDO   4
+#define MAILOS_TAREFA_MORTA      5
+
+typedef struct {
+    unsigned int pid;
+    char nome[MAILOS_TAREFA_NOME_MAX];
+    unsigned int estado;        /* MAILOS_TAREFA_* */
+    unsigned int ticks;         /* ticks de CPU desde a criacao */
+    unsigned int prioridade;
+    int ocioso;                 /* 1 = tarefa ociosa do escalonador */
+} info_tarefa_t;
+
+/* ------------------------------------------------------------------------- */
+/* Memoria fisica (SYS_MEMORIA_INFO)                                         */
+/* ------------------------------------------------------------------------- */
+typedef struct {
+    unsigned int total;         /* bytes gerenciados pelo PMM */
+    unsigned int livres;        /* bytes livres */
+    unsigned int usados;        /* bytes em uso */
+} info_memoria_sistema_t;
+
+/* ------------------------------------------------------------------------- */
 /* VFS (SYS_ESTAT)                                                          */
 /* ------------------------------------------------------------------------- */
 /* valores de vfs_info_t.tipo (os mesmos do UltraFS) */
@@ -359,6 +399,10 @@ _Static_assert(sizeof(info_app_t) == 72, "layout de info_app_t mudou");
 _Static_assert(sizeof(cabecalho_app_t) == 28, "layout de cabecalho_app_t mudou");
 _Static_assert(sizeof(operacao_status_t) == 84,
                "layout de operacao_status_t mudou");
+_Static_assert(sizeof(info_tarefa_t) == 52,
+               "layout de info_tarefa_t mudou");
+_Static_assert(sizeof(info_memoria_sistema_t) == 12,
+               "layout de info_memoria_sistema_t mudou");
 _Static_assert(sizeof(cabecalho_mimg_t) == 24, "layout de cabecalho_mimg_t mudou");
 _Static_assert(__builtin_offsetof(cabecalho_mimg_t, passo) == 12,
                "offset de passo no MIMG mudou");

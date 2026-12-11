@@ -96,6 +96,35 @@ void syscall_despachar(registros_t *r)
         case SYS_MEMORIA:
             r->eax = pmm_bytes_livres();
             break;
+        case SYS_MEMORIA_INFO: {
+            info_memoria_sistema_t *info = (info_memoria_sistema_t *)r->ebx;
+            if (!usuario_memoria_valida(r->ebx,
+                                        sizeof(info_memoria_sistema_t))) {
+                r->eax = (u32)-1;
+            } else {
+                pmm_estatisticas(&info->total, &info->livres, &info->usados);
+                r->eax = 0;
+            }
+            break;
+        }
+        case SYS_LISTAR_TAREFAS: {
+            u32 maximo = r->ecx;
+            if (maximo > MAILOS_TAREFAS_MAXIMO) maximo = MAILOS_TAREFAS_MAXIMO;
+            if (!maximo ||
+                !usuario_memoria_valida(r->ebx,
+                                        maximo * sizeof(info_tarefa_t))) {
+                r->eax = (u32)-1;
+            } else {
+                int total = scheduler_listar_tarefas(
+                    (info_tarefa_t *)r->ebx, (int)maximo);
+                if (total < (int)maximo)
+                    total += usuario_listar_processos(
+                        (info_tarefa_t *)r->ebx + total,
+                        (int)maximo - total);
+                r->eax = (u32)total;
+            }
+            break;
+        }
         case SYS_SAIR:
             scheduler_encerrar_atual();
             r->eax = 0;

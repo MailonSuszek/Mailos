@@ -3,6 +3,7 @@
 #define MAILOS_USUARIO_H
 
 #include "idt.h"
+#include "mailos_abi.h"
 
 /* Layout do espaco de enderecamento de usuario. Estas faixas sao a unica
  * memoria que o nucleo aceita nos ponteiros vindos de int 0x80. */
@@ -38,5 +39,13 @@ int usuario_copiar_texto(char *destino, u32 origem, u32 capacidade);
  * enderecos pertencentes a blocos alocados por usuario_heap_alocar. */
 void *usuario_heap_alocar(u32 bytes);
 int   usuario_heap_liberar(void *ponteiro);
+
+/* Contabiliza um tick de CPU do processo de usuario em execucao (chamado
+ * pelo timer do nucleo, a cada interrupcao). */
+void usuario_tick(void);
+
+/* Preenche a visao dos processos de usuario (ring 3) para o Gerenciador de
+ * Tarefas: PID (MAILOS_PID_USUARIO_BASE + indice), nome, estado e ticks. */
+int usuario_listar_processos(info_tarefa_t *saida, int maximo);
 
 #endif

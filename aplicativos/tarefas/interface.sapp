@@ -1,0 +1,570 @@
+/* Mailos Beta v0.1 - Tarefas: interface
+ *
+ * Fonte e texto da area interna da janela, metricas do layout (resumo,
+ * memoria, tabela de tarefas e botao) e desenho completo do Gerenciador de
+ * Tarefas: PID, nome, estado, ticks e CPU de cada tarefa do escalonador.
+ */
+#include "tarefas.h"
+#include "janela.jan"
+#include "fonte5x7.h"
+#include "texto.str"
+
+#define COR_BRANCO          FER_RGB(255, 255, 255)
+#define COR_BARRA           FER_RGB(238, 242, 248)
+#define COR_BARRA_BORDA     FER_RGB(212, 221, 233)
+#define COR_TEXTO           FER_RGB(43, 58, 85)
+#define COR_TEXTO_FRACO     FER_RGB(122, 136, 158)
+#define COR_AZUL            FER_RGB(52, 101, 164)
+#define COR_AZUL_CLARO      FER_RGB(216, 230, 247)
+#define COR_HOVER           FER_RGB(244, 248, 253)
+#define COR_LINHA           FER_RGB(237, 241, 246)
+#define COR_BOTAO           FER_RGB(255, 255, 255)
+#define COR_BOTAO_BORDA     FER_RGB(198, 208, 222)
+#define COR_DESATIVADO      FER_RGB(176, 186, 202)
+#define COR_VERDE           FER_RGB(46, 140, 64)
+#define COR_VERMELHO        FER_RGB(190, 55, 55)
+
+static unsigned char tar_fonte_arquivo[TAR_FONTE_TAMANHO];
+tar_fonte_t tar_fonte;
+
+/* Janela pequena: usa a fonte 5x7 em escala 1 no lugar da 12x24. */
+static int tar_compacto;
+
+/* Carrega /usr/mailos-12x24.fnt (disco/ISO), /fontes/mailos-12x24.fnt
+ * (disco instalado) ou /iso/usr/mailos-12x24.fnt (boot pelo CD).
+ * Sem a fonte do sistema, usa a 5x7 em escala 2. */
+void tar_fonte_carregar(void)
+{
+    static const char *const caminhos[] = {
+        "/usr/mailos-12x24.fnt",
+        "/fontes/mailos-12x24.fnt",
+        "/iso/usr/mailos-12x24.fnt",
+    };
+    tar_fonte.dados = 0;
+    tar_fonte.largura = 5;
+    tar_fonte.altura = 7;
+    tar_fonte.escala = 2;
+    for (u32 i = 0; i < sizeof(caminhos) / sizeof(caminhos[0]); i++) {
+        int fd = tar_syscall(SYS_ABRIR, (u32)caminhos[i], 1, 0);
+        int total = 0;
+        if (fd < 0) continue;
+        while (total < TAR_FONTE_TAMANHO) {
+            int lido = tar_syscall(SYS_LER_ARQUIVO, (u32)fd,
+                                   (u32)(tar_fonte_arquivo + total),
+                                   (u32)(TAR_FONTE_TAMANHO - total));
+            if (lido <= 0) break;
+            total += lido;
+        }
+        tar_syscall(SYS_FECHAR, (u32)fd, 0, 0);
+        if (total == TAR_FONTE_TAMANHO) {
+            tar_fonte.dados = tar_fonte_arquivo;
+            tar_fonte.largura = 12;
+            tar_fonte.altura = 24;
+            tar_fonte.escala = 1;
+            return;
+        }
+    }
+}
+
+int tar_texto_altura(void)
+{
+    return tar_compacto ? 7 : tar_fonte.altura * tar_fonte.escala;
+}
+
+int tar_texto_avanco(void)
+{
+    return tar_compacto ? 6 : (tar_fonte.largura + 1) * tar_fonte.escala;
+}
+
+/* Decodifica um caractere UTF-8 e avanca o ponteiro. */
+static u32 tar_utf8_cp(const char **texto)
+{
+    const unsigned char *t = (const unsigned char *)*texto;
+    unsigned char b = t[0];
+    u32 cp;
+    int extra;
+    if (b < 0x80) { cp = b; extra = 0; }
+    else if ((b & 0xE0) == 0xC0) { cp = b & 0x1F; extra = 1; }
+    else if ((b & 0xF0) == 0xE0) { cp = b & 0x0F; extra = 2; }
+    else if ((b & 0xF8) == 0xF0) { cp = b & 0x07; extra = 3; }
+    else { *texto += 1; return '?'; }
+    for (int i = 1; i <= extra; i++) {
+        if ((t[i] & 0xC0) != 0x80) { *texto += 1; return '?'; }
+        cp = (cp << 6) | (t[i] & 0x3F);
+    }
+    *texto += 1 + extra;
+    return cp;
+}
+
+/* Codigo Unicode -> glifo da fonte (a fonte so tem ASCII de verdade). */
+static u32 tar_glifo(u32 cp)
+{
+    switch (cp) {
+        case 0xC1: case 0xC0: case 0xC2: case 0xC3: return 'A';
+        case 0xC7: return 'C';
+        case 0xC9: case 0xCA: return 'E';
+        case 0xCD: return 'I';
+        case 0xD3: case 0xD4: case 0xD5: return 'O';
+        case 0xDA: case 0xDC: return 'U';
+        case 0xE1: case 0xE0: case 0xE2: case 0xE3: return 'a';
+        case 0xE7: return 'c';
+        case 0xE9: case 0xEA: return 'e';
+        case 0xED: return 'i';
+        case 0xF3: case 0xF4: case 0xF5: return 'o';
+        case 0xFA: case 0xFC: return 'u';
+        case 0xA0: return ' ';
+        case 0xBA: return 'o';
+        case 0xAA: return 'a';
+        default: break;
+    }
+    return cp < 128 ? cp : '?';
+}
+
+/* Quantidade de caracteres (codigos), nao de bytes. */
+static int tar_texto_caracteres(const char *texto)
+{
+    int n = 0;
+    if (!texto) return 0;
+    while (*texto) { tar_utf8_cp(&texto); n++; }
+    return n;
+}
+
+int tar_texto_largura(const char *texto)
+{
+    return tar_texto_caracteres(texto) * tar_texto_avanco();
+}
+
+/* Desenha um texto no buffer (pixels acesos do glifo; fundo preservado). */
+void tar_texto(fer_buffer_t *b, int x, int y, const char *texto, u32 cor)
+{
+    int cursor = x;
+    int escala = tar_compacto ? 1 : tar_fonte.escala;
+    if (!texto) return;
+    while (*texto) {
+        unsigned int c = (unsigned int)tar_glifo(tar_utf8_cp(&texto));
+        if (!tar_compacto && tar_fonte.dados) {
+            const unsigned char *glifo =
+                tar_fonte.dados + (u32)c * tar_fonte.altura * 2;
+            for (int linha = 0; linha < tar_fonte.altura; linha++) {
+                unsigned int bits =
+                    ((unsigned int)glifo[linha * 2] << 8) | glifo[linha * 2 + 1];
+                for (int coluna = 0; coluna < tar_fonte.largura; coluna++)
+                    if (bits & (0x8000u >> coluna))
+                        fer_ponto(b, cursor + coluna, y + linha, cor);
+            }
+        } else {
+            const unsigned char *linhas = fonte5x7_glifo((char)c);
+            if (linhas) {
+                for (int linha = 0; linha < 7; linha++)
+                    for (int coluna = 0; coluna < 5; coluna++)
+                        if (linhas[linha] & (0x10 >> coluna))
+                            fer_ponto(b, cursor + coluna * escala,
+                                      y + linha * escala, cor);
+            }
+        }
+        cursor += tar_texto_avanco();
+    }
+}
+
+/* Texto cortado no espaco maximo, terminando com "..." se nao couber. */
+void tar_texto_limite(fer_buffer_t *b, int x, int y, const char *texto,
+                      u32 cor, int maximo)
+{
+    int avanco = tar_texto_avanco();
+    char parte[80];
+    int n = 0;
+    int cabe;
+    if (maximo < avanco || !texto) return;
+    cabe = maximo / avanco;
+    if (cabe > (int)sizeof(parte) - 4) cabe = (int)sizeof(parte) - 4;
+    int truncar = tar_texto_caracteres(texto) > cabe;
+    int alvo = truncar ? cabe - 3 : cabe;
+    const char *t = texto;
+    for (int i = 0; i < alvo && *t; i++) {
+        const char *ini = t;
+        tar_utf8_cp(&t);
+        int tam = (int)(t - ini);
+        if (n + tam >= (int)sizeof(parte) - 3) break;
+        for (int k = 0; k < tam; k++) parte[n + k] = ini[k];
+        n += tam;
+    }
+    if (truncar) { parte[n++] = '.'; parte[n++] = '.'; parte[n++] = '.'; }
+    parte[n] = 0;
+    tar_texto(b, x, y, parte, cor);
+}
+
+/* ------------------------------------------------------------------------- */
+/* Conversao de numeros                                                      */
+/* ------------------------------------------------------------------------- */
+void tar_numero_texto(u32 valor, char *saida, int maximo)
+{
+    char invertido[16];
+    int n = 0, pos = 0;
+    if (maximo <= 0) return;
+    if (!valor) invertido[n++] = '0';
+    while (valor && n < (int)sizeof(invertido)) {
+        invertido[n++] = (char)('0' + (valor % 10));
+        valor /= 10;
+    }
+    while (n > 0 && pos < maximo - 1) saida[pos++] = invertido[--n];
+    saida[pos] = 0;
+}
+
+static void tar_memoria_texto(u32 bytes, char *saida, int maximo)
+{
+    char num[16];
+    if (bytes >= 1024u * 1024u) {
+        tar_numero_texto(bytes / (1024u * 1024u), num, sizeof(num));
+        texto_copiar(saida, num, maximo);
+        texto_concatenar(saida, " MB", maximo);
+    } else if (bytes >= 1024u) {
+        tar_numero_texto(bytes / 1024u, num, sizeof(num));
+        texto_copiar(saida, num, maximo);
+        texto_concatenar(saida, " KB", maximo);
+    } else {
+        tar_numero_texto(bytes, num, sizeof(num));
+        texto_copiar(saida, num, maximo);
+        texto_concatenar(saida, " B", maximo);
+    }
+}
+
+/* Ticks abreviados (1234567 -> "1M", 12345 -> "12k") para a coluna nao
+ * crescer com o tempo ligado. */
+static void tar_ticks_texto(u32 ticks, char *saida, int maximo)
+{
+    char num[16];
+    if (ticks >= 1000000u) {
+        tar_numero_texto(ticks / 1000000u, num, sizeof(num));
+        texto_copiar(saida, num, maximo);
+        texto_concatenar(saida, "M", maximo);
+    } else if (ticks >= 1000u) {
+        tar_numero_texto(ticks / 1000u, num, sizeof(num));
+        texto_copiar(saida, num, maximo);
+        texto_concatenar(saida, "k", maximo);
+    } else {
+        tar_numero_texto(ticks, saida, maximo);
+    }
+}
+
+/* Tempo ligado no formato "Xm Ys" (ou "Xs" no primeiro minuto). */
+static void tar_tempo_texto(u32 segundos, char *saida, int maximo)
+{
+    char num[16];
+    u32 minutos = segundos / 60u;
+    u32 resto = segundos % 60u;
+    if (minutos > 0) {
+        tar_numero_texto(minutos, num, sizeof(num));
+        texto_copiar(saida, num, maximo);
+        texto_concatenar(saida, "m ", maximo);
+        tar_numero_texto(resto, num, sizeof(num));
+        texto_concatenar(saida, num, maximo);
+        texto_concatenar(saida, "s", maximo);
+    } else {
+        tar_numero_texto(resto, num, sizeof(num));
+        texto_copiar(saida, num, maximo);
+        texto_concatenar(saida, "s", maximo);
+    }
+}
+
+/* ------------------------------------------------------------------------- */
+/* Estados das tarefas                                                       */
+/* ------------------------------------------------------------------------- */
+static const char *tar_estado_nome(u32 estado)
+{
+    switch (estado) {
+        case MAILOS_TAREFA_PRONTA:     return tar_compacto ? "PRON" : "PRONTA";
+        case MAILOS_TAREFA_EXECUTANDO: return tar_compacto ? "EXEC" : "EXECUTANDO";
+        case MAILOS_TAREFA_BLOQUEADA:  return tar_compacto ? "BLOQ" : "BLOQUEADA";
+        case MAILOS_TAREFA_DORMINDO:   return tar_compacto ? "DORM" : "DORMINDO";
+        case MAILOS_TAREFA_LIVRE:      return "LIVRE";
+        case MAILOS_TAREFA_MORTA:      return "MORTA";
+        default:                        return "?";
+    }
+}
+
+static u32 tar_estado_cor(u32 estado)
+{
+    switch (estado) {
+        case MAILOS_TAREFA_EXECUTANDO: return COR_VERDE;
+        case MAILOS_TAREFA_PRONTA:     return COR_AZUL;
+        case MAILOS_TAREFA_BLOQUEADA:  return COR_VERMELHO;
+        case MAILOS_TAREFA_DORMINDO:   return COR_TEXTO_FRACO;
+        default:                        return COR_TEXTO;
+    }
+}
+
+/* ------------------------------------------------------------------------- */
+/* Layout                                                                    */
+/* ------------------------------------------------------------------------- */
+
+/* Y onde a lista de tarefas comeca (depois de titulo, resumo, memoria e
+ * cabecalho da tabela). Usado por tar_metricas e pelo desenho - os dois
+ * seguem a mesma sequencia. */
+static int tar_lista_inicio(int th)
+{
+    int y = 12;
+    y += th + 6;   /* titulo */
+    y += th + 6;   /* subtitulo */
+    y += 8;        /* separador */
+    y += th + 6;   /* resumo (tarefas e tempo ligado) */
+    y += th + 3;   /* texto da memoria */
+    y += 8;        /* barra da memoria */
+    y += 8;        /* espaco */
+    y += 8;        /* separador */
+    y += th + 6;   /* cabecalho da tabela */
+    return y;
+}
+
+void tar_metricas(void)
+{
+    int th;
+    int avanco;
+
+    if (tar.largura < 1) tar.largura = 1;
+    if (tar.altura < 1) tar.altura = 1;
+    /* janela pequena: fonte compacta (5x7) para o conteudo caber */
+    tar_compacto = tar.largura < 560 || tar.altura < 360;
+
+    th = tar_texto_altura();
+    tar.linha_altura = th + 6;
+    if (tar.linha_altura < 12) tar.linha_altura = 12;
+
+    tar.rodape_altura = th + 10;
+    if (tar.altura < 4 * (th + 8)) tar.rodape_altura = th + 2;
+    else if (tar.rodape_altura > tar.altura / 3)
+        tar.rodape_altura = tar.altura / 3;
+    if (tar.rodape_altura < th + 2) tar.rodape_altura = th + 2;
+
+    tar.botao_altura = th + 8;
+    tar.botao_y = tar.altura - tar.rodape_altura - tar.botao_altura - 10;
+    if (tar.botao_y < 0) tar.botao_y = 0;
+
+    tar.botao_x = 12;
+    tar.botao_largura = tar_texto_largura("Atualizar") + 24;
+    if (tar.botao_x + tar.botao_largura > tar.largura - 8)
+        tar.botao_largura = tar.largura - 8 - tar.botao_x;
+    if (tar.botao_largura < 24) tar.botao_largura = 0;
+
+    tar.lista_y = tar_lista_inicio(th);
+    tar.lista_altura = tar.botao_y - 10 - tar.lista_y;
+    if (tar.lista_altura < 0) tar.lista_altura = 0;
+    tar.itens_visiveis = tar.linha_altura > 0
+                             ? tar.lista_altura / tar.linha_altura
+                             : 0;
+    if (tar.itens_visiveis < 1) {
+        tar.itens_visiveis = 0;
+        tar.rolagem = 0;
+    } else if (tar.rolagem > tar.total_tarefas - tar.itens_visiveis) {
+        tar.rolagem = tar.total_tarefas - tar.itens_visiveis;
+        if (tar.rolagem < 0) tar.rolagem = 0;
+    }
+
+    /* colunas, da direita para a esquerda; na janela compacta a coluna de
+     * ticks nao aparece e os estados usam abreviacoes */
+    avanco = tar_texto_avanco();
+    tar.col_pid = 12;
+    tar.col_cpu = tar.largura - 12 - tar_texto_largura("100%");
+    if (tar.col_cpu < 12) tar.col_cpu = 12;
+    if (tar_compacto) {
+        tar.col_ticks = tar.col_cpu;
+        tar.col_estado = tar.col_cpu - tar_texto_largura("EXEC") - 12;
+    } else {
+        tar.col_ticks = tar.col_cpu - tar_texto_largura("Ticks") - 16;
+        tar.col_estado = tar.col_ticks - tar_texto_largura("EXECUTANDO") - 12;
+    }
+    if (tar.col_estado < tar.col_pid + 8 * avanco)
+        tar.col_estado = tar.col_pid + 8 * avanco;
+    tar.col_nome = tar.col_pid + tar_texto_largura("1000") + 10;
+    if (tar.col_nome > tar.col_estado - 4 * avanco)
+        tar.col_nome = tar.col_estado - 4 * avanco;
+    if (tar.col_nome < tar.col_pid + 2 * avanco)
+        tar.col_nome = tar.col_pid + 2 * avanco;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Desenho                                                                   */
+/* ------------------------------------------------------------------------- */
+static void tar_desenhar_botao(fer_buffer_t *b, int x, int y, int largura,
+                               int altura, const char *texto, int hover)
+{
+    int tx, ty;
+    if (largura <= 0 || altura <= 0) return;
+    fer_retangulo(b, x, y, largura, altura, COR_BOTAO_BORDA);
+    if (largura > 2 && altura > 2)
+        fer_retangulo(b, x + 1, y + 1, largura - 2, altura - 2,
+                      hover ? COR_AZUL_CLARO : COR_BOTAO);
+    tx = x + (largura - tar_texto_largura(texto)) / 2;
+    if (tx < x + 2) tx = x + 2;
+    ty = y + (altura - tar_texto_altura()) / 2;
+    if (ty < y) ty = y;
+    if (tx < x + largura)
+        tar_texto_limite(b, tx, ty, texto, COR_TEXTO, x + largura - tx - 1);
+}
+
+static void tar_desenhar_tarefa(fer_buffer_t *b, int indice, int y)
+{
+    int th = tar_texto_altura();
+    int direita = tar.largura - 12;
+    info_tarefa_t *t = &tar.tarefas[indice];
+    char num[16];
+    char cpu[8];
+    int deslocamento = (tar.linha_altura - th) / 2;
+    int x_cpu;
+
+    if (y + tar.linha_altura > tar.altura - tar.rodape_altura) return;
+    if (indice & 1)
+        fer_retangulo(b, 12, y, direita - 12, tar.linha_altura, COR_HOVER);
+
+    tar_numero_texto(t->pid, num, sizeof(num));
+    tar_texto(b, tar.col_pid, y + deslocamento, num, COR_TEXTO);
+
+    tar_texto_limite(b, tar.col_nome, y + deslocamento, t->nome, COR_TEXTO,
+                     tar.col_estado - tar.col_nome - 8);
+
+    tar_texto(b, tar.col_estado, y + deslocamento,
+              tar_estado_nome(t->estado), tar_estado_cor(t->estado));
+
+    if (!tar_compacto) {
+        tar_ticks_texto(t->ticks, num, sizeof(num));
+        tar_texto(b, tar.col_ticks, y + deslocamento, num, COR_TEXTO_FRACO);
+    }
+
+    tar_numero_texto(tar.cpu_pct[indice], num, sizeof(num));
+    texto_copiar(cpu, num, sizeof(cpu));
+    texto_concatenar(cpu, "%", sizeof(cpu));
+    x_cpu = direita - tar_texto_largura(cpu);
+    if (x_cpu < tar.col_cpu) x_cpu = tar.col_cpu;
+    tar_texto(b, x_cpu, y + deslocamento, cpu,
+              tar.cpu_pct[indice] >= 50u ? COR_VERDE : COR_TEXTO_FRACO);
+
+    fer_retangulo(b, 12, y + tar.linha_altura - 1, direita - 12, 1,
+                  COR_LINHA);
+}
+
+/* Desenha tudo na area interna e pede a recomposicao ao servidor grafico.
+ * Retorno: 0 ok; -1 janela fechada. */
+int tar_desenhar(void)
+{
+    janela_superficie_t superficie;
+    fer_buffer_t buffer;
+    int th;
+    int x = 12;
+    int y;
+    int direita;
+    char texto[160];
+    char num[16];
+
+    if (!janela_ativa(tar.janela)) return -1;
+    if (janela_superficie(tar.janela, &superficie) != 0) return -1;
+    tar.largura = superficie.largura;
+    tar.altura = superficie.altura;
+    if (janela_buffer(tar.janela, &buffer) != 0) return -1;
+
+    tar_metricas();
+    th = tar_texto_altura();
+    direita = tar.largura - 12;
+    fer_limpar(&buffer, COR_BRANCO);
+
+    y = 12;
+    tar_texto_limite(&buffer, x, y, "Gerenciador de Tarefas", COR_AZUL,
+                     direita - x);
+    y += th + 6;
+    tar_texto_limite(&buffer, x, y,
+                     "Tarefas do sistema: PID, estado, ticks e uso de CPU.",
+                     COR_TEXTO_FRACO, direita - x);
+    y += th + 6;
+    fer_retangulo(&buffer, x, y, direita - x, 1, COR_LINHA);
+    y += 8;
+
+    /* resumo: numero de tarefas e tempo ligado */
+    texto_copiar(texto, "Tarefas: ", sizeof(texto));
+    tar_numero_texto((u32)tar.total_tarefas, num, sizeof(num));
+    texto_concatenar(texto, num, sizeof(texto));
+    texto_concatenar(texto, "   Ligado ha: ", sizeof(texto));
+    {
+        char tempo[32];
+        tar_tempo_texto(tar.segundos_ligado, tempo, sizeof(tempo));
+        texto_concatenar(texto, tempo, sizeof(texto));
+    }
+    tar_texto_limite(&buffer, x, y, texto, COR_TEXTO, direita - x);
+    y += th + 6;
+
+    /* memoria fisica: texto + barra de uso */
+    if (tar.memoria_ok && tar.memoria.total > 0) {
+        u32 pct = tar.memoria.usados * 100u / tar.memoria.total;
+        char usado[24], total[24];
+        tar_memoria_texto(tar.memoria.usados, usado, sizeof(usado));
+        tar_memoria_texto(tar.memoria.total, total, sizeof(total));
+        texto_copiar(texto, "Memoria: ", sizeof(texto));
+        texto_concatenar(texto, usado, sizeof(texto));
+        texto_concatenar(texto, " de ", sizeof(texto));
+        texto_concatenar(texto, total, sizeof(texto));
+        texto_concatenar(texto, " (", sizeof(texto));
+        tar_numero_texto(pct, num, sizeof(num));
+        texto_concatenar(texto, num, sizeof(texto));
+        texto_concatenar(texto, "%)", sizeof(texto));
+        tar_texto_limite(&buffer, x, y, texto, COR_TEXTO_FRACO, direita - x);
+    }
+    y += th + 3;
+    if (tar.memoria_ok && tar.memoria.total > 0) {
+        u32 pct = tar.memoria.usados * 100u / tar.memoria.total;
+        int barra_largura = direita - x;
+        if (pct > 100u) pct = 100u;
+        fer_retangulo(&buffer, x, y, barra_largura, 8, COR_BOTAO_BORDA);
+        fer_retangulo(&buffer, x + 1, y + 1, barra_largura - 2, 6,
+                      COR_BARRA);
+        if (pct > 0)
+            fer_retangulo(&buffer, x + 1, y + 1,
+                          (barra_largura - 2) * (int)pct / 100, 6, COR_AZUL);
+    }
+    y += 8 + 8;
+    fer_retangulo(&buffer, x, y, direita - x, 1, COR_LINHA);
+    y += 8;
+
+    /* cabecalho da tabela */
+    tar_texto(&buffer, tar.col_pid, y, "PID", COR_TEXTO_FRACO);
+    tar_texto_limite(&buffer, tar.col_nome, y, "Nome", COR_TEXTO_FRACO,
+                     tar.col_estado - tar.col_nome - 8);
+    tar_texto(&buffer, tar.col_estado, y, "Estado", COR_TEXTO_FRACO);
+    if (!tar_compacto)
+        tar_texto(&buffer, tar.col_ticks, y, "Ticks", COR_TEXTO_FRACO);
+    tar_texto(&buffer, tar.col_cpu, y, "CPU", COR_TEXTO_FRACO);
+
+    /* lista: uma linha por tarefa ativa, rolada pela roda do mouse */
+    if (tar.itens_visiveis > 0) {
+        for (int i = 0; i < tar.itens_visiveis; i++) {
+            int indice = tar.rolagem + i;
+            if (indice >= tar.total_tarefas) break;
+            tar_desenhar_tarefa(&buffer, indice,
+                                tar.lista_y + i * tar.linha_altura);
+        }
+    } else if (tar.lista_y + th <= tar.altura - tar.rodape_altura) {
+        tar_texto(&buffer, x, tar.lista_y, "Nenhuma tarefa ativa.",
+                  COR_TEXTO_FRACO);
+    }
+
+    /* botao Atualizar */
+    if (tar.botao_largura > 0)
+        tar_desenhar_botao(&buffer, tar.botao_x, tar.botao_y,
+                           tar.botao_largura, tar.botao_altura, "Atualizar",
+                           tar.botao_hover);
+
+    /* rodape: mensagem de erro ou dica de uso */
+    if (tar.rodape_altura > 0) {
+        int yr = tar.altura - tar.rodape_altura;
+        fer_retangulo(&buffer, 0, yr, tar.largura, tar.rodape_altura,
+                      COR_BARRA);
+        fer_retangulo(&buffer, 0, yr, tar.largura, 1, COR_BARRA_BORDA);
+        if (tar.mensagem[0])
+            tar_texto_limite(&buffer, 12, yr + 2, tar.mensagem,
+                             tar.mensagem_erro ? COR_VERMELHO : COR_VERDE,
+                             tar.largura - 24);
+        else
+            tar_texto_limite(&buffer, 12, yr + 2,
+                             "Atualizacao automatica a cada segundo. Roda do mouse rola a lista.",
+                             COR_TEXTO_FRACO, tar.largura - 24);
+    }
+
+    janela_atualizar(tar.janela, 0, 0, tar.largura, tar.altura);
+    return 0;
+}

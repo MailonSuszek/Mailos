@@ -3,6 +3,7 @@
 #define MAILOS_SCHEDULER_H
 
 #include "tipos.h"
+#include "mailos_abi.h"
 
 #define MAX_TAREFAS 32
 #define PILHA_TAREFA (16 * 1024)
@@ -32,6 +33,11 @@ void scheduler_dormir(u32 ticks);
 int  scheduler_pid_atual(void);
 tarefa_t *scheduler_tarefa_atual(void);
 void scheduler_encerrar_atual(void);
+
+/* Preenche a lista das tarefas ativas (somente leitura) para o espaco de
+ * usuario - usado por SYS_LISTAR_TAREFAS/Gerenciador de Tarefas.
+ * Retorno: quantidade preenchida (<= maximo). */
+int scheduler_listar_tarefas(info_tarefa_t *saida, int maximo);
 
 tarefa_t *tarefa_criar(const char *nome, void (*entrada)(void *), void *argumento);
 void tarefa_executar_inicial(void);

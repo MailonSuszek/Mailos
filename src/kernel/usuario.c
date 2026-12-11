@@ -37,6 +37,8 @@ typedef struct {
 static contexto_usuario_t contextos[USUARIO_MAX_PROCESSOS];
 static int total_processos;
 static int processo_atual;
+/* ticks de CPU de cada processo de usuario (100 Hz, contados no timer) */
+static u32 ticks_processo[USUARIO_MAX_PROCESSOS];
 
 static u32 codigo_mapeado;
 static int pilhas_mapeadas;
@@ -308,6 +310,7 @@ void usuario_iniciar(void)
         eip_servidor = eip_shell;             /* imagem antiga: so o shell */
 
     total_processos = eip_servidor != eip_shell ? 2 : 1;
+    for (int i = 0; i < USUARIO_MAX_PROCESSOS; i++) ticks_processo[i] = 0;
     contexto_iniciar(&contextos[0], eip_shell,
                      USUARIO_PILHA_BASE + USUARIO_PILHA_PAGINAS * TAMANHO_PAGINA);
     if (total_processos > 1)
@@ -362,4 +365,39 @@ int usuario_trocar_processo(registros_t *r)
     r->esp_usuario = proximo->esp;
     r->ss_usuario = proximo->ss;
     return 1;
+}
+
+/* O timer do nucleo acorda aqui a 100 Hz: o processo de usuario que esta em
+ * execucao (o interrompido pela IRQ) ganha um tick de CPU. */
+void usuario_tick(void)
+{
+    if (total_processos > 0 && processo_atual >= 0 &&
+        processo_atual < total_processos)
+        ticks_processo[processo_atual]++;
+}
+
+/* Visao dos processos de usuario para o Gerenciador de Tarefas. Cada
+ * processo tem nome fixo; o que esta em execucao aparece EXECUTANDO e o
+ * outro PRONTA (os dois se alternam de forma cooperativa). */
+int usuario_listar_processos(info_tarefa_t *saida, int maximo)
+{
+    static const char *const nomes[USUARIO_MAX_PROCESSOS] = {
+        "shell", "servidor-grafico"
+    };
+    int total = 0;
+
+    if (!saida || maximo <= 0) return 0;
+    for (int i = 0; i < total_processos && total < maximo; i++) {
+        info_tarefa_t *info = &saida[total++];
+        info->pid = MAILOS_PID_USUARIO_BASE + (u32)i;
+        strncpy(info->nome, nomes[i], MAILOS_TAREFA_NOME_MAX - 1);
+        info->nome[MAILOS_TAREFA_NOME_MAX - 1] = 0;
+        info->estado = (unsigned int)(i == processo_atual
+                                          ? MAILOS_TAREFA_EXECUTANDO
+                                          : MAILOS_TAREFA_PRONTA);
+        info->ticks = ticks_processo[i];
+        info->prioridade = 1;
+        info->ocioso = 0;
+    }
+    return total;
 }

@@ -197,6 +197,20 @@ Gerenciador dos aplicativos externos (`.app`) publicados nos Releases do reposit
 - Não precisa reiniciar: o aplicativo instalado já aparece em Configurações → Aplicativos.
 - Até duas janelas simultâneas.
 
+### Tarefas — `tarefas.sapp`
+
+Gerenciador de tarefas do sistema, em janela.
+
+- Lista as tarefas (processos) do escalonador: PID, nome, estado, ticks de CPU e uso de CPU.
+- Inclui os processos de usuário (shell e servidor gráfico).
+- Uso de CPU calculado pela variação dos ticks a cada segundo.
+- Memória física total, usada e livre, com barra de uso.
+- Tempo ligado desde o boot.
+- Atualização automática a cada segundo e botão Atualizar.
+- Rolagem da lista pela roda do mouse.
+- Somente leitura: não encerra nem altera tarefas.
+- Até duas janelas simultâneas.
+
 A consulta e o download dependem da rede configurada no Mailos.
 
 ### Aplicativos externos
@@ -300,10 +314,10 @@ O Mailos possui um mecanismo próprio de atualização pela internet, integrado 
 Cada compilação gera um pacote no formato:
 
 ```text
-0_29_2026_a.auto
+0_30_2026_a.auto
 ```
 
-A construção (`0.29.2026`) vira `0_29_2026` (pontos trocados por `_`) e a letra avança a cada compilação (`_a`, `_b`, ..., `_z`, `_aa`...). Quando a construção muda, a letra recomeça em `_a`.
+A construção (`0.30.2026`) vira `0_30_2026` (pontos trocados por `_`) e a letra avança a cada compilação (`_a`, `_b`, ..., `_z`, `_aa`...). Quando a construção muda, a letra recomeça em `_a`.
 
 Os pacotes são publicados nos Releases do GitHub. Os três Releases mais recentes com pacotes `.auto` ficam disponíveis para consulta pelo sistema.
 
@@ -328,7 +342,7 @@ O Mailos está em desenvolvimento ativo. Sua estrutura inclui inicialização pr
 
 **Versão atual:** Beta v0.1
 
-**Construção:** 0.29.2026
+**Construção:** 0.30.2026
 
 ---
 

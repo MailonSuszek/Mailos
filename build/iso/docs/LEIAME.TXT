@@ -1,4 +1,4 @@
-MAILOS BETA v0.1 - CONSTRUCAO 0.29.2026
+MAILOS BETA v0.1 - CONSTRUCAO 0.30.2026
 Sistema operacional independente para arquitetura x86 (32 bits).
 ISO inicializavel (El Torito sem emulacao) lendo arquivos do CD-ROM.
 Layout (cada arquivo separado, sem imagem de disquete dentro):
@@ -29,6 +29,7 @@ Layout (cada arquivo separado, sem imagem de disquete dentro):
   sapp/imagem.sapp         Imagem (visualizador de imagens MIMG, somente leitura)
   sapp/docs.sapp           Docs (leitor/editor de texto .txt; salva na pasta do usuario)
   sapp/pacote.sapp         Pacotes (lista e instala os .app externos do GitHub)
+  sapp/tarefas.sapp        Tarefas (gerenciador de tarefas: PID, estado, CPU e memoria)
   usr/imagem.img           cabecalho do decodificador de imagens MIMG
   usr/libimagem.img        decodificador de imagens MIMG compilado
   imagem/logo.img          logo do boot (exibida 3 s antes do shell)

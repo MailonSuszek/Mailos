@@ -11,6 +11,8 @@
  *   config                  abre as Configuracoes (janela grafica: atualizar,
  *                           rede, sistema e sobre; atualizar so no sistema
  *                           do disco)
+ *   tarefas                 abre o Gerenciador de Tarefas (janela grafica:
+ *                           tarefas do sistema, memoria e tempo ligado)
  *   desligar                desliga o computador (ACPI/fallback legado)
  *   reiniciar               reinicia o computador
  *   ajuda                   mostra estes comandos
@@ -65,12 +67,16 @@ extern int  docs_abertos(void);
 extern int  pac_iniciar(void);
 extern void pac_bombear(void);
 extern int  pac_abertos(void);
+extern int  tar_iniciar(void);
+extern void tar_bombear(void);
+extern int  tar_abertos(void);
 static int app_arquivos_carregado;
 static int app_ultra_carregado;
 static int app_config_carregado;
 static int app_imagem_carregado;
 static int app_docs_carregado;
 static int app_pacote_carregado;
+static int app_tarefas_carregado;
 
 /* Aplicativos de sistema: cada um e um .sapp SEPARADO, carregado na sua
  * propria area reservada da imagem (ver src/userspace/shell.ld). O shell
@@ -78,15 +84,17 @@ static int app_pacote_carregado;
  * a entrada pedida. Os apps rodam em passos cooperativos (bombear) enquanto
  * o shell continua funcionando. O shell.usr nao leva as secoes .app_*.
  * Os executaveis (/sapp/arquivos.sapp, /sapp/ultra.sapp,
- * /sapp/configuracoes.sapp, /sapp/imagem.sapp e /sapp/docs.sapp) sao
- * extraidos das secoes .app_arquivos, .app_ultra, .app_config, .app_imagem e
- * .app_docs: cada arquivo tem so o seu aplicativo. */
+ * /sapp/configuracoes.sapp, /sapp/imagem.sapp, /sapp/docs.sapp,
+ * /sapp/pacote.sapp e /sapp/tarefas.sapp) sao extraidos das secoes
+ * .app_arquivos, .app_ultra, .app_config, .app_imagem, .app_docs,
+ * .app_pacote e .app_tarefas: cada arquivo tem so o seu aplicativo. */
 #define APP_ARQUIVOS_ENDERECO 0x40F00000u
 #define APP_ULTRA_ENDERECO    0x40F20000u
 #define APP_CONFIG_ENDERECO   0x40F40000u
 #define APP_IMAGEM_ENDERECO    0x40F60000u
 #define APP_DOCS_ENDERECO   0x40F80000u
 #define APP_PACOTE_ENDERECO 0x40FA0000u
+#define APP_TAREFAS_ENDERECO 0x40FC0000u
 
 /* origem do boot (1 = ISO), guardada para os pedidos atendidos na ociosidade */
 static int shell_origem_iso;
@@ -255,6 +263,7 @@ static void comando_arquivos(int origem_iso);
 static void comando_ultra(int origem_iso);
 static void comando_configuracoes(int origem_iso);
 static void comando_pac(int origem_iso);
+static void comando_tarefas(int origem_iso);
 static int shell_abrir_executavel(const char *caminho);
 
 static void bombear_apps(void)
@@ -303,6 +312,10 @@ static void bombear_apps(void)
     if (app_pacote_carregado) {
         pac_bombear();
         if (!pac_abertos()) app_pacote_carregado = 0;
+    }
+    if (app_tarefas_carregado) {
+        tar_bombear();
+        if (!tar_abertos()) app_tarefas_carregado = 0;
     }
 }
 
@@ -623,6 +636,7 @@ static int shell_abrir_executavel(const char *caminho)
         if (texto_igual(nome, "ultra.sapp")) { comando_ultra(shell_origem_iso); return 1; }
         if (texto_igual(nome, "configuracoes.sapp")) { comando_configuracoes(shell_origem_iso); return 1; }
         if (texto_igual(nome, "pacote.sapp")) { comando_pac(shell_origem_iso); return 1; }
+        if (texto_igual(nome, "tarefas.sapp")) { comando_tarefas(shell_origem_iso); return 1; }
         /* docs.sapp e imagem.sapp nao abrem por aqui: precisam de um arquivo
          * (documento/imagem) e sao abertos pelos visualizadores (.txt/.img) */
         return 0;
@@ -676,6 +690,17 @@ static void comando_pac(int origem_iso)
         print("Nao foi possivel abrir outra janela de Pacotes.\n");
 }
 
+static void comando_tarefas(int origem_iso)
+{
+    if (!garantir_app(origem_iso, "tarefas.sapp", APP_TAREFAS_ENDERECO,
+                      &app_tarefas_carregado)) {
+        print("Aplicativo nao encontrado: /sapp/tarefas.sapp\n");
+        return;
+    }
+    if (tar_iniciar() < 0)
+        print("Nao foi possivel abrir outra janela do Gerenciador de Tarefas.\n");
+}
+
 static void comando_desligar(void)
 {
     syscall(SYS_DESLIGAR, 0, 0, 0);
@@ -711,6 +736,7 @@ static void comando_ajuda(int origem_iso)
     print("  arquivos                abre o Gerenciador de Arquivos\n");
     print("  config                  abre as Configuracoes\n");
     print("  pac                     abre o gerenciador de pacotes (.app do GitHub)\n");
+    print("  tarefas                 abre o Gerenciador de Tarefas\n");
     print("  limpar                  limpa a tela\n");
     print("  desligar                desliga o computador\n");
     print("  reiniciar               reinicia o computador\n");
@@ -767,6 +793,8 @@ void _start(void)
             comando_configuracoes(origem_iso);
         } else if (texto_igual(palavra1, "pac")) {
             comando_pac(origem_iso);
+        } else if (texto_igual(palavra1, "tarefas")) {
+            comando_tarefas(origem_iso);
         } else if (texto_igual(palavra1, "limpar")) {
             comando_limpar();
         } else if (texto_igual(palavra1, "desligar")) {

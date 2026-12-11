@@ -140,6 +140,34 @@ tarefa_t *scheduler_tarefa_atual(void)
     return tarefa_atual;
 }
 
+/* Copia a visao das tarefas para o app Gerenciador de Tarefas. Roda com
+ * interrupcoes desligadas para a lista nao mudar no meio da copia. Tarefas
+ * livres e mortas ficam de fora. */
+int scheduler_listar_tarefas(info_tarefa_t *saida, int maximo)
+{
+    int total = 0;
+    u32 flags;
+
+    if (!saida || maximo <= 0) return 0;
+    flags = desabilitar_interrupcoes();
+    for (u32 i = 0; i < total_tarefas && total < maximo; i++) {
+        tarefa_t *t = tarefas[i];
+        info_tarefa_t *info;
+        if (!t) continue;
+        if (t->estado == TAREFA_LIVRE || t->estado == TAREFA_MORTA) continue;
+        info = &saida[total++];
+        info->pid = t->pid;
+        strncpy(info->nome, t->nome, MAILOS_TAREFA_NOME_MAX - 1);
+        info->nome[MAILOS_TAREFA_NOME_MAX - 1] = 0;
+        info->estado = (unsigned int)t->estado;
+        info->ticks = t->ticks;
+        info->prioridade = t->prioridade;
+        info->ocioso = t->ocioso;
+    }
+    restaurar_flags(flags);
+    return total;
+}
+
 void scheduler_encerrar_atual(void)
 {
     u32 flags = desabilitar_interrupcoes();

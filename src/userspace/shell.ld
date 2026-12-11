@@ -57,6 +57,12 @@ SECTIONS
     }
     ASSERT(. <= 0x40FC0000, "pacote passou da reserva da imagem")
 
+    .app_tarefas 0x40FC0000 : {
+        build/userspace/tar_tarefas.o(.text .text.* .rodata .rodata.* .data .data.* .bss .bss.*)
+        build/userspace/tar_interface.o(.text .text.* .rodata .rodata.* .data .data.* .bss .bss.*)
+    }
+    ASSERT(. <= 0x40FE0000, "tarefas passou da reserva da imagem")
+
     . = 0x40000000;
     .text : { *(.inicio) *(.text._start) *(.text*) }
     .rodata : { *(.rodata*) }
