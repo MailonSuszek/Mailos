@@ -184,12 +184,26 @@ Central de gerenciamento do sistema.
 
 Desligamento e reinicialização permanecem disponíveis pelo shell.
 
+### Pacotes — `pacote.sapp`
+
+Gerenciador dos aplicativos externos (`.app`) publicados nos Releases do repositório Mailos-pacotes no GitHub.
+
+- Consulta pela internet a lista de pacotes disponíveis.
+- Lista os pacotes com nome e tamanho.
+- Baixa e instala o pacote escolhido em `/aplicativos`.
+- Não precisa reiniciar: o aplicativo instalado já aparece em Configurações → Aplicativos.
+- Até duas janelas simultâneas.
+
+A consulta e o download dependem da rede configurada no Mailos.
+
 ### Aplicativos externos
 
 Além dos aplicativos de sistema (`.sapp`), o Mailos instala aplicativos externos (`.app`) na pasta `/aplicativos` da raiz:
 
 - No disco ficam gravados; pela ISO ficam na RAM e somem ao reiniciar.
 - A instalação aceita o `.app` direto ou um `.comp` (arquivo compactado do sistema), que é descompactado antes de instalar.
+- Cada `.app` leva no próprio binário um cabeçalho com o comando que registra no shell (ex.: a calculadora registra `calc`).
+- Com o app instalado, o comando já fica disponível (aparece em `ajuda` e roda no shell) - sem reiniciar.
 - Os aplicativos instalados aparecem em Configurações → Aplicativos.
 
 O formato `.comp` é próprio do Mailos: um cabeçalho com nome, tamanho e checksum seguido de um fluxo LZSS (implementado em `src/kernel/comp.c`). No host, `ferramentas/comp.py` compacta e extrai esses arquivos.
@@ -224,9 +238,12 @@ Digite `ajuda` para visualizar os comandos disponíveis.
 | `ultra`     | Abre o gerenciador de discos   |
 | `arquivos`  | Abre o Gerenciador de Arquivos |
 | `config`    | Abre as Configurações          |
+| `pacote`    | Abre o gerenciador de pacotes  |
 | `desligar`  | Desliga o computador           |
 | `reiniciar` | Reinicia o computador          |
 | `ajuda`     | Mostra os comandos disponíveis |
+
+Além dos comandos nativos, cada `.app` instalado registra o seu próprio comando (ex.: `calc`); eles aparecem em `ajuda` automaticamente.
 
 ---
 
@@ -279,10 +296,10 @@ O Mailos possui um mecanismo próprio de atualização pela internet, integrado 
 Cada compilação gera um pacote no formato:
 
 ```text
-0_27_2026_a.auto
+0_28_2026_a.auto
 ```
 
-A construção (`0.27.2026`) vira `0_27_2026` (pontos trocados por `_`) e a letra avança a cada compilação (`_a`, `_b`, ..., `_z`, `_aa`...). Quando a construção muda, a letra recomeça em `_a`.
+A construção (`0.28.2026`) vira `0_28_2026` (pontos trocados por `_`) e a letra avança a cada compilação (`_a`, `_b`, ..., `_z`, `_aa`...). Quando a construção muda, a letra recomeça em `_a`.
 
 Os pacotes são publicados nos Releases do GitHub. Os três Releases mais recentes com pacotes `.auto` ficam disponíveis para consulta pelo sistema.
 
@@ -307,7 +324,7 @@ O Mailos está em desenvolvimento ativo. Sua estrutura inclui inicialização pr
 
 **Versão atual:** Beta v0.1
 
-**Construção:** 0.27.2026
+**Construção:** 0.28.2026
 
 ---
 

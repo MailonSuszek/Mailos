@@ -1,0 +1,378 @@
+/* Mailos Beta v0.1 - Pacotes: entrada e laco de eventos
+ *
+ * Abre a janela do app, trata cliques, movimento e roda do mouse que o
+ * servidor grafico entrega pela fila de eventos e executa as acoes:
+ * consultar os pacotes .app do Mailos-pacotes no GitHub e instalar o
+ * escolhido (sem reiniciar). Desenho em interface.sapp.
+ *
+ * Modo cooperativo igual aos outros apps: cada instancia tem seu proprio
+ * estado e fila; a cada passo o estado da instancia e carregado no global
+ * "pac", processado e guardado de volta.
+ */
+#include "pacote.h"
+#include "grafico_protocolo.h"
+#include "janela.jan"
+#include "texto.str"
+#include "versao_util.h"
+
+pac_estado_t pac;
+
+void pac_definir_mensagem(const char *texto, int erro)
+{
+    texto_copiar(pac.mensagem, texto, sizeof(pac.mensagem));
+    pac.mensagem_erro = erro;
+    pac.precisa_redesenhar = 1;
+}
+
+static int pac_dentro(int x, int y, int bx, int by, int bl, int ba)
+{
+    return x >= bx && x < bx + bl && y >= by && y < by + ba;
+}
+
+/* Monta "inicio + codigo + fim" na mensagem de status (erro). */
+static void pac_mensagem_codigo(const char *inicio, int codigo, const char *fim)
+{
+    char numero[16];
+    char msg[192];
+    texto_copiar(msg, inicio, sizeof(msg));
+    if (codigo < 0) {
+        texto_concatenar(msg, "-", sizeof(msg));
+        pac_numero_texto((u32)(-codigo), numero, sizeof(numero));
+    } else {
+        pac_numero_texto((u32)codigo, numero, sizeof(numero));
+    }
+    texto_concatenar(msg, numero, sizeof(msg));
+    texto_concatenar(msg, fim, sizeof(msg));
+    pac_definir_mensagem(msg, 1);
+}
+
+/* ------------------------------------------------------------------------- */
+/* Acoes                                                                     */
+/* ------------------------------------------------------------------------- */
+static void pac_consultar(void)
+{
+    int total;
+
+    pac.total_pacotes = 0;
+    pac.item_selecionado = -1;
+    pac.item_hover = -1;
+    pac.rolagem = 0;
+    pac.instalado = 0;
+
+    pac_definir_mensagem("Consultando pacotes no GitHub...", 0);
+    pac_desenhar();   /* mostra o aviso antes da chamada demorada */
+
+    total = pac_syscall(SYS_GITHUB_LISTAR_APPS, (u32)pac.pacotes,
+                        ATUALIZACOES_MAXIMO, 0);
+    pac.listou = 1;
+    if (total < 0) {
+        pac_mensagem_codigo("Falha ao consultar o GitHub (erro ", total,
+                            "). Verifique a rede.");
+        return;
+    }
+    if (!total) {
+        pac_definir_mensagem(
+            "Nenhum pacote .app encontrado nos Releases.", 0);
+        return;
+    }
+
+    pac.total_pacotes = total;
+    pac.item_selecionado = 0;
+    {
+        char numero[16];
+        char msg[128];
+        pac_numero_texto((u32)total, numero, sizeof(numero));
+        texto_copiar(msg, numero, sizeof(msg));
+        texto_concatenar(msg,
+                         total == 1
+                             ? " pacote disponível. Selecione e instale."
+                             : " pacotes disponíveis. Selecione e instale.",
+                         sizeof(msg));
+        pac_definir_mensagem(msg, 0);
+    }
+}
+
+static void pac_instalar(void)
+{
+    char nome_salvo[64];
+    char caminho[128];
+    char nome_app[64];
+    int baixou, instalou, i;
+
+    if (pac.item_selecionado < 0 ||
+        pac.item_selecionado >= pac.total_pacotes) {
+        pac_definir_mensagem("Selecione um pacote na lista.", 1);
+        return;
+    }
+
+    for (i = 0; i < 64; i++) nome_salvo[i] = 0;
+    pac_definir_mensagem("Baixando e instalando o pacote...", 0);
+    pac_desenhar();   /* mostra o aviso antes da chamada demorada */
+
+    baixou = pac_syscall(SYS_GITHUB_BAIXAR_APP,
+                         (u32)pac.pacotes[pac.item_selecionado].nome,
+                         (u32)nome_salvo, 0);
+    if (baixou != 0) {
+        pac_mensagem_codigo("Falha ao baixar o pacote (erro ", baixou, ").");
+        return;
+    }
+    if (!nome_salvo[0]) {
+        /* usa o nome escolhido se o kernel nao preencheu */
+        for (i = 0; pac.pacotes[pac.item_selecionado].nome[i] && i < 63; i++)
+            nome_salvo[i] = pac.pacotes[pac.item_selecionado].nome[i];
+        nome_salvo[i] = 0;
+    }
+
+    texto_copiar(caminho, "/atualização/", sizeof(caminho));
+    texto_concatenar(caminho, nome_salvo, sizeof(caminho));
+    nome_app[0] = 0;
+    instalou = pac_syscall(SYS_INSTALAR_APP, (u32)caminho,
+                           (u32)nome_app, sizeof(nome_app));
+    if (instalou != 0) {
+        pac_mensagem_codigo("Falha ao instalar o pacote (erro ", instalou,
+                            ").");
+        return;
+    }
+
+    pac.instalado = 1;
+    {
+        char msg[192];
+        texto_copiar(msg, nome_app[0] ? nome_app : nome_salvo, sizeof(msg));
+        texto_concatenar(msg,
+                         " instalado. Sem reiniciar.",
+                         sizeof(msg));
+        pac_definir_mensagem(msg, 0);
+    }
+}
+
+/* ------------------------------------------------------------------------- */
+/* Eventos                                                                   */
+/* ------------------------------------------------------------------------- */
+static void pac_clique(int x, int y)
+{
+    for (int i = 0; i < pac.botoes_visiveis; i++) {
+        if (pac_dentro(x, y, pac.botao_x[i], pac.botao_y,
+                       pac.botao_largura[i], pac.botao_altura)) {
+            if (pac.botao_acao[i] == PAC_ACAO_VERIFICAR) pac_consultar();
+            else if (pac.botao_acao[i] == PAC_ACAO_INSTALAR) pac_instalar();
+            return;
+        }
+    }
+
+    if (pac.total_pacotes > 0 && x >= 0 && x < pac.largura &&
+        y >= pac.lista_y && y < pac.lista_y + pac.lista_altura) {
+        int linha = (y - pac.lista_y) / pac.linha_altura;
+        int indice = pac.rolagem + linha;
+        if (linha >= 0 && linha < pac.itens_visiveis &&
+            indice < pac.total_pacotes) {
+            pac.item_selecionado = indice;
+            pac.precisa_redesenhar = 1;
+        }
+    }
+}
+
+static void pac_atualizar_hover(int x, int y)
+{
+    int novo_item = -1;
+    int novo_botao = -1;
+
+    for (int i = 0; i < pac.botoes_visiveis; i++)
+        if (pac_dentro(x, y, pac.botao_x[i], pac.botao_y,
+                       pac.botao_largura[i], pac.botao_altura))
+            novo_botao = i;
+
+    if (pac.total_pacotes > 0 && x >= 0 && x < pac.largura &&
+        y >= pac.lista_y && y < pac.lista_y + pac.lista_altura) {
+        int linha = (y - pac.lista_y) / pac.linha_altura;
+        int indice = pac.rolagem + linha;
+        if (linha >= 0 && linha < pac.itens_visiveis &&
+            indice < pac.total_pacotes)
+            novo_item = indice;
+    }
+
+    if (novo_item != pac.item_hover || novo_botao != pac.botao_hover) {
+        pac.item_hover = novo_item;
+        pac.botao_hover = novo_botao;
+        pac.precisa_redesenhar = 1;
+    }
+}
+
+static void pac_roda(int passos)
+{
+    int maximo;
+    if (pac.total_pacotes <= 0 || pac.itens_visiveis <= 0) return;
+    maximo = pac.total_pacotes - pac.itens_visiveis;
+    if (maximo < 0) maximo = 0;
+    pac.rolagem += passos;
+    if (pac.rolagem < 0) pac.rolagem = 0;
+    if (pac.rolagem > maximo) pac.rolagem = maximo;
+    pac.precisa_redesenhar = 1;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Instancias                                                                */
+/* ------------------------------------------------------------------------- */
+typedef struct {
+    int usado;
+    int janela;
+    int fila_total;
+    grafico_evento_t fila[PAC_FILA_EVENTOS];
+    pac_estado_t estado;
+} pac_instancia_t;
+
+static pac_instancia_t instancias[PAC_MAX_INSTANCIAS];
+
+/* copia por bytes (o espaco de usuario freestanding nao tem memcpy) */
+static void pac_bytes_copiar(void *destino, const void *origem, unsigned int n)
+{
+    unsigned char *d = (unsigned char *)destino;
+    const unsigned char *o = (const unsigned char *)origem;
+    while (n--) *d++ = *o++;
+}
+
+static void pac_usar(int id)
+{
+    pac_bytes_copiar(&pac, &instancias[id].estado, sizeof(pac));
+}
+static void pac_guardar(int id)
+{
+    pac_bytes_copiar(&instancias[id].estado, &pac, sizeof(pac));
+}
+
+/* Descarta os eventos ainda na fila da janela que acabou de fechar. */
+static void pac_descartar_eventos(int janela)
+{
+    grafico_evento_t descarte;
+    while (janela_evento_janela(janela, &descarte)) { }
+}
+
+/* Geometria inicial da janela: cabe na tela com folga nos dois sentidos. */
+static void pac_geometria_inicial(int id, int *x, int *y,
+                                  int *largura, int *altura)
+{
+    int tela_largura = 1024;
+    int tela_altura = 768;
+    fer_modo_t modo;
+    if (fer_iniciar(&modo) && modo.largura && modo.altura) {
+        tela_largura = (int)modo.largura;
+        tela_altura = (int)modo.altura;
+    }
+
+    int l = tela_largura - 160;
+    int a = tela_altura - 160;
+    if (l > 720) l = 720;
+    if (a > 520) a = 520;
+    if (l < 320) l = 320;
+    if (a < 240) a = 240;
+
+    *largura = l;
+    *altura = a;
+    *x = (tela_largura - l) / 2 + id * 24;
+    *y = (tela_altura - a) / 2 + id * 24;
+}
+
+/* Abre uma nova instancia de Pacotes (janela propria).
+ * Retorno: id da instancia (>= 0) ou -1 se nao ha vaga/janela. */
+int pac_iniciar(void)
+{
+    int id = -1;
+    for (int i = 0; i < PAC_MAX_INSTANCIAS; i++)
+        if (!instancias[i].usado) { id = i; break; }
+    if (id < 0) return -1;
+
+    mem_definir(&pac, 0, sizeof(pac));
+    pac.item_selecionado = -1;
+    pac.item_hover = -1;
+    pac.botao_hover = -1;
+
+    char titulo[GRAF_TITULO_MAX];
+    int x, y, largura, altura;
+    versao_nome(titulo, sizeof(titulo), "PACOTES");
+    if (id > 0) texto_concatenar(titulo, " 2", sizeof(titulo));
+    pac_geometria_inicial(id, &x, &y, &largura, &altura);
+    pac.janela = janela_abrir(titulo, x, y, largura, altura);
+    if (pac.janela < 0) return -1;
+
+    pac_fonte_carregar();
+    pac_definir_mensagem(
+        "Pacotes .app do Mailos-pacotes (GitHub Releases).", 0);
+
+    instancias[id].usado = 1;
+    instancias[id].janela = pac.janela;
+    instancias[id].fila_total = 0;
+    pac_guardar(id);
+    return id;
+}
+
+/* Um passo da instancia: processa os eventos que chegaram para ela e
+ * redesenha se preciso. Nao bloqueia - o shell continua rodando. */
+static void pac_passo(int id)
+{
+    pac_usar(id);
+
+    if (!janela_ativa(pac.janela)) {
+        pac_descartar_eventos(pac.janela);
+        instancias[id].usado = 0;
+        return;
+    }
+
+    {
+        janela_superficie_t superficie;
+        if (janela_superficie(pac.janela, &superficie) == 0 &&
+            (superficie.largura != pac.largura ||
+             superficie.altura != pac.altura))
+            pac.precisa_redesenhar = 1;
+    }
+
+    for (int e = 0; e < instancias[id].fila_total; e++) {
+        grafico_evento_t *evento = &instancias[id].fila[e];
+        if (evento->tipo == GRAF_EVENTO_MOVER) {
+            if (!pac.botao_pressionado)
+                pac_atualizar_hover(evento->x, evento->y);
+        } else if (evento->tipo == GRAF_EVENTO_BOTAO_BAIXO) {
+            pac.botao_pressionado = 1;
+            pac_clique(evento->x, evento->y);
+        } else if (evento->tipo == GRAF_EVENTO_BOTAO_CIMA) {
+            pac.botao_pressionado = 0;
+        } else if (evento->tipo == GRAF_EVENTO_RODA) {
+            pac_roda(evento->codigo);
+        }
+    }
+    instancias[id].fila_total = 0;
+
+    /* primeira abertura: consulta o GitHub sozinho (uma vez) */
+    if (!pac.listou && !pac.consultando) {
+        pac.consultando = 1;
+        pac_consultar();
+    }
+
+    if (pac.precisa_redesenhar) {
+        pac_desenhar();
+        pac.precisa_redesenhar = 0;
+    }
+    pac_guardar(id);
+}
+
+/* Distribui os eventos do servidor grafico para a instancia dona da janela
+ * e roda um passo de cada uma. Chamado pelo shell no laco ocioso. */
+void pac_bombear(void)
+{
+    for (int i = 0; i < PAC_MAX_INSTANCIAS; i++) {
+        grafico_evento_t evento;
+        if (!instancias[i].usado) continue;
+        while (instancias[i].fila_total < PAC_FILA_EVENTOS &&
+               janela_evento_janela(instancias[i].janela, &evento)) {
+            pac_bytes_copiar(&instancias[i].fila[instancias[i].fila_total++],
+                             &evento, sizeof(evento));
+        }
+        pac_passo(i);
+    }
+}
+
+int pac_abertos(void)
+{
+    int total = 0;
+    for (int i = 0; i < PAC_MAX_INSTANCIAS; i++)
+        if (instancias[i].usado) total++;
+    return total;
+}

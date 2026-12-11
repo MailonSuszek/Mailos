@@ -51,6 +51,12 @@ SECTIONS
     }
     ASSERT(. <= 0x40FA0000, "docs passou da reserva da imagem")
 
+    .app_pacote 0x40FA0000 : {
+        build/userspace/pac_pacote.o(.text .text.* .rodata .rodata.* .data .data.* .bss .bss.*)
+        build/userspace/pac_interface.o(.text .text.* .rodata .rodata.* .data .data.* .bss .bss.*)
+    }
+    ASSERT(. <= 0x40FC0000, "pacote passou da reserva da imagem")
+
     . = 0x40000000;
     .text : { *(.inicio) *(.text._start) *(.text*) }
     .rodata : { *(.rodata*) }

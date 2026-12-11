@@ -436,6 +436,38 @@ void syscall_despachar(registros_t *r)
                         (pacote_atualizacao_t *)r->ecx, maximo);
             break;
         }
+        case SYS_GITHUB_LISTAR_APPS: {
+            /* ebx = buffer pacote_atualizacao_t[], ecx = maximo */
+            u32 maximo = r->ecx > ATUALIZACOES_MAXIMO
+                             ? ATUALIZACOES_MAXIMO : r->ecx;
+            if (!maximo ||
+                !usuario_memoria_valida(r->ebx,
+                                        maximo * sizeof(pacote_atualizacao_t))) {
+                r->eax = (u32)-1;
+                break;
+            }
+            r->eax = (u32)github_listar_apps(
+                         (pacote_atualizacao_t *)r->ebx, maximo);
+            break;
+        }
+        case SYS_GITHUB_BAIXAR_APP: {
+            /* ebx = nome do asset, ecx = buffer para nome salvo (64 bytes) */
+            char nome[SYSCALL_NOME_MAX];
+            char *saida = 0;
+            if (syscall_texto(nome, r->ebx, sizeof(nome)) < 0) {
+                r->eax = (u32)-1;
+                break;
+            }
+            if (r->ecx) {
+                if (!usuario_memoria_valida(r->ecx, SYSCALL_NOME_MAX)) {
+                    r->eax = (u32)-1;
+                    break;
+                }
+                saida = (char *)r->ecx;
+            }
+            r->eax = (u32)github_baixar_app(nome, saida, SYSCALL_NOME_MAX);
+            break;
+        }
         case SYS_SOBRE:
             /* ebx = info_sistema_t: versao, construcao, ultima atualizacao
              * e origem do boot */

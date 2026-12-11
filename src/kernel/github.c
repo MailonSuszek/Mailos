@@ -450,3 +450,216 @@ int github_baixar_atualizacao(const char *repo, const char *nome,
     }
     return 0;
 }
+
+/* ------------------------------------------------------------------------- */
+/* Aplicativos externos (.app) do repositorio Mailos-pacotes                 */
+/* ------------------------------------------------------------------------- */
+
+/* Monta https://api.github.com/repos/<repo>/releases?per_page=10 */
+static int gh_url_releases(const char *repo, char *url, u32 tam)
+{
+    const char *pedacos[3];
+    u32 n = 0;
+    pedacos[0] = "https://" GH_HOST_API "/repos/";
+    pedacos[1] = repo;
+    pedacos[2] = "/releases?per_page=10";
+    for (int p = 0; p < 3; p++) {
+        for (u32 i = 0; pedacos[p][i]; i++) {
+            if (n + 1 >= tam) return -1;
+            url[n++] = pedacos[p][i];
+        }
+    }
+    url[n] = 0;
+    return 0;
+}
+
+/* Baixa a lista de Releases do repositorio para um buffer de JSON.
+ * Retorno: 0 ok (json/total preenchidos); negativo em erro. */
+static int gh_obter_releases(const char *repo, u8 **json_out, u32 *total_out)
+{
+    char url[256];
+    u8 *json;
+    u32 total = 0;
+    int r;
+
+    if (gh_url_releases(repo, url, sizeof(url)) != 0) return -1;
+    json = (u8 *)kmalloc(GH_MAX_JSON);
+    if (!json) return -10;
+    memset(json, 0, GH_MAX_JSON);
+
+    r = gh_obter_url(url, json, GH_MAX_JSON - 1, &total);
+    if (r < 0) {
+        kfree(json);
+        return r;
+    }
+    if (total >= GH_MAX_JSON) total = GH_MAX_JSON - 1;
+    json[total] = 0;
+    *json_out = json;
+    *total_out = total;
+    return 0;
+}
+
+/* Procura um asset pelo nome EXATO (qualquer extensao) e guarda nome+URL. */
+static int gh_encontrar_asset_nome(const char *json, u32 limite,
+                                   const char *nome_pedido, gh_asset_t *saida)
+{
+    const char *p = json;
+    const char *fim = json + limite;
+
+    while (p < fim) {
+        const char *nome_pos = gh_acha(p, "\"name\":\"", (u32)(fim - p));
+        const char *v;
+        char nome[64];
+        u32 n = 0;
+        if (!nome_pos) break;
+        v = nome_pos + 8;
+        while (v < fim && *v && *v != '"' && n + 1 < sizeof(nome)) nome[n++] = *v++;
+        nome[n] = 0;
+        if (gh_igual(nome, nome_pedido)) {
+            char url[256];
+            u32 janela = (u32)(fim - nome_pos);
+            url[0] = 0;
+            if (janela > 1024) janela = 1024;
+            if (!gh_extrair_string(nome_pos, janela, "browser_download_url",
+                                   url, sizeof(url))) {
+                janela = (u32)(fim - nome_pos);
+                if (janela > 4096) janela = 4096;
+                gh_extrair_string(nome_pos, janela, "browser_download_url",
+                                  url, sizeof(url));
+            }
+            if (url[0]) {
+                memset(saida, 0, sizeof(*saida));
+                strncpy(saida->nome, nome, sizeof(saida->nome) - 1);
+                strncpy(saida->url, url, sizeof(saida->url) - 1);
+                return 1;
+            }
+        }
+        p = nome_pos + 8;
+    }
+    return 0;
+}
+
+/* Grava o pacote baixado em /atualização/<nome> (mesmo destino dos .auto). */
+static int gh_salvar_em_atualizacao(const char *nome, const u8 *dados,
+                                    u32 tamanho)
+{
+    char caminho[160];
+    u32 base, j = 0;
+    int fd, escrito;
+
+    strcpy(caminho, "/atualização/");
+    base = (u32)strlen(caminho);
+    while (nome[j] && base + j + 1 < sizeof(caminho)) {
+        caminho[base + j] = nome[j];
+        j++;
+    }
+    caminho[base + j] = 0;
+
+    vfs_criar("/atualização", VFS_TIPO_DIR);
+    vfs_remover(caminho);
+    if (!vfs_criar(caminho, VFS_TIPO_ARQUIVO)) return -50;
+    fd = vfs_abrir(caminho, VFS_ESCREVER);
+    if (fd < 0) return -51;
+    escrito = vfs_escrever(fd, dados, tamanho);
+    vfs_fechar(fd);
+    if (escrito < 0 || (u32)escrito != tamanho) return -52;
+    return 0;
+}
+
+int github_listar_apps(pacote_atualizacao_t *lista, u32 maximo)
+{
+    u8 *json = 0;
+    u32 total = 0;
+    u32 encontrados = 0;
+    const char *p;
+    const char *fim;
+    int r;
+
+    if (!lista || !maximo) return -1;
+    r = gh_obter_releases(GITHUB_REPO_PACOTES, &json, &total);
+    if (r < 0) return r;
+
+    /* Os .app sao publicados como .comp (o GitHub recusa a extensao .app
+     * no nome do asset): lista somente os assets .comp dos Releases. */
+    p = (const char *)json;
+    fim = (const char *)json + total;
+    while (p < fim && encontrados < maximo) {
+        const char *nome_pos = gh_acha(p, "\"name\":\"", (u32)(fim - p));
+        const char *v;
+        char nome[64];
+        u32 n = 0;
+        if (!nome_pos) break;
+        v = nome_pos + 8;
+        while (v < fim && *v && *v != '"' && n + 1 < sizeof(nome)) nome[n++] = *v++;
+        nome[n] = 0;
+        if (gh_termina_com(nome, ".comp")) {
+            int dup = 0;
+            for (u32 k = 0; k < encontrados; k++) {
+                if (gh_igual(lista[k].nome, nome)) { dup = 1; break; }
+            }
+            if (!dup) {
+                u32 janela = (u32)(fim - nome_pos);
+                memset(&lista[encontrados], 0, sizeof(lista[encontrados]));
+                strncpy(lista[encontrados].nome, nome,
+                        sizeof(lista[encontrados].nome) - 1);
+                if (janela > 4096) janela = 4096;
+                const char *sp = gh_acha(nome_pos, "\"size\":", janela);
+                if (sp) {
+                    u32 sz = 0;
+                    sp += 7;
+                    while (*sp >= '0' && *sp <= '9') {
+                        sz = sz * 10 + (u32)(*sp - '0');
+                        sp++;
+                    }
+                    lista[encontrados].tamanho = sz;
+                }
+                encontrados++;
+            }
+        }
+        p = nome_pos + 8;
+    }
+
+    kfree(json);
+    return (int)encontrados;
+}
+
+int github_baixar_app(const char *nome, char *nome_salvo, u32 tam)
+{
+    u8 *json = 0;
+    u32 total = 0;
+    gh_asset_t asset;
+    u8 *pacote;
+    u32 tam_pacote = 0;
+    int r;
+
+    if (!nome || !nome[0]) return -1;
+    r = gh_obter_releases(GITHUB_REPO_PACOTES, &json, &total);
+    if (r < 0) return r;
+
+    memset(&asset, 0, sizeof(asset));
+    if (!gh_encontrar_asset_nome((const char *)json, total, nome, &asset)) {
+        kfree(json);
+        return -30; /* nao encontrado */
+    }
+    kfree(json);
+
+    pacote = (u8 *)kmalloc(GH_MAX_PKG);
+    if (!pacote) return -11;
+    memset(pacote, 0, GH_MAX_PKG);
+
+    r = gh_obter_url(asset.url, pacote, GH_MAX_PKG, &tam_pacote);
+    if (r < 0 || tam_pacote == 0 || tam_pacote >= GH_MAX_PKG) {
+        kfree(pacote);
+        return (r < 0) ? (-40 + r) : -46;
+    }
+
+    r = gh_salvar_em_atualizacao(asset.nome, pacote, tam_pacote);
+    kfree(pacote);
+    if (r < 0) return r;
+
+    if (nome_salvo && tam > 0) {
+        strncpy(nome_salvo, asset.nome, tam - 1);
+        nome_salvo[tam - 1] = 0;
+    }
+    return 0;
+}

@@ -9,6 +9,7 @@ sapp/arquivos.sapp
 sapp/configuracoes.sapp
 sapp/docs.sapp
 sapp/imagem.sapp
+sapp/pacote.sapp
 sapp/ultra.sapp
 usr/console.con
 usr/eventos.evt

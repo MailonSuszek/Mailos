@@ -81,6 +81,8 @@ enum {
     SYS_LISTAR_APPS = 46,
     SYS_INSTALAR_APP = 47,
     SYS_REMOVER_APP = 48,
+    SYS_GITHUB_LISTAR_APPS = 49,
+    SYS_GITHUB_BAIXAR_APP = 50,
     SYS_YIELD = SYS_CEDER
 };
 
@@ -265,6 +267,21 @@ typedef struct {
     unsigned int nativo;   /* 1 = .sapp do sistema; 0 = .app instalado */
 } info_app_t;
 
+/* Cabecalho no comeco de um .app externo (secao .inicio): identifica o
+ * aplicativo e o comando que ele registra no shell. O shell le este
+ * cabecalho na hora de procurar o comando - instalar um .app ja deixa o
+ * comando disponivel, sem reiniciar. */
+#define MAILOS_APP_MAGIA      0x5050414Du /* "MAPP" em little-endian */
+#define MAILOS_APP_VERSAO     1
+#define MAILOS_APP_COMANDO_MAX 16
+
+typedef struct {
+    unsigned int magia;                    /* MAILOS_APP_MAGIA */
+    unsigned int versao;                   /* MAILOS_APP_VERSAO */
+    char comando[MAILOS_APP_COMANDO_MAX];   /* ex.: "calc" */
+    unsigned int entrada;                  /* endereco de _start ja carregado */
+} cabecalho_app_t;
+
 /* ------------------------------------------------------------------------- */
 /* Imagens MIMG (.img): leitor do nucleo e decodificador de /usr            */
 /*                                                                          */
@@ -308,6 +325,7 @@ _Static_assert(sizeof(evento_entrada_t) == 40,
                "layout de evento_entrada_t mudou");
 _Static_assert(sizeof(vfs_info_t) == 80, "layout de vfs_info_t mudou");
 _Static_assert(sizeof(info_app_t) == 72, "layout de info_app_t mudou");
+_Static_assert(sizeof(cabecalho_app_t) == 28, "layout de cabecalho_app_t mudou");
 _Static_assert(sizeof(cabecalho_mimg_t) == 24, "layout de cabecalho_mimg_t mudou");
 _Static_assert(__builtin_offsetof(cabecalho_mimg_t, passo) == 12,
                "offset de passo no MIMG mudou");

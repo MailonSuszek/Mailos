@@ -1,0 +1,509 @@
+/* Mailos Beta v0.1 - Pacotes: interface
+ *
+ * Fonte e texto da area interna da janela, metricas do layout (lista e
+ * botoes) e desenho completo da tela do app: os pacotes .app disponiveis no
+ * GitHub, a selecao e os botoes Verificar/Instalar.
+ */
+#include "pacote.h"
+#include "janela.jan"
+#include "fonte5x7.h"
+#include "texto.str"
+
+#define COR_BRANCO          FER_RGB(255, 255, 255)
+#define COR_FUNDO           FER_RGB(248, 250, 253)
+#define COR_BARRA           FER_RGB(238, 242, 248)
+#define COR_BARRA_BORDA     FER_RGB(212, 221, 233)
+#define COR_TEXTO           FER_RGB(43, 58, 85)
+#define COR_TEXTO_FRACO     FER_RGB(122, 136, 158)
+#define COR_AZUL            FER_RGB(52, 101, 164)
+#define COR_AZUL_CLARO      FER_RGB(216, 230, 247)
+#define COR_HOVER           FER_RGB(244, 248, 253)
+#define COR_LINHA           FER_RGB(237, 241, 246)
+#define COR_BOTAO           FER_RGB(255, 255, 255)
+#define COR_BOTAO_BORDA     FER_RGB(198, 208, 222)
+#define COR_BOTAO_OFF       FER_RGB(240, 243, 247)
+#define COR_BOTAO_BORDA_OFF FER_RGB(216, 222, 231)
+#define COR_DESATIVADO      FER_RGB(176, 186, 202)
+#define COR_VERDE           FER_RGB(46, 140, 64)
+#define COR_VERMELHO        FER_RGB(190, 55, 55)
+
+static unsigned char pac_fonte_arquivo[PAC_FONTE_TAMANHO];
+pac_fonte_t pac_fonte;
+
+/* Janela pequena: usa a fonte 5x7 em escala 1 no lugar da 12x24. */
+static int pac_compacto;
+
+/* Carrega /usr/mailos-12x24.fnt (disco/ISO), /fontes/mailos-12x24.fnt
+ * (disco instalado) ou /iso/usr/mailos-12x24.fnt (boot pelo CD).
+ * Sem a fonte do sistema, usa a 5x7 em escala 2. */
+void pac_fonte_carregar(void)
+{
+    static const char *const caminhos[] = {
+        "/usr/mailos-12x24.fnt",
+        "/fontes/mailos-12x24.fnt",
+        "/iso/usr/mailos-12x24.fnt",
+    };
+    pac_fonte.dados = 0;
+    pac_fonte.largura = 5;
+    pac_fonte.altura = 7;
+    pac_fonte.escala = 2;
+    for (u32 i = 0; i < sizeof(caminhos) / sizeof(caminhos[0]); i++) {
+        int fd = pac_syscall(SYS_ABRIR, (u32)caminhos[i], 1, 0);
+        int total = 0;
+        if (fd < 0) continue;
+        while (total < PAC_FONTE_TAMANHO) {
+            int lido = pac_syscall(SYS_LER_ARQUIVO, (u32)fd,
+                                   (u32)(pac_fonte_arquivo + total),
+                                   (u32)(PAC_FONTE_TAMANHO - total));
+            if (lido <= 0) break;
+            total += lido;
+        }
+        pac_syscall(SYS_FECHAR, (u32)fd, 0, 0);
+        if (total == PAC_FONTE_TAMANHO) {
+            pac_fonte.dados = pac_fonte_arquivo;
+            pac_fonte.largura = 12;
+            pac_fonte.altura = 24;
+            pac_fonte.escala = 1;
+            return;
+        }
+    }
+}
+
+int pac_texto_altura(void)
+{
+    return pac_compacto ? 7 : pac_fonte.altura * pac_fonte.escala;
+}
+
+int pac_texto_avanco(void)
+{
+    return pac_compacto ? 6 : (pac_fonte.largura + 1) * pac_fonte.escala;
+}
+
+/* Decodifica um caractere UTF-8 e avanca o ponteiro. */
+static u32 pac_utf8_cp(const char **texto)
+{
+    const unsigned char *t = (const unsigned char *)*texto;
+    unsigned char b = t[0];
+    u32 cp;
+    int extra;
+    if (b < 0x80) { cp = b; extra = 0; }
+    else if ((b & 0xE0) == 0xC0) { cp = b & 0x1F; extra = 1; }
+    else if ((b & 0xF0) == 0xE0) { cp = b & 0x0F; extra = 2; }
+    else if ((b & 0xF8) == 0xF0) { cp = b & 0x07; extra = 3; }
+    else { *texto += 1; return '?'; }
+    for (int i = 1; i <= extra; i++) {
+        if ((t[i] & 0xC0) != 0x80) { *texto += 1; return '?'; }
+        cp = (cp << 6) | (t[i] & 0x3F);
+    }
+    *texto += 1 + extra;
+    return cp;
+}
+
+/* Codigo Unicode -> glifo da fonte (a fonte so tem ASCII de verdade). */
+static u32 pac_glifo(u32 cp)
+{
+    switch (cp) {
+        case 0xC1: case 0xC0: case 0xC2: case 0xC3: return 'A';
+        case 0xC7: return 'C';
+        case 0xC9: case 0xCA: return 'E';
+        case 0xCD: return 'I';
+        case 0xD3: case 0xD4: case 0xD5: return 'O';
+        case 0xDA: case 0xDC: return 'U';
+        case 0xE1: case 0xE0: case 0xE2: case 0xE3: return 'a';
+        case 0xE7: return 'c';
+        case 0xE9: case 0xEA: return 'e';
+        case 0xED: return 'i';
+        case 0xF3: case 0xF4: case 0xF5: return 'o';
+        case 0xFA: case 0xFC: return 'u';
+        case 0xA0: return ' ';
+        case 0xBA: return 'o';
+        case 0xAA: return 'a';
+        default: break;
+    }
+    return cp < 128 ? cp : '?';
+}
+
+/* Quantidade de caracteres (codigos), nao de bytes. */
+static int pac_texto_caracteres(const char *texto)
+{
+    int n = 0;
+    if (!texto) return 0;
+    while (*texto) { pac_utf8_cp(&texto); n++; }
+    return n;
+}
+
+int pac_texto_largura(const char *texto)
+{
+    return pac_texto_caracteres(texto) * pac_texto_avanco();
+}
+
+/* Desenha um texto no buffer (pixels acesos do glifo; fundo preservado). */
+void pac_texto(fer_buffer_t *b, int x, int y, const char *texto, u32 cor)
+{
+    int cursor = x;
+    int escala = pac_compacto ? 1 : pac_fonte.escala;
+    if (!texto) return;
+    while (*texto) {
+        unsigned int c = (unsigned int)pac_glifo(pac_utf8_cp(&texto));
+        if (!pac_compacto && pac_fonte.dados) {
+            const unsigned char *glifo =
+                pac_fonte.dados + (u32)c * pac_fonte.altura * 2;
+            for (int linha = 0; linha < pac_fonte.altura; linha++) {
+                unsigned int bits =
+                    ((unsigned int)glifo[linha * 2] << 8) | glifo[linha * 2 + 1];
+                for (int coluna = 0; coluna < pac_fonte.largura; coluna++)
+                    if (bits & (0x8000u >> coluna))
+                        fer_ponto(b, cursor + coluna, y + linha, cor);
+            }
+        } else {
+            const unsigned char *linhas = fonte5x7_glifo((char)c);
+            if (linhas) {
+                for (int linha = 0; linha < 7; linha++)
+                    for (int coluna = 0; coluna < 5; coluna++)
+                        if (linhas[linha] & (0x10 >> coluna))
+                            fer_ponto(b, cursor + coluna * escala,
+                                      y + linha * escala, cor);
+            }
+        }
+        cursor += pac_texto_avanco();
+    }
+}
+
+/* Texto cortado no espaco maximo, terminando com "..." se nao couber. */
+void pac_texto_limite(fer_buffer_t *b, int x, int y, const char *texto,
+                      u32 cor, int maximo)
+{
+    int avanco = pac_texto_avanco();
+    char parte[80];
+    int n = 0;
+    int cabe;
+    if (maximo < avanco || !texto) return;
+    cabe = maximo / avanco;
+    if (cabe > (int)sizeof(parte) - 4) cabe = (int)sizeof(parte) - 4;
+    int truncar = pac_texto_caracteres(texto) > cabe;
+    int alvo = truncar ? cabe - 3 : cabe;
+    const char *t = texto;
+    for (int i = 0; i < alvo && *t; i++) {
+        const char *ini = t;
+        pac_utf8_cp(&t);
+        int tam = (int)(t - ini);
+        if (n + tam >= (int)sizeof(parte) - 3) break;
+        for (int k = 0; k < tam; k++) parte[n + k] = ini[k];
+        n += tam;
+    }
+    if (truncar) { parte[n++] = '.'; parte[n++] = '.'; parte[n++] = '.'; }
+    parte[n] = 0;
+    pac_texto(b, x, y, parte, cor);
+}
+
+/* Forma a proxima linha do texto quebrado na largura: copia em "parte" e
+ * avanca *texto. Retorno: 1 = linha formada; 0 = texto acabou (ou sem espaco). */
+static int pac_proxima_linha(const char **texto, int largura, char *parte,
+                             int tamanho_parte)
+{
+    int avanco = pac_texto_avanco();
+    int maximo = largura / avanco;
+    const char *inicio = *texto;
+    const char *t = inicio;
+    int n = 0;               /* caracteres copiados */
+    int bytes = 0;           /* bytes copiados */
+    int ultimo_espaco = -1;  /* posicao (bytes) do ultimo espaco */
+
+    if (!*t || maximo < 1) return 0;
+    if (maximo > tamanho_parte - 1) maximo = tamanho_parte - 1;
+    while (*t && n < maximo) {
+        const char *antes = t;
+        pac_utf8_cp(&t);
+        /* multibyte nao pode estourar "parte" (1 caractere = ate 4 bytes) */
+        if ((int)(t - inicio) > tamanho_parte - 1) {
+            t = antes;
+            break;
+        }
+        if (*antes == ' ') ultimo_espaco = bytes;
+        bytes = (int)(t - inicio);
+        n++;
+    }
+    if (*t && ultimo_espaco > 0) {
+        /* ainda ha texto: quebra no espaco para nao cortar a palavra */
+        bytes = ultimo_espaco;
+        t = inicio + bytes;
+    }
+    for (int i = 0; i < bytes; i++) parte[i] = inicio[i];
+    parte[bytes] = 0;
+    while (*t == ' ') t++;
+    *texto = t;
+    return 1;
+}
+
+/* Texto quebrado em varias linhas dentro da largura, quebrando nos espacos.
+ * Para no limite vertical. Retorno: y depois da ultima linha desenhada. */
+static int pac_texto_quebrado(fer_buffer_t *b, int x, int y, const char *texto,
+                             u32 cor, int largura, int limite_y)
+{
+    char parte[96];
+    while (y + pac_texto_altura() <= limite_y &&
+           pac_proxima_linha(&texto, largura, parte, sizeof(parte))) {
+        pac_texto(b, x, y, parte, cor);
+        y += pac_texto_altura() + 2;
+    }
+    return y;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Conversao de numeros                                                      */
+/* ------------------------------------------------------------------------- */
+void pac_numero_texto(u32 valor, char *saida, int maximo)
+{
+    char invertido[16];
+    int n = 0, pos = 0;
+    if (maximo <= 0) return;
+    if (!valor) invertido[n++] = '0';
+    while (valor && n < (int)sizeof(invertido)) {
+        invertido[n++] = (char)('0' + (valor % 10));
+        valor /= 10;
+    }
+    while (n > 0 && pos < maximo - 1) saida[pos++] = invertido[--n];
+    saida[pos] = 0;
+}
+
+void pac_tamanho_texto(u32 bytes, char *saida, int maximo)
+{
+    char num[16];
+    if (bytes >= 1024u * 1024u) {
+        pac_numero_texto(bytes / (1024u * 1024u), num, sizeof(num));
+        texto_copiar(saida, num, maximo);
+        texto_concatenar(saida, " MB", maximo);
+    } else if (bytes >= 1024u) {
+        pac_numero_texto(bytes / 1024u, num, sizeof(num));
+        texto_copiar(saida, num, maximo);
+        texto_concatenar(saida, " KB", maximo);
+    } else {
+        pac_numero_texto(bytes, num, sizeof(num));
+        texto_copiar(saida, num, maximo);
+        texto_concatenar(saida, " B", maximo);
+    }
+}
+
+/* ------------------------------------------------------------------------- */
+/* Layout                                                                    */
+/* ------------------------------------------------------------------------- */
+static void pac_adicionar_botao(int *x, const char *rotulo, int acao)
+{
+    int i = pac.botoes_visiveis;
+    int largura;
+    if (i >= 4) return;
+    largura = pac_texto_largura(rotulo) + 24;
+    /* nao deixa o botao passar da borda direita: encolhe ou nem entra */
+    if (*x + largura > pac.largura - 8)
+        largura = pac.largura - 8 - *x;
+    if (largura < 24) return;
+    pac.botao_x[i] = *x;
+    pac.botao_largura[i] = largura;
+    pac.botao_acao[i] = acao;
+    pac.botoes_visiveis++;
+    *x += largura + 8;
+}
+
+void pac_metricas(void)
+{
+    int th;
+
+    if (pac.largura < 1) pac.largura = 1;
+    if (pac.altura < 1) pac.altura = 1;
+    /* janela pequena: fonte compacta (5x7) para o conteudo caber */
+    pac_compacto = pac.largura < 380 || pac.altura < 280;
+
+    th = pac_texto_altura();
+    pac.linha_altura = th + 8;
+
+    pac.rodape_altura = th + 10;
+    if (pac.altura < 4 * (th + 8)) pac.rodape_altura = th + 2;
+    else if (pac.rodape_altura > pac.altura / 3)
+        pac.rodape_altura = pac.altura / 3;
+    if (pac.rodape_altura < th + 2) pac.rodape_altura = th + 2;
+
+    pac.botao_altura = th + 8;
+    pac.botao_y = pac.altura - pac.rodape_altura - pac.botao_altura - 10;
+    if (pac.botao_y < 0) pac.botao_y = 0;
+
+    pac.botoes_visiveis = 0;
+    {
+        int x = 12;
+        pac_adicionar_botao(&x, "Verificar", PAC_ACAO_VERIFICAR);
+        if (pac.total_pacotes > 0 && !pac.instalado)
+            pac_adicionar_botao(&x, "Instalar", PAC_ACAO_INSTALAR);
+    }
+    if (pac.botao_hover >= pac.botoes_visiveis) pac.botao_hover = -1;
+
+    /* lista: logo abaixo do cabecalho (titulo, subtitulo, separador e
+     * rotulo), terminando antes dos botoes */
+    pac.lista_y = 12 + (th + 6) + (th + 6) + 8 + 12 + (th + 6);
+    pac.lista_altura = pac.botao_y - 10 - pac.lista_y;
+    if (pac.lista_altura < 0) pac.lista_altura = 0;
+    pac.itens_visiveis = pac.linha_altura > 0
+                             ? pac.lista_altura / pac.linha_altura
+                             : 0;
+    if (pac.itens_visiveis < 1) {
+        pac.itens_visiveis = 0;
+        pac.rolagem = 0;
+    } else if (pac.rolagem > pac.total_pacotes - pac.itens_visiveis) {
+        pac.rolagem = pac.total_pacotes - pac.itens_visiveis;
+        if (pac.rolagem < 0) pac.rolagem = 0;
+    }
+}
+
+/* ------------------------------------------------------------------------- */
+/* Desenho                                                                   */
+/* ------------------------------------------------------------------------- */
+static void pac_desenhar_botao(fer_buffer_t *b, int x, int y, int largura,
+                               int altura, const char *texto, int ativo,
+                               int hover)
+{
+    u32 fundo = ativo ? (hover ? COR_AZUL_CLARO : COR_BOTAO) : COR_BOTAO_OFF;
+    u32 borda = ativo ? COR_BOTAO_BORDA : COR_BOTAO_BORDA_OFF;
+    u32 cor_texto = ativo ? COR_TEXTO : COR_DESATIVADO;
+    int tx, ty;
+
+    if (largura <= 0 || altura <= 0) return;
+    fer_retangulo(b, x, y, largura, altura, borda);
+    if (largura > 2 && altura > 2)
+        fer_retangulo(b, x + 1, y + 1, largura - 2, altura - 2, fundo);
+    tx = x + (largura - pac_texto_largura(texto)) / 2;
+    if (tx < x + 2) tx = x + 2;
+    ty = y + (altura - pac_texto_altura()) / 2;
+    if (ty < y) ty = y;
+    if (tx < x + largura)
+        pac_texto_limite(b, tx, ty, texto, cor_texto,
+                         x + largura - tx - 1);
+}
+
+static const char *pac_rotulo_botao(int acao)
+{
+    switch (acao) {
+        case PAC_ACAO_VERIFICAR: return "Verificar";
+        case PAC_ACAO_INSTALAR:  return "Instalar";
+        default: return "";
+    }
+}
+
+static void pac_desenhar_pacote(fer_buffer_t *b, int indice, int y)
+{
+    int th = pac_texto_altura();
+    int avanco = pac_texto_avanco();
+    pacote_atualizacao_t *p = &pac.pacotes[indice];
+    int x = 12;
+    int largura = pac.largura - 24;
+    int selecionado = indice == pac.item_selecionado;
+    int hover = indice == pac.item_hover;
+    int max_nome = largura - 24;
+    char tamanho[24];
+    int largura_tamanho;
+
+    if (y + pac.linha_altura > pac.altura - pac.rodape_altura) return;
+    if (selecionado)
+        fer_retangulo(b, x, y, largura, pac.linha_altura, COR_AZUL_CLARO);
+    else if (hover)
+        fer_retangulo(b, x, y, largura, pac.linha_altura, COR_HOVER);
+    if (largura > 16)
+        fer_retangulo(b, x + 8, y + pac.linha_altura - 1, largura - 16, 1,
+                      COR_LINHA);
+
+    /* o tamanho so aparece se sobrar espaco para o nome */
+    pac_tamanho_texto(p->tamanho, tamanho, sizeof(tamanho));
+    largura_tamanho = pac_texto_largura(tamanho);
+    if (largura_tamanho > 0 && max_nome > largura_tamanho + 3 * avanco) {
+        pac_texto(b, x + largura - 12 - largura_tamanho,
+                  y + (pac.linha_altura - th) / 2, tamanho, COR_TEXTO_FRACO);
+        max_nome -= largura_tamanho + 8;
+    }
+    if (max_nome > 0)
+        pac_texto_limite(b, x + 12, y + (pac.linha_altura - th) / 2, p->nome,
+                         selecionado ? COR_AZUL : COR_TEXTO, max_nome);
+}
+
+/* Desenha tudo na area interna e pede a recomposicao ao servidor grafico.
+ * Retorno: 0 ok; -1 janela fechada. */
+int pac_desenhar(void)
+{
+    janela_superficie_t superficie;
+    fer_buffer_t buffer;
+    int th;
+    int x = 12;
+    int y = 12;
+    int limite;
+
+    if (!janela_ativa(pac.janela)) return -1;
+    if (janela_superficie(pac.janela, &superficie) != 0) return -1;
+    pac.largura = superficie.largura;
+    pac.altura = superficie.altura;
+    if (janela_buffer(pac.janela, &buffer) != 0) return -1;
+
+    pac_metricas();
+    th = pac_texto_altura();
+    limite = pac.altura - pac.rodape_altura;
+    fer_limpar(&buffer, COR_BRANCO);
+
+    pac_texto_limite(&buffer, x, y, "Pacotes", COR_AZUL, pac.largura - 24);
+    y += th + 6;
+    pac_texto_limite(&buffer, x, y,
+                     "Aplicativos externos (.app) do Mailos-pacotes no GitHub Releases.",
+                     COR_TEXTO_FRACO, pac.largura - 24);
+    y += th + 6;
+    if (y < limite)
+        fer_retangulo(&buffer, x, y, pac.largura - 24, 1, COR_LINHA);
+    y += 12;
+    pac_texto_limite(&buffer, x, y, "Pacotes disponíveis (GitHub Releases):",
+                     COR_TEXTO, pac.largura - 24);
+    y += th + 6;
+
+    if (pac.total_pacotes == 0) {
+        const char *vazio = pac.listou
+            ? "Nenhum pacote .app encontrado."
+            : "Nenhuma consulta feita ainda.";
+        if (y + th <= limite)
+            pac_texto_limite(&buffer, x + 12, y, vazio, COR_TEXTO_FRACO,
+                             pac.largura - 36);
+    } else if (pac.itens_visiveis > 0) {
+        for (int i = 0; i < pac.itens_visiveis; i++) {
+            int indice = pac.rolagem + i;
+            if (indice >= pac.total_pacotes) break;
+            pac_desenhar_pacote(&buffer, indice,
+                                pac.lista_y + i * pac.linha_altura);
+        }
+    }
+
+    if (pac.instalado) {
+        int yi = pac.botao_y - th - 10;
+        int fim_linhas = pac.lista_y + pac.itens_visiveis * pac.linha_altura;
+        /* so abaixo das linhas desenhadas, para nao cobrir nenhuma */
+        if (yi >= fim_linhas && yi + th <= limite)
+            pac_texto_limite(&buffer, x, yi,
+                             "Pacote instalado. Nao precisa reiniciar.",
+                             COR_VERDE, pac.largura - 24);
+    }
+
+    for (int i = 0; i < pac.botoes_visiveis; i++)
+        pac_desenhar_botao(&buffer, pac.botao_x[i], pac.botao_y,
+                           pac.botao_largura[i], pac.botao_altura,
+                           pac_rotulo_botao(pac.botao_acao[i]), 1,
+                           pac.botao_hover == i);
+
+    if (pac.rodape_altura > 0) {
+        int yr = pac.altura - pac.rodape_altura;
+        fer_retangulo(&buffer, 0, yr, pac.largura, pac.rodape_altura,
+                      COR_BARRA);
+        fer_retangulo(&buffer, 0, yr, pac.largura, 1, COR_BARRA_BORDA);
+        if (pac.mensagem[0])
+            pac_texto_quebrado(&buffer, 12, yr + 2, pac.mensagem,
+                               pac.mensagem_erro ? COR_VERMELHO : COR_VERDE,
+                               pac.largura - 24, yr + pac.rodape_altura);
+        else
+            pac_texto_quebrado(&buffer, 12, yr + 2,
+                               "Use o mouse: clique num pacote e em Instalar.",
+                               COR_TEXTO_FRACO, pac.largura - 24,
+                               yr + pac.rodape_altura);
+    }
+
+    janela_atualizar(pac.janela, 0, 0, pac.largura, pac.altura);
+    return 0;
+}

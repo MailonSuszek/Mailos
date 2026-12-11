@@ -19,11 +19,15 @@
 #include "mailos_abi.h"
 #include "mailos_syscall.h"
 #include "grafico_protocolo.h"
+#include "api_apps.h"
 #include "pedido_apps.h"
 #include "entrada.h"
 
 typedef unsigned int u32;
 typedef unsigned char u8;
+
+/* tabela da API entregue aos .app externos (src/userspace/api_apps.c) */
+extern const api_apps_t api_apps_shell;
 
 /* Tabela de entrada dos programas da imagem (secao .inicio, no comeco do
  * binario): magia + versao da ABI + um ponto de entrada por processo. */
@@ -58,11 +62,15 @@ extern int  imagem_abertos(void);
 extern int  docs_iniciar(const char *caminho);
 extern void docs_bombear(void);
 extern int  docs_abertos(void);
+extern int  pac_iniciar(void);
+extern void pac_bombear(void);
+extern int  pac_abertos(void);
 static int app_arquivos_carregado;
 static int app_ultra_carregado;
 static int app_config_carregado;
 static int app_imagem_carregado;
 static int app_docs_carregado;
+static int app_pacote_carregado;
 
 /* Aplicativos de sistema: cada um e um .sapp SEPARADO, carregado na sua
  * propria area reservada da imagem (ver src/userspace/shell.ld). O shell
@@ -78,6 +86,7 @@ static int app_docs_carregado;
 #define APP_CONFIG_ENDERECO   0x40F40000u
 #define APP_IMAGEM_ENDERECO    0x40F60000u
 #define APP_DOCS_ENDERECO   0x40F80000u
+#define APP_PACOTE_ENDERECO 0x40FA0000u
 
 /* origem do boot (1 = ISO), guardada para os pedidos atendidos na ociosidade */
 static int shell_origem_iso;
@@ -280,6 +289,10 @@ static void bombear_apps(void)
         docs_bombear();
         if (!docs_abertos()) app_docs_carregado = 0;
     }
+    if (app_pacote_carregado) {
+        pac_bombear();
+        if (!pac_abertos()) app_pacote_carregado = 0;
+    }
 }
 
 static int ler_linha(char *buf, int max, const char *prompt)
@@ -453,6 +466,113 @@ static int garantir_app(int origem_iso, const char *nome, u32 endereco,
     return 1;
 }
 
+/* ---------------------------------------------------------------------------
+ * Aplicativos externos (.app): o proprio arquivo declara, no inicio
+ * (cabecalho_app_t de mailos_abi.h), o comando que registra no shell. O shell
+ * le esse cabecalho na hora: instalar/remover um .app muda a lista de
+ * comandos disponiveis automaticamente, sem reiniciar.
+ *
+ * O .app e carregado na area reservada da imagem (0x40FC0000) e executado no
+ * processo do shell; quando termina (ex.: "sair"), o shell continua.
+ * ------------------------------------------------------------------------- */
+#define APP_EXTERNO_ENDERECO    0x40FC0000u
+#define APP_EXTERNO_TAMANHO_MAX 0x00020000u
+
+static const char *pasta_apps_externos(int origem_iso)
+{
+    return origem_iso ? "/iso/aplicativos/" : "/aplicativos/";
+}
+
+/* Le o cabecalho de um .app instalado. Retorno: 1 = valido. */
+static int app_externo_cabecalho(const char *caminho, cabecalho_app_t *saida)
+{
+    int fd = syscall(SYS_ABRIR, (u32)caminho, 1, 0);
+    int lido;
+    if (fd < 0) return 0;
+    lido = syscall(SYS_LER_ARQUIVO, (u32)fd, (u32)saida, sizeof(*saida));
+    syscall(SYS_FECHAR, (u32)fd, 0, 0);
+    if (lido != (int)sizeof(*saida)) return 0;
+    if (saida->magia != MAILOS_APP_MAGIA ||
+        saida->versao != MAILOS_APP_VERSAO) return 0;
+    saida->comando[sizeof(saida->comando) - 1] = 0;
+    return saida->comando[0] != 0;
+}
+
+/* Procura um .app instalado que registre o comando pedido.
+ * Retorno: 1 = achou (nome do arquivo em 'arquivo'). */
+static int app_externo_procurar(int origem_iso, const char *comando,
+                                char *arquivo)
+{
+    info_app_t apps[MAILOS_APPS_MAXIMO];
+    int total = syscall(SYS_LISTAR_APPS, (u32)apps, MAILOS_APPS_MAXIMO, 0);
+    char caminho[96];
+    if (total < 0) total = 0;
+    if (total > MAILOS_APPS_MAXIMO) total = MAILOS_APPS_MAXIMO;
+    for (int i = 0; i < total; i++) {
+        cabecalho_app_t cabecalho;
+        if (apps[i].nativo) continue;
+        juntar_texto(caminho, pasta_apps_externos(origem_iso), apps[i].nome,
+                     sizeof(caminho));
+        if (!app_externo_cabecalho(caminho, &cabecalho)) continue;
+        if (texto_igual(cabecalho.comando, comando)) {
+            copiar_texto(arquivo, apps[i].nome);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Carrega e executa o .app. Retorno: 1 = executou, 0 = nao. */
+static int app_externo_executar(int origem_iso, const char *nome)
+{
+    char caminho[96];
+    cabecalho_app_t *cabecalho;
+    void (*entrada)(const api_apps_t *);
+    int fd;
+    int total = 0;
+
+    juntar_texto(caminho, pasta_apps_externos(origem_iso), nome,
+                 sizeof(caminho));
+    fd = syscall(SYS_ABRIR, (u32)caminho, 1, 0);
+    if (fd < 0) return 0;
+
+    /* zera a area reservada antes de carregar (o .app pode ter .bss) */
+    for (u32 p = 0; p < APP_EXTERNO_TAMANHO_MAX; p += 4)
+        *(volatile u32 *)(APP_EXTERNO_ENDERECO + p) = 0;
+    for (;;) {
+        int lido = syscall(SYS_LER_ARQUIVO, (u32)fd,
+                           APP_EXTERNO_ENDERECO + (u32)total,
+                           APP_EXTERNO_TAMANHO_MAX - (u32)total);
+        if (lido <= 0) break;
+        total += lido;
+        if ((u32)total >= APP_EXTERNO_TAMANHO_MAX) break;
+    }
+    syscall(SYS_FECHAR, (u32)fd, 0, 0);
+    if (total <= 0) return 0;
+
+    cabecalho = (cabecalho_app_t *)APP_EXTERNO_ENDERECO;
+    if (cabecalho->magia != MAILOS_APP_MAGIA ||
+        cabecalho->versao != MAILOS_APP_VERSAO ||
+        cabecalho->entrada < APP_EXTERNO_ENDERECO ||
+        cabecalho->entrada >= APP_EXTERNO_ENDERECO + APP_EXTERNO_TAMANHO_MAX)
+        return 0;
+
+    /* a API das bibliotecas graficas do shell vai como argumento: o app
+     * externo chama por ela (nao conhece os simbolos do shell) */
+    entrada = (void (*)(const api_apps_t *))cabecalho->entrada;
+    entrada(&api_apps_shell);
+    return 1;
+}
+
+/* Comando digitado que nao e nativo: se um .app instalado o registra,
+ * executa. Retorno: 1 = tratado. */
+static int comando_app_externo(int origem_iso, const char *comando)
+{
+    char arquivo[MAILOS_APP_NOME_MAX];
+    if (!app_externo_procurar(origem_iso, comando, arquivo)) return 0;
+    return app_externo_executar(origem_iso, arquivo);
+}
+
 static void comando_arquivos(int origem_iso)
 {
     if (!garantir_app(origem_iso, "arquivos.sapp", APP_ARQUIVOS_ENDERECO,
@@ -486,6 +606,17 @@ static void comando_configuracoes(int origem_iso)
         print("Nao foi possivel abrir outra janela das Configuracoes.\n");
 }
 
+static void comando_pacote(int origem_iso)
+{
+    if (!garantir_app(origem_iso, "pacote.sapp", APP_PACOTE_ENDERECO,
+                      &app_pacote_carregado)) {
+        print("Aplicativo nao encontrado: /sapp/pacote.sapp\n");
+        return;
+    }
+    if (pac_iniciar() < 0)
+        print("Nao foi possivel abrir outra janela de Pacotes.\n");
+}
+
 static void comando_desligar(void)
 {
     syscall(SYS_DESLIGAR, 0, 0, 0);
@@ -507,9 +638,36 @@ static void comando_ajuda(int origem_iso)
         print("  ultra                   abre o Ultra: discos\n");
     print("  arquivos                abre o Gerenciador de Arquivos\n");
     print("  config                  abre as Configuracoes\n");
+    print("  pacote                  abre o gerenciador de pacotes (.app do GitHub)\n");
     print("  desligar                desliga o computador\n");
     print("  reiniciar               reinicia o computador\n");
     print("  ajuda                   mostra esta lista\n");
+    /* comandos dos .app instalados: lidos na hora, entao a lista se atualiza
+     * sozinha ao instalar/remover um aplicativo */
+    {
+        info_app_t apps[MAILOS_APPS_MAXIMO];
+        int total = syscall(SYS_LISTAR_APPS, (u32)apps, MAILOS_APPS_MAXIMO, 0);
+        int mostrou = 0;
+        char caminho[96];
+        if (total < 0) total = 0;
+        if (total > MAILOS_APPS_MAXIMO) total = MAILOS_APPS_MAXIMO;
+        for (int i = 0; i < total; i++) {
+            cabecalho_app_t cabecalho;
+            if (apps[i].nativo) continue;
+            juntar_texto(caminho, pasta_apps_externos(origem_iso), apps[i].nome,
+                         sizeof(caminho));
+            if (!app_externo_cabecalho(caminho, &cabecalho)) continue;
+            if (!mostrou) {
+                print("Aplicativos externos:\n");
+                mostrou = 1;
+            }
+            print("  ");
+            print(cabecalho.comando);
+            print("  (");
+            print(apps[i].nome);
+            print(")\n");
+        }
+    }
 }
 
 __attribute__((noreturn)) __attribute__((section(".text._start")))
@@ -534,12 +692,16 @@ void _start(void)
             comando_arquivos(origem_iso);
         } else if (texto_igual(palavra1, "config")) {
             comando_configuracoes(origem_iso);
+        } else if (texto_igual(palavra1, "pacote")) {
+            comando_pacote(origem_iso);
         } else if (texto_igual(palavra1, "desligar")) {
             comando_desligar();
         } else if (texto_igual(palavra1, "reiniciar")) {
             comando_reiniciar();
         } else if (texto_igual(palavra1, "ajuda")) {
             comando_ajuda(origem_iso);
+        } else if (comando_app_externo(origem_iso, palavra1)) {
+            /* comando registrado por um .app instalado: ja executou */
         } else {
             print("Comando desconhecido: ");
             print(palavra1);
