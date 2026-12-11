@@ -11,7 +11,7 @@
  *   config                  abre as Configuracoes (janela grafica: atualizar,
  *                           rede, sistema e sobre; atualizar so no sistema
  *                           do disco)
- *   desligar                desliga o computador (ACPI/fallback do QEMU)
+ *   desligar                desliga o computador (ACPI/fallback legado)
  *   reiniciar               reinicia o computador
  *   ajuda                   mostra estes comandos
  */
@@ -251,6 +251,12 @@ static void tela_desenhar(const char *buf, int n, int pos)
 
 /* Atende pedidos de outros apps e mantem as janelas vivas (os apps rodam em
  * passos cooperativos) enquanto o shell espera tecla. */
+static void comando_arquivos(int origem_iso);
+static void comando_ultra(int origem_iso);
+static void comando_configuracoes(int origem_iso);
+static void comando_pac(int origem_iso);
+static int shell_abrir_executavel(const char *caminho);
+
 static void bombear_apps(void)
 {
     /* pedido de outro app (ex.: duplo clique numa foto): carrega o
@@ -267,6 +273,11 @@ static void bombear_apps(void)
         if (garantir_app(shell_origem_iso, "docs.sapp",
                          APP_DOCS_ENDERECO, &app_docs_carregado))
             docs_iniciar(pedido_apps.caminho);
+    }
+    /* pedido de outro app (ex.: duplo clique num .sapp/.app): executa */
+    if (pedido_apps.abrir_executavel) {
+        pedido_apps.abrir_executavel = 0;
+        shell_abrir_executavel(pedido_apps.caminho);
     }
     /* mantem as janelas dos apps vivas, cada um na sua area */
     if (app_arquivos_carregado) {
@@ -573,6 +584,54 @@ static int comando_app_externo(int origem_iso, const char *comando)
     return app_externo_executar(origem_iso, arquivo);
 }
 
+/* Executa um .app externo instalado pelo nome do arquivo - usado pelos
+ * apps nativos que oferecem "Abrir" (ex.: Pacotes). Retorno: 1 = executou. */
+int shell_executar_app_externo(const char *nome)
+{
+    if (!nome || !nome[0]) return 0;
+    return app_externo_executar(shell_origem_iso, nome);
+}
+
+/* Nome final de um caminho ("/aplicativos/calc.app" -> "calc.app"). */
+static const char *shell_nome_do_caminho(const char *caminho)
+{
+    const char *nome = caminho;
+    for (const char *p = caminho; p && *p; p++)
+        if (*p == '/') nome = p + 1;
+    return nome;
+}
+
+/* Comprimento do texto (sem strlen no espaco de usuario freestanding). */
+static int shell_comprimento(const char *texto)
+{
+    int n = 0;
+    while (texto && texto[n]) n++;
+    return n;
+}
+
+/* Abre um arquivo .sapp/.app pedido por outro app (duplo clique no
+ * Gerenciador de Arquivos). .sapp e um app de sistema do shell; .app e um
+ * aplicativo externo instalado. Retorno: 1 = executou. */
+static int shell_abrir_executavel(const char *caminho)
+{
+    const char *nome = shell_nome_do_caminho(caminho);
+    int n = shell_comprimento(nome);
+
+    if (n < 5) return 0;
+    if (texto_igual(nome + n - 5, ".sapp")) {
+        if (texto_igual(nome, "arquivos.sapp")) { comando_arquivos(shell_origem_iso); return 1; }
+        if (texto_igual(nome, "ultra.sapp")) { comando_ultra(shell_origem_iso); return 1; }
+        if (texto_igual(nome, "configuracoes.sapp")) { comando_configuracoes(shell_origem_iso); return 1; }
+        if (texto_igual(nome, "pacote.sapp")) { comando_pac(shell_origem_iso); return 1; }
+        /* docs.sapp e imagem.sapp nao abrem por aqui: precisam de um arquivo
+         * (documento/imagem) e sao abertos pelos visualizadores (.txt/.img) */
+        return 0;
+    }
+    if (n > 4 && texto_igual(nome + n - 4, ".app"))
+        return app_externo_executar(shell_origem_iso, nome);
+    return 0;
+}
+
 static void comando_arquivos(int origem_iso)
 {
     if (!garantir_app(origem_iso, "arquivos.sapp", APP_ARQUIVOS_ENDERECO,
@@ -606,7 +665,7 @@ static void comando_configuracoes(int origem_iso)
         print("Nao foi possivel abrir outra janela das Configuracoes.\n");
 }
 
-static void comando_pacote(int origem_iso)
+static void comando_pac(int origem_iso)
 {
     if (!garantir_app(origem_iso, "pacote.sapp", APP_PACOTE_ENDERECO,
                       &app_pacote_carregado)) {
@@ -621,6 +680,19 @@ static void comando_desligar(void)
 {
     syscall(SYS_DESLIGAR, 0, 0, 0);
     print("Nao foi possivel desligar.\n");
+}
+
+/* Limpa a tela do console. Com janelas abertas, esconde antes e mostra depois
+ * (mesmo motivo do print): o servidor grafico redesenha as janelas por cima. */
+static void comando_limpar(void)
+{
+    if (grafico_janelas_ativas > 0) {
+        grafico_sincronizar(GRAF_PAUSAR);
+        syscall(SYS_LIMPAR, 0, 0, 0);
+        grafico_sincronizar(GRAF_RETOMAR);
+    } else {
+        syscall(SYS_LIMPAR, 0, 0, 0);
+    }
 }
 
 static void comando_reiniciar(void)
@@ -638,7 +710,8 @@ static void comando_ajuda(int origem_iso)
         print("  ultra                   abre o Ultra: discos\n");
     print("  arquivos                abre o Gerenciador de Arquivos\n");
     print("  config                  abre as Configuracoes\n");
-    print("  pacote                  abre o gerenciador de pacotes (.app do GitHub)\n");
+    print("  pac                     abre o gerenciador de pacotes (.app do GitHub)\n");
+    print("  limpar                  limpa a tela\n");
     print("  desligar                desliga o computador\n");
     print("  reiniciar               reinicia o computador\n");
     print("  ajuda                   mostra esta lista\n");
@@ -692,8 +765,10 @@ void _start(void)
             comando_arquivos(origem_iso);
         } else if (texto_igual(palavra1, "config")) {
             comando_configuracoes(origem_iso);
-        } else if (texto_igual(palavra1, "pacote")) {
-            comando_pacote(origem_iso);
+        } else if (texto_igual(palavra1, "pac")) {
+            comando_pac(origem_iso);
+        } else if (texto_igual(palavra1, "limpar")) {
+            comando_limpar();
         } else if (texto_igual(palavra1, "desligar")) {
             comando_desligar();
         } else if (texto_igual(palavra1, "reiniciar")) {

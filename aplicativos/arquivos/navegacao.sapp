@@ -68,6 +68,32 @@ void arq_listar(void)
     arq.precisa_redesenhar = 1;
 }
 
+/* Recarrega a pasta atual mantendo a selecao e a rolagem: os tamanhos da
+ * lista ficam certos depois de salvar um documento no Docs. */
+void arq_recarregar(void)
+{
+    char nome_selecionado[64];
+    int tinha_selecao = 0;
+    int rolagem = arq.rolagem;
+
+    if (arq.selecionado >= 0 && arq.selecionado < arq.total_entradas) {
+        texto_copiar(nome_selecionado, arq.entradas[arq.selecionado].nome,
+                     sizeof(nome_selecionado));
+        tinha_selecao = 1;
+    }
+    arq_listar();
+    arq.rolagem = rolagem;
+    if (tinha_selecao) {
+        for (int i = 0; i < arq.total_entradas; i++) {
+            if (texto_igual(arq.entradas[i].nome, nome_selecionado)) {
+                arq.selecionado = i;
+                break;
+            }
+        }
+    }
+    arq.precisa_redesenhar = 1;
+}
+
 void arq_navegar(const char *novo, int registrar)
 {
     if (!novo || !novo[0]) return;

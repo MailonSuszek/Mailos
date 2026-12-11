@@ -4,9 +4,11 @@
  *   .sapp  NATIVOS, vem junto com o Mailos (pasta sapp/);
  *   .app   EXTERNOS, instalados na pasta aplicativos/ da raiz.
  * No disco os .app ficam gravados; pela ISO ficam na RAM e somem ao
- * reiniciar.
+ * reiniciar. A lista mostra so nome e tamanho; clicar num item abre os
+ * detalhes (tipo, caminho e comando registrado).
  */
 #include "configuracoes.h"
+#include "texto.str"
 
 void cfg_apps_consultar(void)
 {
@@ -15,4 +17,35 @@ void cfg_apps_consultar(void)
     if (total < 0) total = 0;
     if (total > MAILOS_APPS_MAXIMO) total = MAILOS_APPS_MAXIMO;
     cfg.total_apps = total;
+    cfg.app_selecionado = -1;
+    cfg.apps_rolagem = 0;
+}
+
+/* Le o comando registrado no cabecalho de um .app instalado.
+ * Retorno: 1 = achou (comando em 'saida'). */
+int cfg_app_comando(const char *nome, char *saida, int maximo)
+{
+    char caminho[160];
+    cabecalho_app_t cabecalho;
+    int fd, lido;
+
+    if (!saida || maximo < 1) return 0;
+    saida[0] = 0;
+    texto_copiar(caminho,
+                 cfg.origem == CFG_ORIGEM_ISO ? "/iso/aplicativos/"
+                                             : "/aplicativos/",
+                 sizeof(caminho));
+    texto_concatenar(caminho, nome, sizeof(caminho));
+    fd = (int)cfg_syscall(SYS_ABRIR, (u32)caminho, MAILOS_ABRIR_LER, 0);
+    if (fd < 0) return 0;
+    lido = (int)cfg_syscall(SYS_LER_ARQUIVO, (u32)fd, (u32)&cabecalho,
+                           sizeof(cabecalho));
+    cfg_syscall(SYS_FECHAR, (u32)fd, 0, 0);
+    if (lido != (int)sizeof(cabecalho)) return 0;
+    if (cabecalho.magia != MAILOS_APP_MAGIA ||
+        cabecalho.versao != MAILOS_APP_VERSAO) return 0;
+    cabecalho.comando[sizeof(cabecalho.comando) - 1] = 0;
+    if (!cabecalho.comando[0]) return 0;
+    texto_copiar(saida, cabecalho.comando, maximo);
+    return 1;
 }

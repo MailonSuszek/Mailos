@@ -10,6 +10,7 @@
 #include "string.h"
 #include "serial.h"
 #include "console.h"
+#include "operacao.h"
 
 #define HTTP_RX_LOTE    512
 #define HTTP_LINHA_MAX  4096
@@ -128,6 +129,7 @@ int http_obter(http_pedido_t *pedido)
     u8 lote[HTTP_RX_LOTE];
     u32 inicio = 0, fim = 0;
     u32 restante = 0, restante_chunk = 0, total = 0, guardado = 0;
+    u32 esperado = 0;
     u32 crlf_lido = 0;
     int tem_comprimento = 0;
     int chunked = 0;
@@ -166,6 +168,7 @@ int http_obter(http_pedido_t *pedido)
             }
             inicio += consumir;
             total += consumir;
+            operacao_progresso(total, esperado, MAILOS_OPERACAO_FASE_BAIXAR);
             if (tem_comprimento) {
                 restante -= consumir;
                 if (!restante) estado = ESTADO_FIM;
@@ -184,6 +187,7 @@ int http_obter(http_pedido_t *pedido)
             }
             inicio += consumir;
             total += consumir;
+            operacao_progresso(total, esperado, MAILOS_OPERACAO_FASE_BAIXAR);
             restante_chunk -= consumir;
             if (!restante_chunk) estado = ESTADO_CHUNK_FIM;
             continue;
@@ -251,6 +255,7 @@ int http_obter(http_pedido_t *pedido)
             const char *valor;
             if (cabecalho_eh(linha, "content-length", &valor)) {
                 restante = texto_para_u32(valor);
+                esperado = restante;
                 tem_comprimento = 1;
             } else if (cabecalho_eh(linha, "transfer-encoding", &valor)) {
                 if (minusculo(valor[0]) == 'c') chunked = 1; /* chunked */
@@ -321,6 +326,7 @@ int https_obter(http_pedido_t *pedido)
     u8 lote[HTTP_RX_LOTE];
     u32 inicio = 0, fim = 0;
     u32 restante = 0, restante_chunk = 0, total = 0, guardado = 0;
+    u32 esperado = 0;
     u32 crlf_lido = 0;
     int tem_comprimento = 0;
     int chunked = 0;
@@ -359,6 +365,7 @@ int https_obter(http_pedido_t *pedido)
             }
             inicio += consumir;
             total += consumir;
+            operacao_progresso(total, esperado, MAILOS_OPERACAO_FASE_BAIXAR);
             if (tem_comprimento) {
                 restante -= consumir;
                 if (!restante) estado = ESTADO_FIM;
@@ -377,6 +384,7 @@ int https_obter(http_pedido_t *pedido)
             }
             inicio += consumir;
             total += consumir;
+            operacao_progresso(total, esperado, MAILOS_OPERACAO_FASE_BAIXAR);
             restante_chunk -= consumir;
             if (!restante_chunk) estado = ESTADO_CHUNK_FIM;
             continue;
@@ -442,6 +450,7 @@ int https_obter(http_pedido_t *pedido)
             const char *valor;
             if (cabecalho_eh(linha, "content-length", &valor)) {
                 restante = texto_para_u32(valor);
+                esperado = restante;
                 tem_comprimento = 1;
             } else if (cabecalho_eh(linha, "transfer-encoding", &valor)) {
                 if (minusculo(valor[0]) == 'c') chunked = 1;

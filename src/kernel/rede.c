@@ -1019,7 +1019,7 @@ int rede_dhcp_configurar(u32 timeout_ms)
                 dhcp_presente = 1;
                 dhcp_em_andamento = 0;
                 /* Pre-popula o cache ARP do gateway: quem aprende nosso
-                 * IP via DHCP (ex.: o servidor do QEMU) pode pular o ARP
+                 * IP via DHCP (ex.: um servidor NAT) pode pular o ARP
                  * e o primeiro SYN-ACK/eco se perderia por cache vazio. */
                 arp_solicitar(gateway_local);
                 return 1;
@@ -1261,7 +1261,7 @@ int rede_resolver(const char *nome, u32 *saida, u32 timeout_ms)
     if (!timeout_ms) timeout_ms = 3000;
 
     /* Ordem: DNS do DHCP; gateway (roteadores costumam ser DNS); 10.0.2.3
-     * (proxy DNS convencional do NAT do QEMU e do VirtualBox - cobre redes
+     * (proxy DNS convencional do NAT de maquinas virtuais - cobre redes
      * em que o DHCP nao entrega a opcao 6). */
     total = dns_candidato(candidatos, total, servidor_dns_local);
     total = dns_candidato(candidatos, total, gateway_local);

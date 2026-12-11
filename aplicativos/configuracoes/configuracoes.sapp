@@ -46,7 +46,7 @@ void cfg_abrir_secao(int secao)
     else if (secao == CFG_SECAO_SISTEMA) cfg_sistema_consultar();
     else if (secao == CFG_SECAO_APLICATIVOS) cfg_apps_consultar();
     else if (secao == CFG_SECAO_SOBRE) cfg_sobre_consultar();
-    else if (secao == CFG_SECAO_ATUALIZAR) cfg_sobre_consultar();
+    else if (secao == CFG_SECAO_ATUALIZAR) { cfg_sobre_consultar(); cfg_atualizar_pendente(); }
 }
 
 /* ------------------------------------------------------------------------- */
@@ -102,19 +102,12 @@ static void cfg_acao_rede(void)
     cfg.precisa_redesenhar = 1;
 }
 
-static void cfg_acao_sobre(void)
-{
-    cfg_sobre_consultar();
-    cfg_definir_mensagem("Informações do sistema atualizadas.", 0);
-}
-
 static void cfg_executar_acao(int acao)
 {
     if (acao == CFG_ACAO_VERIFICAR) cfg_acao_verificar();
     else if (acao == CFG_ACAO_INSTALAR) cfg_acao_instalar();
     else if (acao == CFG_ACAO_REINICIAR) cfg_acao_reiniciar();
     else if (acao == CFG_ACAO_REDE) cfg_acao_rede();
-    else if (acao == CFG_ACAO_SOBRE) cfg_acao_sobre();
 }
 
 static void cfg_confirmar_dialogo(void)
@@ -180,6 +173,23 @@ static void cfg_clique(int x, int y)
             cfg.precisa_redesenhar = 1;
         }
     }
+
+    /* lista de aplicativos: barra de rolagem ou clique no item */
+    if (cfg.secao == CFG_SECAO_APLICATIVOS && cfg.total_apps > 0 &&
+        x >= cfg.conteudo_x && x < cfg.conteudo_x + cfg.conteudo_largura &&
+        y >= cfg.apps_lista_y &&
+        y < cfg.apps_lista_y + cfg.apps_area_altura) {
+        int linha, indice;
+        if (cfg_apps_barra_clique(x, y)) return;
+        linha = (y - cfg.apps_lista_y) / cfg.linha_altura;
+        indice = cfg.apps_rolagem + linha;
+        if (linha >= 0 && linha < cfg.apps_visiveis &&
+            indice < cfg.total_apps) {
+            cfg.app_selecionado =
+                indice == cfg.app_selecionado ? -1 : indice;
+            cfg.precisa_redesenhar = 1;
+        }
+    }
 }
 
 static void cfg_atualizar_hover(int x, int y)
@@ -235,6 +245,16 @@ static void cfg_atualizar_hover(int x, int y)
 static void cfg_roda(int passos)
 {
     int maximo;
+    if (cfg.secao == CFG_SECAO_APLICATIVOS) {
+        if (cfg.total_apps <= 0 || cfg.apps_visiveis <= 0) return;
+        maximo = cfg.total_apps - cfg.apps_visiveis;
+        if (maximo < 0) maximo = 0;
+        cfg.apps_rolagem += passos * 3;
+        if (cfg.apps_rolagem < 0) cfg.apps_rolagem = 0;
+        if (cfg.apps_rolagem > maximo) cfg.apps_rolagem = maximo;
+        cfg.precisa_redesenhar = 1;
+        return;
+    }
     if (cfg.secao != CFG_SECAO_ATUALIZAR || cfg.total_pacotes <= 0) return;
     if (cfg.itens_visiveis <= 0) return;
     maximo = cfg.total_pacotes - cfg.itens_visiveis;
@@ -328,6 +348,16 @@ int cfg_iniciar(void)
         cfg.sistema_ok = 1;
         if (cfg.sistema.origem) cfg.origem = cfg.sistema.origem;
     }
+    /* uma atualizacao ja em andamento continua sendo acompanhada ao reabrir */
+    {
+        operacao_status_t st;
+        mem_definir(&st, 0, sizeof(st));
+        if (cfg_syscall(SYS_OPERACAO_ESTADO, (u32)&st, sizeof(st), 0) == 0 &&
+            st.estado == MAILOS_OPERACAO_RODANDO) {
+            cfg.operacao = st;
+            cfg.operacao_ativa = 1;
+        }
+    }
 
     char titulo[GRAF_TITULO_MAX];
     int x, y, largura, altura;
@@ -383,6 +413,9 @@ static void cfg_passo(int id)
         }
     }
     instancias[id].fila_total = 0;
+
+    /* acompanha a instalacao da atualizacao (barra de progresso) */
+    if (cfg.operacao_ativa) cfg_operacao_passo();
 
     /* Relogio da secao Sistema: atualiza sozinho a cada passo (segundos,
      * minutos, horas e data) enquanto a secao esta aberta. */

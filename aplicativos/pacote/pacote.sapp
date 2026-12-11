@@ -3,7 +3,7 @@
  * Abre a janela do app, trata cliques, movimento e roda do mouse que o
  * servidor grafico entrega pela fila de eventos e executa as acoes:
  * consultar os pacotes .app do Mailos-pacotes no GitHub e instalar o
- * escolhido (sem reiniciar). Desenho em interface.sapp.
+ * escolhido. Desenho em interface.sapp.
  *
  * Modo cooperativo igual aos outros apps: cada instancia tem seu proprio
  * estado e fila; a cada passo o estado da instancia e carregado no global
@@ -49,9 +49,64 @@ static void pac_mensagem_codigo(const char *inicio, int codigo, const char *fim)
 /* ------------------------------------------------------------------------- */
 /* Acoes                                                                     */
 /* ------------------------------------------------------------------------- */
+
+/* Nome do .app instalado por um pacote: "calc.app.comp" vira "calc.app". */
+static void pac_nome_app(const char *pacote, char *saida, int maximo)
+{
+    int n = 0;
+    if (!saida || maximo < 1) return;
+    saida[0] = 0;
+    if (!pacote) return;
+    while (pacote[n] && n < maximo - 1) { saida[n] = pacote[n]; n++; }
+    saida[n] = 0;
+    if (n > 5 && texto_igual(saida + n - 5, ".comp")) saida[n - 5] = 0;
+}
+
+/* 1 = existe um .app externo instalado com este nome. */
+static int pac_app_instalado(const char *nome)
+{
+    info_app_t apps[MAILOS_APPS_MAXIMO];
+    int total = (int)pac_syscall(SYS_LISTAR_APPS, (u32)apps,
+                                 MAILOS_APPS_MAXIMO, 0);
+    if (total < 0) total = 0;
+    if (total > MAILOS_APPS_MAXIMO) total = MAILOS_APPS_MAXIMO;
+    for (int i = 0; i < total; i++) {
+        if (apps[i].nativo) continue;
+        if (texto_igual(apps[i].nome, nome)) return 1;
+    }
+    return 0;
+}
+
+/* Estado do pacote da lista:
+ *   0 = nao instalado (botao Instalar)
+ *   1 = instalado e atual (botao Abrir)
+ *   2 = instalado, mas ha pacote novo no GitHub (botao Atualizar)
+ * O pacote baixado fica em /atualização/<nome>: se o tamanho bate com o do
+ * GitHub, e o mesmo pacote que esta instalado. */
+int pac_estado_pacote(int indice)
+{
+    char app[64];
+    char caminho[96];
+    vfs_info_t info;
+
+    if (indice < 0 || indice >= pac.total_pacotes) return 0;
+    pac_nome_app(pac.pacotes[indice].nome, app, sizeof(app));
+    if (!app[0] || !pac_app_instalado(app)) return 0;
+
+    texto_copiar(caminho, "/atualização/", sizeof(caminho));
+    texto_concatenar(caminho, pac.pacotes[indice].nome, sizeof(caminho));
+    if (pac_syscall(SYS_ESTAT, (u32)caminho, (u32)&info, 0) == 0 &&
+        info.tamanho == pac.pacotes[indice].tamanho)
+        return 1;
+    return 2;
+}
+
 static void pac_consultar(void)
 {
-    int total;
+    if (pac.operacao_ativa) {
+        pac_definir_mensagem("Aguarde a operacao atual terminar.", 1);
+        return;
+    }
 
     pac.total_pacotes = 0;
     pac.item_selecionado = -1;
@@ -60,24 +115,33 @@ static void pac_consultar(void)
     pac.instalado = 0;
 
     pac_definir_mensagem("Consultando pacotes no GitHub...", 0);
-    pac_desenhar();   /* mostra o aviso antes da chamada demorada */
-
-    total = pac_syscall(SYS_GITHUB_LISTAR_APPS, (u32)pac.pacotes,
-                        ATUALIZACOES_MAXIMO, 0);
-    pac.listou = 1;
-    if (total < 0) {
-        pac_mensagem_codigo("Falha ao consultar o GitHub (erro ", total,
-                            "). Verifique a rede.");
+    if (pac_syscall(SYS_OPERACAO_INICIAR, MAILOS_OPERACAO_LISTAR_APPS,
+                    (u32)"", 0) != 0) {
+        pac_definir_mensagem("Nao foi possivel iniciar a consulta.", 1);
         return;
     }
+    pac.operacao_listando = 1;
+    pac.operacao_atualizando = 0;
+    pac.operacao_ativa = 1;
+    mem_definir(&pac.operacao, 0, sizeof(pac.operacao));
+    pac.precisa_redesenhar = 1;
+}
+
+/* Consulta terminou: pega a lista do nucleo e preenche a tela. */
+static void pac_receber_lista(void)
+{
+    int total = (int)pac_syscall(SYS_OPERACAO_LISTA, (u32)pac.pacotes,
+                                 ATUALIZACOES_MAXIMO, 0);
+    pac.listou = 1;
+    if (total < 0) total = 0;
+    if (total > ATUALIZACOES_MAXIMO) total = ATUALIZACOES_MAXIMO;
+    pac.total_pacotes = total;
+    pac.item_selecionado = total > 0 ? 0 : -1;
     if (!total) {
         pac_definir_mensagem(
             "Nenhum pacote .app encontrado nos Releases.", 0);
         return;
     }
-
-    pac.total_pacotes = total;
-    pac.item_selecionado = 0;
     {
         char numero[16];
         char msg[128];
@@ -94,55 +158,114 @@ static void pac_consultar(void)
 
 static void pac_instalar(void)
 {
-    char nome_salvo[64];
-    char caminho[128];
-    char nome_app[64];
-    int baixou, instalou, i;
+    if (pac.item_selecionado < 0 ||
+        pac.item_selecionado >= pac.total_pacotes) {
+        pac_definir_mensagem("Selecione um pacote na lista.", 1);
+        return;
+    }
+    if (pac.operacao_ativa) {
+        pac_definir_mensagem("Aguarde a operacao atual terminar.", 1);
+        return;
+    }
+
+    pac.operacao_atualizando = pac_estado_pacote(pac.item_selecionado) == 2;
+    if (pac_syscall(SYS_OPERACAO_INICIAR, MAILOS_OPERACAO_APP,
+                    (u32)pac.pacotes[pac.item_selecionado].nome,
+                    pac.pacotes[pac.item_selecionado].tamanho) != 0) {
+        pac_definir_mensagem("Nao foi possivel iniciar a instalacao.", 1);
+        return;
+    }
+    pac.operacao_ativa = 1;
+    mem_definir(&pac.operacao, 0, sizeof(pac.operacao));
+    pac_definir_mensagem(pac.operacao_atualizando
+                             ? "Baixando a atualizacao..."
+                             : "Baixando o pacote...", 0);
+}
+
+/* Acompanha a operacao do nucleo: desenha a barra enquanto roda e mostra o
+ * resultado quando termina. */
+static void pac_operacao_passo(void)
+{
+    operacao_status_t st;
+
+    mem_definir(&st, 0, sizeof(st));
+    if (pac_syscall(SYS_OPERACAO_ESTADO, (u32)&st, sizeof(st), 0) != 0)
+        return;
+    pac.operacao = st;
+    if (st.estado == MAILOS_OPERACAO_RODANDO) {
+        pac.precisa_redesenhar = 1;
+        return;
+    }
+
+    pac.operacao_ativa = 0;
+    if (pac.operacao_listando) {
+        pac.operacao_listando = 0;
+        if (st.estado == MAILOS_OPERACAO_PRONTA)
+            pac_receber_lista();
+        else
+            pac_mensagem_codigo("Falha ao consultar o GitHub (erro ",
+                                st.resultado, "). Verifique a rede.");
+    } else if (st.estado == MAILOS_OPERACAO_PRONTA) {
+        char msg[192];
+        pac.instalado = 1;
+        texto_copiar(msg, st.nome_salvo[0] ? st.nome_salvo : "Pacote",
+                     sizeof(msg));
+        texto_concatenar(msg,
+                         pac.operacao_atualizando ? " atualizado."
+                                                  : " instalado.",
+                         sizeof(msg));
+        pac_definir_mensagem(msg, 0);
+    } else {
+        pac_mensagem_codigo("Falha na instalacao (erro ", st.resultado, ").");
+    }
+    pac.precisa_redesenhar = 1;
+}
+
+static void pac_abrir(void)
+{
+    char app[64];
 
     if (pac.item_selecionado < 0 ||
         pac.item_selecionado >= pac.total_pacotes) {
         pac_definir_mensagem("Selecione um pacote na lista.", 1);
         return;
     }
-
-    for (i = 0; i < 64; i++) nome_salvo[i] = 0;
-    pac_definir_mensagem("Baixando e instalando o pacote...", 0);
-    pac_desenhar();   /* mostra o aviso antes da chamada demorada */
-
-    baixou = pac_syscall(SYS_GITHUB_BAIXAR_APP,
-                         (u32)pac.pacotes[pac.item_selecionado].nome,
-                         (u32)nome_salvo, 0);
-    if (baixou != 0) {
-        pac_mensagem_codigo("Falha ao baixar o pacote (erro ", baixou, ").");
+    pac_nome_app(pac.pacotes[pac.item_selecionado].nome, app, sizeof(app));
+    if (!app[0] || !pac_app_instalado(app)) {
+        pac_definir_mensagem("O aplicativo nao esta instalado.", 1);
         return;
     }
-    if (!nome_salvo[0]) {
-        /* usa o nome escolhido se o kernel nao preencheu */
-        for (i = 0; pac.pacotes[pac.item_selecionado].nome[i] && i < 63; i++)
-            nome_salvo[i] = pac.pacotes[pac.item_selecionado].nome[i];
-        nome_salvo[i] = 0;
-    }
+    if (!shell_executar_app_externo(app))
+        pac_definir_mensagem("Nao foi possivel abrir o aplicativo.", 1);
+    else
+        pac.precisa_redesenhar = 1;
+}
 
-    texto_copiar(caminho, "/atualização/", sizeof(caminho));
-    texto_concatenar(caminho, nome_salvo, sizeof(caminho));
-    nome_app[0] = 0;
-    instalou = pac_syscall(SYS_INSTALAR_APP, (u32)caminho,
-                           (u32)nome_app, sizeof(nome_app));
-    if (instalou != 0) {
-        pac_mensagem_codigo("Falha ao instalar o pacote (erro ", instalou,
-                            ").");
+static void pac_desinstalar(void)
+{
+    char app[64];
+    char msg[128];
+    int removeu;
+
+    if (pac.item_selecionado < 0 ||
+        pac.item_selecionado >= pac.total_pacotes) {
+        pac_definir_mensagem("Selecione um pacote na lista.", 1);
         return;
     }
-
-    pac.instalado = 1;
-    {
-        char msg[192];
-        texto_copiar(msg, nome_app[0] ? nome_app : nome_salvo, sizeof(msg));
-        texto_concatenar(msg,
-                         " instalado. Sem reiniciar.",
-                         sizeof(msg));
-        pac_definir_mensagem(msg, 0);
+    pac_nome_app(pac.pacotes[pac.item_selecionado].nome, app, sizeof(app));
+    if (!app[0] || !pac_app_instalado(app)) {
+        pac_definir_mensagem("O aplicativo nao esta instalado.", 1);
+        return;
     }
+    removeu = pac_syscall(SYS_REMOVER_APP, (u32)app, 0, 0);
+    if (removeu != 0) {
+        pac_mensagem_codigo("Falha ao desinstalar (erro ", removeu, ").");
+        return;
+    }
+    pac.instalado = 0;
+    texto_copiar(msg, app, sizeof(msg));
+    texto_concatenar(msg, " desinstalado.", sizeof(msg));
+    pac_definir_mensagem(msg, 0);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -155,6 +278,8 @@ static void pac_clique(int x, int y)
                        pac.botao_largura[i], pac.botao_altura)) {
             if (pac.botao_acao[i] == PAC_ACAO_VERIFICAR) pac_consultar();
             else if (pac.botao_acao[i] == PAC_ACAO_INSTALAR) pac_instalar();
+            else if (pac.botao_acao[i] == PAC_ACAO_ABRIR) pac_abrir();
+            else if (pac.botao_acao[i] == PAC_ACAO_DESINSTALAR) pac_desinstalar();
             return;
         }
     }
@@ -284,6 +409,16 @@ int pac_iniciar(void)
     pac.item_selecionado = -1;
     pac.item_hover = -1;
     pac.botao_hover = -1;
+    /* uma instalacao ja em andamento continua sendo acompanhada ao reabrir */
+    {
+        operacao_status_t st;
+        mem_definir(&st, 0, sizeof(st));
+        if (pac_syscall(SYS_OPERACAO_ESTADO, (u32)&st, sizeof(st), 0) == 0 &&
+            st.estado == MAILOS_OPERACAO_RODANDO) {
+            pac.operacao = st;
+            pac.operacao_ativa = 1;
+        }
+    }
 
     char titulo[GRAF_TITULO_MAX];
     int x, y, largura, altura;
@@ -295,7 +430,7 @@ int pac_iniciar(void)
 
     pac_fonte_carregar();
     pac_definir_mensagem(
-        "Pacotes .app do Mailos-pacotes (GitHub Releases).", 0);
+        "Clique em Verificar para consultar os pacotes no GitHub.", 0);
 
     instancias[id].usado = 1;
     instancias[id].janela = pac.janela;
@@ -340,11 +475,8 @@ static void pac_passo(int id)
     }
     instancias[id].fila_total = 0;
 
-    /* primeira abertura: consulta o GitHub sozinho (uma vez) */
-    if (!pac.listou && !pac.consultando) {
-        pac.consultando = 1;
-        pac_consultar();
-    }
+    /* acompanha a instalacao/atualizacao em andamento (barra de progresso) */
+    if (pac.operacao_ativa) pac_operacao_passo();
 
     if (pac.precisa_redesenhar) {
         pac_desenhar();

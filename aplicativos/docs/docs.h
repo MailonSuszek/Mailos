@@ -51,6 +51,7 @@ typedef struct {
     char *dados;                         /* texto do arquivo no heap do usuario */
     u32 dados_tamanho;
     u32 dados_capacidade;                /* bytes alocados em dados (com o '\0') */
+    u32 cursor;                          /* posicao de edicao (byte, limite UTF-8) */
     int texto_ok;
     int editavel;                        /* 1 = documento dentro de /usuario */
     int modificado;                      /* 1 = alteracoes ainda nao salvas */
@@ -77,6 +78,7 @@ int  docs_texto_largura(const char *texto);
 void docs_texto(fer_buffer_t *b, int x, int y, const char *texto, u32 cor);
 void docs_texto_limite(fer_buffer_t *b, int x, int y, const char *texto,
                          u32 cor, int maximo);
+void docs_posicionar_cursor(int x, int y);
 void docs_metricas(void);
 int  docs_desenhar(void);
 

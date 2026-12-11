@@ -9,11 +9,11 @@
   <img src="https://img.shields.io/badge/vers%C3%A3o-Beta%20v0.1-blue" alt="Versão">
   <img src="https://img.shields.io/badge/arquitetura-x86%2032--bit-informational" alt="Arquitetura">
   <img src="https://img.shields.io/badge/status-em%20desenvolvimento-orange" alt="Status">
-  <img src="https://img.shields.io/badge/plataforma-QEMU%20%7C%20VirtualBox-lightgrey" alt="Plataforma">
+  <img src="https://img.shields.io/badge/plataforma-x86%20PC-lightgrey" alt="Plataforma">
 </p>
 
 <p align="center">
-  Sistema em construção, testado no QEMU, Limbo e VirtualBox.
+  Sistema em construção, testado em máquinas virtuais e no Limbo.
 </p>
 
 ---
@@ -106,7 +106,7 @@ O Mailos utiliza uma arquitetura organizada em três camadas principais:
 
 ### Energia
 
-- ACPI com fallback para o QEMU.
+- ACPI com fallback para portas legadas.
 
 ### Ambiente gráfico e execução
 
@@ -131,6 +131,7 @@ Os aplicativos do Mailos são executados em espaço de usuário e possuem funç�
 - Exclusão de arquivos e pastas com confirmação.
 - Movimentação e renomeação de arquivos.
 - Integração com Docs e visualizador de imagens.
+- Duplo clique (ou Enter) num `.sapp` ou `.app` abre o aplicativo; imagem e texto continuam abrindo no Imagem e no Docs.
 - Suporte ao UltraFS instalado e ao ambiente da ISO.
 
 A pasta `usuario/docs` possui proteção estrutural, enquanto seu conteúdo pode ser editado e removido. Na ISO, os arquivos criados ficam na RAM e desaparecem ao reiniciar.
@@ -174,7 +175,7 @@ Na ISO, disponibiliza as três funções. No sistema instalado, funciona somente
 
 Central de gerenciamento do sistema.
 
-- Atualização pela internet.
+- Atualização pela internet (com barra de progresso no download e na instalação).
 - Informações da rede.
 - Relógio do sistema.
 - Memória livre.
@@ -188,9 +189,11 @@ Desligamento e reinicialização permanecem disponíveis pelo shell.
 
 Gerenciador dos aplicativos externos (`.app`) publicados nos Releases do repositório Mailos-pacotes no GitHub.
 
-- Consulta pela internet a lista de pacotes disponíveis.
+- Consulta pela internet a lista de pacotes disponíveis (só ao clicar em Verificar).
 - Lista os pacotes com nome e tamanho.
 - Baixa e instala o pacote escolhido em `/aplicativos`.
+- Verifica se o pacote já está instalado: o botão vira Abrir (com Desinstalar ao lado); se houver pacote novo com o mesmo nome, vira Atualizar; se não estiver instalado, Instalar.
+- Barra de progresso durante o download e a instalação.
 - Não precisa reiniciar: o aplicativo instalado já aparece em Configurações → Aplicativos.
 - Até duas janelas simultâneas.
 
@@ -238,7 +241,8 @@ Digite `ajuda` para visualizar os comandos disponíveis.
 | `ultra`     | Abre o gerenciador de discos   |
 | `arquivos`  | Abre o Gerenciador de Arquivos |
 | `config`    | Abre as Configurações          |
-| `pacote`    | Abre o gerenciador de pacotes  |
+| `pac`       | Abre o gerenciador de pacotes  |
+| `limpar`    | Limpa a tela                   |
 | `desligar`  | Desliga o computador           |
 | `reiniciar` | Reinicia o computador          |
 | `ajuda`     | Mostra os comandos disponíveis |
@@ -296,10 +300,10 @@ O Mailos possui um mecanismo próprio de atualização pela internet, integrado 
 Cada compilação gera um pacote no formato:
 
 ```text
-0_28_2026_a.auto
+0_29_2026_a.auto
 ```
 
-A construção (`0.28.2026`) vira `0_28_2026` (pontos trocados por `_`) e a letra avança a cada compilação (`_a`, `_b`, ..., `_z`, `_aa`...). Quando a construção muda, a letra recomeça em `_a`.
+A construção (`0.29.2026`) vira `0_29_2026` (pontos trocados por `_`) e a letra avança a cada compilação (`_a`, `_b`, ..., `_z`, `_aa`...). Quando a construção muda, a letra recomeça em `_a`.
 
 Os pacotes são publicados nos Releases do GitHub. Os três Releases mais recentes com pacotes `.auto` ficam disponíveis para consulta pelo sistema.
 
@@ -324,7 +328,7 @@ O Mailos está em desenvolvimento ativo. Sua estrutura inclui inicialização pr
 
 **Versão atual:** Beta v0.1
 
-**Construção:** 0.28.2026
+**Construção:** 0.29.2026
 
 ---
 

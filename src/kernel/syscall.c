@@ -26,6 +26,7 @@
 #include "video.h"
 #include "eventos.h"
 #include "usuario.h"
+#include "operacao.h"
 
 /* capacidade dos buffers de texto do nucleo usados na fronteira */
 #define SYSCALL_TEXTO_MAX   256
@@ -246,6 +247,9 @@ void syscall_despachar(registros_t *r)
             r->eax = 0;
             break;
         case SYS_REINICIAR:
+            /* se ha atualizacao baixada esperando, aplica agora: a sessao em
+             * uso continua normalmente ate o reinicio */
+            vfs_aplicar_pendente();
             energia_reiniciar();
             r->eax = 0;
             break;
@@ -466,6 +470,40 @@ void syscall_despachar(registros_t *r)
                 saida = (char *)r->ecx;
             }
             r->eax = (u32)github_baixar_app(nome, saida, SYSCALL_NOME_MAX);
+            break;
+        }
+        case SYS_OPERACAO_INICIAR: {
+            /* ebx = tipo (MAILOS_OPERACAO_*), ecx = nome do pacote,
+             * edx = tamanho esperado (0 = desconhecido) */
+            char nome[SYSCALL_NOME_MAX];
+            if (syscall_texto(nome, r->ecx, sizeof(nome)) >= 0)
+                r->eax = (u32)operacao_iniciar((int)r->ebx, nome, r->edx);
+            else
+                r->eax = (u32)-1;
+            break;
+        }
+        case SYS_OPERACAO_ESTADO:
+            /* ebx = operacao_status_t (estado, fase, feitos/total, erro).
+             * Cada consulta tambem retoma a corrotina por um pedaco. */
+            if (usuario_memoria_valida(r->ebx, sizeof(operacao_status_t))) {
+                operacao_passo();
+                operacao_estado((operacao_status_t *)r->ebx);
+                r->eax = 0;
+            } else {
+                r->eax = (u32)-1;
+            }
+            break;
+        case SYS_OPERACAO_LISTA: {
+            /* ebx = pacote_atualizacao_t[], ecx = maximo */
+            u32 maximo = r->ecx > ATUALIZACOES_MAXIMO
+                             ? ATUALIZACOES_MAXIMO : r->ecx;
+            if (!maximo ||
+                !usuario_memoria_valida(r->ebx,
+                                        maximo * sizeof(pacote_atualizacao_t)))
+                r->eax = (u32)-1;
+            else
+                r->eax = (u32)operacao_lista(
+                             (pacote_atualizacao_t *)r->ebx, maximo);
             break;
         }
         case SYS_SOBRE:

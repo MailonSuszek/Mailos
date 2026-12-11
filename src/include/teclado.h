@@ -6,5 +6,8 @@
 
 void teclado_iniciar(void);
 void teclado_interrupcao(void);
+/* IRQ1 fica mascarada ate o shell aparecer (a logo nao aceita teclado). */
+void teclado_desabilitar(void);
+void teclado_habilitar(void);
 
 #endif

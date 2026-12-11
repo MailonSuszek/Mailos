@@ -5,6 +5,7 @@
  * Ultra montado. Depende de rede+DNS+TLS do nucleo.
  */
 #include "github.h"
+#include "operacao.h"
 #include "http.h"
 #include "vfs.h"
 #include "heap.h"
@@ -390,7 +391,9 @@ int github_baixar_atualizacao(const char *repo, const char *nome,
     memset(pacote, 0, GH_MAX_PKG);
 
     u32 tam_pacote = 0;
+    operacao_progresso_habilitar(1);
     r = gh_obter_url(asset.url, pacote, GH_MAX_PKG, &tam_pacote);
+    operacao_progresso_habilitar(0);
     if (r < 0 || tam_pacote == 0 || tam_pacote >= GH_MAX_PKG) {
         int erro_release = (r < 0) ? (-40 + r) : -46;
         /* espelho de recuperacao: o .auto tambem pode estar no proprio
@@ -405,7 +408,9 @@ int github_baixar_atualizacao(const char *repo, const char *nome,
         tam_pacote = 0;
         console_printf("atualizar: Release falhou (%d); tentando espelho %s\n",
                        erro_release, asset.nome);
+        operacao_progresso_habilitar(1);
         r = gh_obter_url(url_espelho, pacote, GH_MAX_PKG, &tam_pacote);
+        operacao_progresso_habilitar(0);
         if (r < 0 || tam_pacote == 0 || tam_pacote >= GH_MAX_PKG) {
             kfree(pacote);
             return erro_release;
@@ -647,7 +652,9 @@ int github_baixar_app(const char *nome, char *nome_salvo, u32 tam)
     if (!pacote) return -11;
     memset(pacote, 0, GH_MAX_PKG);
 
+    operacao_progresso_habilitar(1);
     r = gh_obter_url(asset.url, pacote, GH_MAX_PKG, &tam_pacote);
+    operacao_progresso_habilitar(0);
     if (r < 0 || tam_pacote == 0 || tam_pacote >= GH_MAX_PKG) {
         kfree(pacote);
         return (r < 0) ? (-40 + r) : -46;

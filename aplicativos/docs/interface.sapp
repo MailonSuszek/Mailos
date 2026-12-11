@@ -314,6 +314,57 @@ static void docs_texto_centro(fer_buffer_t *b, int y, const char *texto,
     docs_texto(b, x, y, texto, cor);
 }
 
+/* Leva o cursor de edicao para o ponto (x, y) clicado na area de texto. */
+void docs_posicionar_cursor(int x, int y)
+{
+    int linha_altura = docs_texto_altura() + 2;
+    int avanco = docs_texto_avanco();
+    int linha_alvo;
+    int alvo;
+    int coluna = 0;
+    int linha = 0;
+    u32 i = 0;
+
+    if (!docs.editavel || !docs.texto_ok || !docs.dados) return;
+    if (y >= docs.altura - docs.rodape_altura) return;   /* rodape: ignora */
+    if (y < docs.margem) y = docs.margem;
+    linha_alvo = docs.rolagem + (y - docs.margem) / linha_altura;
+    if (linha_alvo < 0) linha_alvo = 0;
+
+    /* inicio da linha visual clicada */
+    while (i < docs.dados_tamanho && linha < linha_alvo) {
+        u32 fim;
+        u32 proximo = docs_linha_visual(i, &fim);
+        if (proximo <= i) proximo = i + 1;
+        i = proximo;
+        linha++;
+    }
+
+    /* coluna: anda caractere a caractere ate passar do x clicado */
+    alvo = x - docs.margem;
+    if (alvo < 0) alvo = 0;
+    {
+        u32 fim = 0;
+        if (i < docs.dados_tamanho) docs_linha_visual(i, &fim);
+        while (i < fim) {
+            const char *p = docs.dados + i;
+            u32 cp = docs_utf8_cp(&p);
+            u32 proximo = (u32)(p - docs.dados);
+            int largura;
+            if (cp == '\n') break;
+            if (cp == '\r') { i = proximo; continue; }
+            largura = cp == '\t' ? 4 : 1;
+            /* ponto medio do caractere: antes dele fica antes, depois fica
+             * depois (sem a divisao inteira comer o primeiro caractere) */
+            if (alvo < coluna * avanco + (largura * avanco) / 2) break;
+            coluna += largura;
+            i = proximo;
+        }
+    }
+    docs.cursor = i;
+    docs.precisa_redesenhar = 1;
+}
+
 void docs_metricas(void)
 {
     int th = docs_texto_altura();
@@ -351,6 +402,8 @@ static void docs_desenhar_texto(fer_buffer_t *b)
     int ultimo_x = docs.margem;
     int ultimo_y = docs.margem;
     int ultimo_nova = 0;
+    int cursor_x = -1;
+    int cursor_y = -1;
     u32 i = 0;
     u32 tam;
 
@@ -382,7 +435,9 @@ static void docs_desenhar_texto(fer_buffer_t *b)
 
         while (k < fim) {
             const char *p = docs.dados + k;
-            u32 cp = docs_utf8_cp(&p);
+            u32 cp;
+            if (k == docs.cursor) { cursor_x = x; cursor_y = y; }
+            cp = docs_utf8_cp(&p);
             k = (u32)(p - docs.dados);
             if (cp == '\r') continue;
             if (cp == '\t') {
@@ -391,6 +446,10 @@ static void docs_desenhar_texto(fer_buffer_t *b)
             }
             docs_glifo(b, x, y, docs_glifo_cp(cp), COR_TEXTO);
             x += avanco;
+        }
+        if (docs.cursor >= fim && docs.cursor < proximo) {
+            cursor_x = x;
+            cursor_y = y;
         }
         if (proximo >= tam) {
             fim_alcancado = 1;
@@ -404,17 +463,21 @@ static void docs_desenhar_texto(fer_buffer_t *b)
         desenhadas++;
     }
 
-    /* cursor de edicao no fim do texto (somente documentos do usuario) */
+    /* cursor de edicao na posicao atual (somente documentos do usuario) */
     if (docs.editavel) {
+        int th = docs_texto_altura();
         if (tam == 0) {
             if (docs.rolagem == 0)
                 fer_retangulo(b, docs.margem, docs.margem, 1,
-                              docs_texto_altura(), COR_CURSOR);
-        } else if (fim_alcancado) {
+                              th, COR_CURSOR);
+        } else if (cursor_x >= 0) {
+            if (cursor_y + th <= docs.altura - docs.rodape_altura)
+                fer_retangulo(b, cursor_x, cursor_y, 1, th, COR_CURSOR);
+        } else if (fim_alcancado && docs.cursor >= tam) {
             int cx = ultimo_nova ? docs.margem : ultimo_x;
             int cy = ultimo_nova ? ultimo_y + linha_altura : ultimo_y;
-            if (cy + docs_texto_altura() <= docs.altura - docs.rodape_altura)
-                fer_retangulo(b, cx, cy, 1, docs_texto_altura(), COR_CURSOR);
+            if (cy + th <= docs.altura - docs.rodape_altura)
+                fer_retangulo(b, cx, cy, 1, th, COR_CURSOR);
         }
     }
 }

@@ -18,6 +18,7 @@
 #include "janela.jan"
 #include "texto.str"
 #include "versao_util.h"
+#include "pedido_apps.h"
 
 docs_estado_t docs;
 
@@ -131,6 +132,7 @@ static int docs_carregar_texto(void)
     }
     docs.dados[total] = 0;
     docs.dados_tamanho = (u32)total;
+    docs.cursor = docs.dados_tamanho;
     docs.texto_ok = 1;
     docs_contar_linhas();
     if (docs.total_linhas == 0) docs_mensagem("Arquivo vazio.", 0);
@@ -158,37 +160,68 @@ static int docs_garantir_capacidade(u32 extra)
     return 1;
 }
 
-/* Edicao simples: o cursor fica sempre no fim do texto. */
+/* Edicao no cursor: o clique no texto move o cursor e digitar continua dali. */
 static void docs_inserir_caractere(char c)
 {
     if (!docs.editavel || !docs.texto_ok || !docs.dados) return;
+    if (docs.cursor > docs.dados_tamanho) docs.cursor = docs.dados_tamanho;
     if (!docs_garantir_capacidade(1)) {
         docs_mensagem("Limite de 1 MB atingido.", 1);
         return;
     }
-    docs.dados[docs.dados_tamanho++] = c;
+    for (u32 i = docs.dados_tamanho; i > docs.cursor; i--)
+        docs.dados[i] = docs.dados[i - 1];
+    docs.dados[docs.cursor++] = c;
+    docs.dados_tamanho++;
     docs.dados[docs.dados_tamanho] = 0;
     docs.modificado = 1;
     docs.mensagem[0] = 0;
     docs.mensagem_erro = 0;
-    docs.ir_para_fim = 1;
+    docs.ir_para_fim = docs.cursor >= docs.dados_tamanho;
     docs.precisa_redesenhar = 1;
 }
 
-static void docs_apagar_ultimo(void)
+/* Apaga o caractere (UTF-8 inteiro) antes do cursor. */
+static void docs_apagar_antes(void)
 {
-    if (!docs.editavel || !docs.texto_ok || !docs.dados ||
-        docs.dados_tamanho == 0)
+    u32 inicio;
+    u32 removidos;
+
+    if (!docs.editavel || !docs.texto_ok || !docs.dados || docs.cursor == 0)
         return;
-    docs.dados_tamanho--;
-    while (docs.dados_tamanho > 0 &&
-           ((unsigned char)docs.dados[docs.dados_tamanho] & 0xC0) == 0x80)
-        docs.dados_tamanho--;
-    docs.dados[docs.dados_tamanho] = 0;
+    if (docs.cursor > docs.dados_tamanho) docs.cursor = docs.dados_tamanho;
+    inicio = docs.cursor - 1;
+    while (inicio > 0 && ((unsigned char)docs.dados[inicio] & 0xC0) == 0x80)
+        inicio--;
+    removidos = docs.cursor - inicio;
+    for (u32 i = inicio; i + removidos <= docs.dados_tamanho; i++)
+        docs.dados[i] = docs.dados[i + removidos];
+    docs.dados_tamanho -= removidos;
+    docs.cursor = inicio;
     docs.modificado = 1;
     docs.mensagem[0] = 0;
     docs.mensagem_erro = 0;
-    docs.ir_para_fim = 1;
+    docs.ir_para_fim = docs.cursor >= docs.dados_tamanho;
+    docs.precisa_redesenhar = 1;
+}
+
+/* Move o cursor um caractere (UTF-8) para a esquerda/direita. */
+static void docs_mover_cursor(int passo)
+{
+    if (!docs.editavel || !docs.texto_ok || !docs.dados) return;
+    if (passo < 0) {
+        if (docs.cursor == 0) return;
+        docs.cursor--;
+        while (docs.cursor > 0 &&
+               ((unsigned char)docs.dados[docs.cursor] & 0xC0) == 0x80)
+            docs.cursor--;
+    } else {
+        if (docs.cursor >= docs.dados_tamanho) return;
+        docs.cursor++;
+        while (docs.cursor < docs.dados_tamanho &&
+               ((unsigned char)docs.dados[docs.cursor] & 0xC0) == 0x80)
+            docs.cursor++;
+    }
     docs.precisa_redesenhar = 1;
 }
 
@@ -223,6 +256,9 @@ static int docs_salvar(void)
     docs_syscall(SYS_SINCRONIZAR, 0, 0, 0);
     docs.modificado = 0;
     docs.mensagem_erro = 0;
+    /* o Gerenciador de Arquivos recarrega a lista para mostrar o tamanho
+     * novo do documento (antes ficava com o tamanho antigo, 0 B) */
+    pedido_apps.arquivos_atualizar = 1;
     return 1;
 }
 
@@ -369,7 +405,11 @@ static void docs_passo(int id)
                         return;
                     }
                 } else if (evento.codigo == 0x0E) {         /* Backspace */
-                    docs_apagar_ultimo();
+                    docs_apagar_antes();
+                } else if (evento.codigo == EVENTO_CODIGO_ESQ) {
+                    docs_mover_cursor(-1);
+                } else if (evento.codigo == EVENTO_CODIGO_DIR) {
+                    docs_mover_cursor(1);
                 } else if (evento.codigo == 0x1C) {         /* Enter */
                     docs_inserir_caractere('\n');
                 } else if (evento.codigo == 0x0F) {         /* Tab */
@@ -392,6 +432,9 @@ static void docs_passo(int id)
                     docs_encerrar(id);
                     return;
                 }
+            } else {
+                /* clique no texto: leva o cursor para o ponto clicado */
+                docs_posicionar_cursor(evento.x, evento.y);
             }
         }
     }

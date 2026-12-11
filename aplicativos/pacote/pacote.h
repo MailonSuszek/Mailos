@@ -4,14 +4,14 @@
  * repositorio Mailos-pacotes (GitHub):
  *   - lista os pacotes disponiveis (SYS_GITHUB_LISTAR_APPS);
  *   - baixa o escolhido (SYS_GITHUB_BAIXAR_APP);
- *   - instala na pasta /aplicativos (SYS_INSTALAR_APP) - sem reiniciar.
+ *   - instala na pasta /aplicativos (SYS_INSTALAR_APP).
  *
  * Fontes em aplicativos/pacote/:
  *   pacote.sapp     entrada, instancias, eventos e acoes da janela
  *   interface.sapp  fonte, texto, layout e desenho da janela
  *
  * E compilado como executavel SEPARADO (/sapp/pacote.sapp na ISO) e
- * carregado na area reservada da imagem quando o shell roda "pacote".
+ * carregado na area reservada da imagem quando o shell roda "pac".
  */
 #ifndef MAILOS_PACOTE_H
 #define MAILOS_PACOTE_H
@@ -32,6 +32,8 @@ typedef unsigned char u8;
 /* acoes dos botoes */
 #define PAC_ACAO_VERIFICAR 1
 #define PAC_ACAO_INSTALAR  2
+#define PAC_ACAO_ABRIR     3
+#define PAC_ACAO_DESINSTALAR 4
 
 /* Fonte de texto: 12x24 do sistema (arquivo) ou 5x7 embutida (reserva). */
 typedef struct {
@@ -57,8 +59,13 @@ typedef struct {
     int item_hover;
     int rolagem;
     int listou;                   /* ja consultou o GitHub nesta instancia */
-    int consultando;              /* consulta automatica ja disparada */
     int instalado;                /* pacote instalado com sucesso */
+
+    /* operacao demorada (baixar/instalar) em andamento no nucleo */
+    int operacao_ativa;
+    int operacao_atualizando;
+    int operacao_listando;
+    operacao_status_t operacao;
 
     /* metricas do layout, recalculadas a cada desenho */
     int rodape_altura;
@@ -89,5 +96,10 @@ void pac_definir_mensagem(const char *texto, int erro);
 int  pac_iniciar(void);   /* abre uma instancia; retorna o id ou -1 */
 void pac_bombear(void);   /* um passo de cada instancia aberta */
 int  pac_abertos(void);   /* quantas instancias estao abertas */
+/* 0 = nao instalado, 1 = instalado e atual, 2 = ha pacote novo */
+int  pac_estado_pacote(int indice);
+
+/* shell.c: executa um .app externo instalado pelo nome do arquivo. */
+int  shell_executar_app_externo(const char *nome);
 
 #endif

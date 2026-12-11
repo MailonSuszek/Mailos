@@ -367,5 +367,5 @@ k_restantes    dd 0
 
 
 
-; modos Bochs VBE (QEMU) e modos VBE padrao, todos 32 bpp
+; modos Bochs VBE e modos VBE padrao, todos 32 bpp
 modos_video    dw 0x0144, 0x0143, 0x0142, 0x0118, 0x0112, 0

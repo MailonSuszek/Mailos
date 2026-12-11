@@ -1,5 +1,5 @@
 /* Mailos Beta v0.1 - driver ATA PIO em modo LBA28
- * Funciona com discos IDE/SATA em modo de compatibilidade (QEMU).
+ * Funciona com discos IDE/SATA em modo de compatibilidade (legado).
  */
 #include "ata.h"
 #include "disco.h"

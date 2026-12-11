@@ -212,6 +212,35 @@ static void arq_pedir_docs(const char *nome)
     pedido_apps.abrir_docs = 1;
 }
 
+/* extensao .sapp ou .app (aceita maiusculas/minusculas) */
+static int arq_nome_eh_executavel(const char *nome)
+{
+    int n = texto_comprimento(nome);
+    const char *ext;
+    if (n < 5) return 0;
+    ext = nome + n - 5;
+    if (ext[0] != '.') return 0;
+    if ((ext[1] == 's' || ext[1] == 'S') &&
+        (ext[2] == 'a' || ext[2] == 'A') &&
+        (ext[3] == 'p' || ext[3] == 'P') &&
+        (ext[4] == 'p' || ext[4] == 'P'))
+        return 1;
+    ext = nome + n - 4;
+    return (ext[0] == '.' &&
+            (ext[1] == 'a' || ext[1] == 'A') &&
+            (ext[2] == 'p' || ext[2] == 'P') &&
+            (ext[3] == 'p' || ext[3] == 'P'));
+}
+
+/* Pede ao shell para abrir o .sapp/.app. Imagem e Docs continuam sendo os
+ * visualizadores proprios deles (um .img/.txt nunca cai aqui). */
+static void arq_pedir_executavel(const char *nome)
+{
+    arq_juntar_caminho(arq.caminho, nome, pedido_apps.caminho,
+                       PEDIDO_CAMINHO_MAX);
+    pedido_apps.abrir_executavel = 1;
+}
+
 /* Confere a magia MIMG antes de entregar um .img ao visualizador: /usr tem
  * bibliotecas do sistema com extensao .img que nao sao imagens. */
 static int arq_arquivo_eh_mimg(const char *nome)
@@ -248,6 +277,8 @@ static void arq_abrir_arquivo(const char *nome)
         }
     } else if (arq_nome_eh_texto(nome)) {
         arq_pedir_docs(nome);
+    } else if (arq_nome_eh_executavel(nome)) {
+        arq_pedir_executavel(nome);
     }
     arq.precisa_redesenhar = 1;
 }
@@ -1267,6 +1298,13 @@ static void arq_passo(int id)
 {
     int sair = 0;
     arq_usar(id);
+
+    /* o Docs avisou que salvou um documento: recarrega a lista para os
+     * tamanhos ficarem certos na hora (sem precisar sair e voltar da pasta) */
+    if (pedido_apps.arquivos_atualizar) {
+        pedido_apps.arquivos_atualizar = 0;
+        arq_recarregar();
+    }
 
     if (!janela_ativa(arq.janela)) {
         arq_descartar_eventos(arq.janela);

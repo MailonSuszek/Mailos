@@ -36,6 +36,26 @@ void teclado_iniciar(void)
     shift_esq = shift_dir = ctrl = alt = caps = extendido = 0;
 }
 
+/* Mascara a IRQ1 no PIC: o teclado fica sem efeito durante a inicializacao
+ * (logo, splash) e so passa a valer quando o shell vai aparecer. */
+void teclado_desabilitar(void)
+{
+    u8 mascara = porta_ler_b(0x21);
+    porta_escrever_b(0x21, (u8)(mascara | 0x02));
+}
+
+/* Antes do shell: descarta o que foi digitado enquanto a IRQ estava
+ * mascarada e libera o teclado. */
+void teclado_habilitar(void)
+{
+    shift_esq = shift_dir = ctrl = alt = caps = extendido = 0;
+    while (porta_ler_b(0x64) & 0x01) porta_ler_b(0x60);
+    {
+        u8 mascara = porta_ler_b(0x21);
+        porta_escrever_b(0x21, (u8)(mascara & (u8)~0x02));
+    }
+}
+
 static u32 teclado_modificadores(void)
 {
     u32 mods = 0;

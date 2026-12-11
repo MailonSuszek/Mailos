@@ -130,6 +130,7 @@ void arq_icone(fer_buffer_t *b, int x, int y, int tamanho,
 
 /* navegacao.sapp */
 void arq_listar(void);
+void arq_recarregar(void);
 void arq_navegar(const char *novo, int registrar);
 void arq_voltar(void);
 void arq_avancar(void);

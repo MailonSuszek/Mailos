@@ -451,7 +451,7 @@ void cfg_metricas(void)
     {
         int x = cfg.conteudo_x;
         if (cfg.secao == CFG_SECAO_ATUALIZAR) {
-            if (cfg.origem != CFG_ORIGEM_ISO) {
+            if (cfg.origem != CFG_ORIGEM_ISO && !cfg.operacao_ativa) {
                 cfg_adicionar_botao(&x, "Verificar", CFG_ACAO_VERIFICAR);
                 if (cfg.total_pacotes > 0 && !cfg.instalado)
                     cfg_adicionar_botao(&x, "Instalar", CFG_ACAO_INSTALAR);
@@ -460,8 +460,6 @@ void cfg_metricas(void)
             }
         } else if (cfg.secao == CFG_SECAO_REDE) {
             cfg_adicionar_botao(&x, "Atualizar", CFG_ACAO_REDE);
-        } else if (cfg.secao == CFG_SECAO_SOBRE) {
-            cfg_adicionar_botao(&x, "Atualizar", CFG_ACAO_SOBRE);
         }
     }
     if (cfg.botao_hover >= cfg.botoes_visiveis) cfg.botao_hover = -1;
@@ -566,7 +564,6 @@ static const char *cfg_rotulo_botao(int acao)
         case CFG_ACAO_INSTALAR:  return "Instalar";
         case CFG_ACAO_REINICIAR: return "Reiniciar";
         case CFG_ACAO_REDE:      return "Atualizar";
-        case CFG_ACAO_SOBRE:     return "Atualizar";
         default: return "";
     }
 }
@@ -877,7 +874,108 @@ static void cfg_desenhar_sistema(fer_buffer_t *b)
             COR_TEXTO_FRACO, cfg.conteudo_largura, limite);
 }
 
-/* Aplicativos do sistema: nativos (.sapp) e externos (.app) instalados. */
+/* Detalhes do aplicativo clicado: tipo, local e comando registrado. */
+static int cfg_desenhar_detalhes_app(fer_buffer_t *b, int x, int y, int limite)
+{
+    int th = cfg_texto_altura();
+    info_app_t *app = &cfg.apps[cfg.app_selecionado];
+    char linha[192];
+    char valor[128];
+    char comando[24];
+
+    if (y + th > limite) return y;
+    y += 8;
+    if (y < limite)
+        fer_retangulo(b, x, y, cfg.conteudo_largura, 1, COR_LINHA);
+    y += 8;
+
+    cfg_rotulo_valor(linha, sizeof(linha), "Nome: ", app->nome);
+    cfg_linha(b, x, &y, limite, linha, COR_TEXTO, th + 4);
+
+    cfg_rotulo_valor(linha, sizeof(linha), "Tipo: ",
+                     app->nativo ? "nativo do sistema (.sapp)"
+                                 : "externo instalado (.app)");
+    cfg_linha(b, x, &y, limite, linha,
+              app->nativo ? COR_AZUL : COR_VERDE, th + 4);
+
+    cfg_tamanho_texto(app->tamanho, valor, sizeof(valor));
+    cfg_rotulo_valor(linha, sizeof(linha), "Tamanho: ", valor);
+    cfg_linha(b, x, &y, limite, linha, COR_TEXTO, th + 4);
+
+    texto_copiar(valor,
+                 app->nativo
+                     ? (cfg.origem == CFG_ORIGEM_ISO ? "/iso/sapp/"
+                                                    : "/sapp/")
+                     : (cfg.origem == CFG_ORIGEM_ISO ? "/iso/aplicativos/"
+                                                    : "/aplicativos/"),
+                 sizeof(valor));
+    texto_concatenar(valor, app->nome, sizeof(valor));
+    cfg_rotulo_valor(linha, sizeof(linha), "Local: ", valor);
+    cfg_linha(b, x, &y, limite, linha, COR_TEXTO_FRACO, th + 4);
+
+    if (!app->nativo && cfg_app_comando(app->nome, comando, sizeof(comando))) {
+        cfg_rotulo_valor(linha, sizeof(linha), "Comando no shell: ", comando);
+        cfg_linha(b, x, &y, limite, linha, COR_TEXTO, th + 4);
+    }
+    return y;
+}
+
+/* Geometria da barra de rolagem da area de apps. Retorno: 1 = ha barra. */
+static int cfg_barra_apps(int *trilho_x, int *trilho_y, int *trilho_l,
+                          int *trilho_a, int *polegar_y, int *polegar_a)
+{
+    int x = cfg.conteudo_x + cfg.conteudo_largura - 10;
+    int y = cfg.apps_lista_y;
+    int a = cfg.apps_area_altura;
+    int maximo = cfg.total_apps - cfg.apps_visiveis;
+    int ph;
+
+    if (maximo <= 0 || a <= 0 || cfg.total_apps <= 0) return 0;
+    ph = a * cfg.apps_visiveis / cfg.total_apps;
+    if (ph < 12) ph = 12;
+    if (ph > a) ph = a;
+    *trilho_x = x;
+    *trilho_y = y;
+    *trilho_l = 8;
+    *trilho_a = a;
+    *polegar_y = y + (a - ph) * cfg.apps_rolagem / maximo;
+    *polegar_a = ph;
+    return 1;
+}
+
+static void cfg_desenhar_barra_apps(fer_buffer_t *b)
+{
+    int tx, ty, tl, ta, py, pa;
+    if (!cfg_barra_apps(&tx, &ty, &tl, &ta, &py, &pa)) return;
+    fer_retangulo(b, tx, ty, tl, ta, COR_BOTAO_OFF);
+    fer_retangulo(b, tx + 1, py + 1, tl - 2, pa - 2, COR_TEXTO_FRACO);
+}
+
+/* Clique na barra de rolagem dos apps: pagina para o lado do polegar.
+ * Retorno: 1 = tratou o clique. */
+int cfg_apps_barra_clique(int x, int y)
+{
+    int tx, ty, tl, ta, py, pa;
+    int maximo;
+
+    if (!cfg_barra_apps(&tx, &ty, &tl, &ta, &py, &pa)) return 0;
+    if (x < tx || x >= tx + tl || y < ty || y >= ty + ta) return 0;
+    maximo = cfg.total_apps - cfg.apps_visiveis;
+    if (y < py)
+        cfg.apps_rolagem -= cfg.apps_visiveis;
+    else if (y >= py + pa)
+        cfg.apps_rolagem += cfg.apps_visiveis;
+    else
+        return 1;   /* clique no polegar: sem arrasto */
+    if (cfg.apps_rolagem < 0) cfg.apps_rolagem = 0;
+    if (cfg.apps_rolagem > maximo) cfg.apps_rolagem = maximo;
+    cfg.precisa_redesenhar = 1;
+    return 1;
+}
+
+/* Aplicativos do sistema: nativos (.sapp) e externos (.app) instalados.
+ * A area de apps rola (barra de rolagem) e a area de informacoes mostra os
+ * detalhes do item clicado. */
 static void cfg_desenhar_aplicativos(fer_buffer_t *b)
 {
     int th = cfg_texto_altura();
@@ -887,6 +985,7 @@ static void cfg_desenhar_aplicativos(fer_buffer_t *b)
     char valor[48];
     int y = cfg_desenhar_cabecalho(b, "Aplicativos",
         "Aplicativos do sistema (nativos .sapp) e instalados (.app).");
+    int maximo;
 
     if (cfg.total_apps <= 0) {
         cfg_linha(b, x, &y, limite, "Nenhum aplicativo encontrado.",
@@ -894,25 +993,47 @@ static void cfg_desenhar_aplicativos(fer_buffer_t *b)
         return;
     }
 
-    for (int i = 0; i < cfg.total_apps; i++) {
-        cfg_tamanho_texto(cfg.apps[i].tamanho, valor, sizeof(valor));
-        texto_copiar(linha, cfg.apps[i].nome, sizeof(linha));
-        texto_concatenar(linha, cfg.apps[i].nativo
-                                    ? "  -  nativo (.sapp)  -  "
-                                    : "  -  externo (.app)  -  ",
-                         sizeof(linha));
-        texto_concatenar(linha, valor, sizeof(linha));
-        cfg_linha(b, x, &y, limite, linha,
-                  cfg.apps[i].nativo ? COR_AZUL : COR_VERDE, th + 6);
-    }
+    /* area de apps (rolavel) em cima, area de informacoes embaixo */
+    cfg.apps_lista_y = y;
+    cfg.apps_area_altura = (limite - y) / 2;
+    if (cfg.apps_area_altura < cfg.linha_altura)
+        cfg.apps_area_altura = cfg.linha_altura;
+    cfg.apps_visiveis = cfg.linha_altura > 0
+                            ? cfg.apps_area_altura / cfg.linha_altura : 0;
+    maximo = cfg.total_apps - cfg.apps_visiveis;
+    if (maximo < 0) maximo = 0;
+    if (cfg.apps_rolagem > maximo) cfg.apps_rolagem = maximo;
+    if (cfg.apps_rolagem < 0) cfg.apps_rolagem = 0;
 
+    for (int i = 0; i < cfg.apps_visiveis; i++) {
+        int indice = cfg.apps_rolagem + i;
+        int linha_y = cfg.apps_lista_y + i * cfg.linha_altura;
+        int selecionado;
+        if (indice >= cfg.total_apps) break;
+        selecionado = indice == cfg.app_selecionado;
+        if (selecionado)
+            fer_retangulo(b, x, linha_y, cfg.conteudo_largura - 12,
+                          cfg.linha_altura, COR_AZUL_CLARO);
+        cfg_tamanho_texto(cfg.apps[indice].tamanho, valor, sizeof(valor));
+        texto_copiar(linha, cfg.apps[indice].nome, sizeof(linha));
+        texto_concatenar(linha, "    ", sizeof(linha));
+        texto_concatenar(linha, valor, sizeof(linha));
+        cfg_texto_limite(b, x + 8, linha_y + (cfg.linha_altura - th) / 2,
+                         linha, selecionado ? COR_AZUL : COR_TEXTO,
+                         cfg.conteudo_largura - 28);
+    }
+    cfg_desenhar_barra_apps(b);
+
+    /* area de informacoes do aplicativo selecionado */
+    y = cfg.apps_lista_y + cfg.apps_area_altura + 8;
     if (y < limite)
         fer_retangulo(b, x, y, cfg.conteudo_largura, 1, COR_LINHA);
-    y += 12;
-    if (y < limite)
+    y += 8;
+    if (cfg.app_selecionado >= 0 && cfg.app_selecionado < cfg.total_apps)
+        y = cfg_desenhar_detalhes_app(b, x, y, limite);
+    else if (y < limite)
         cfg_texto_quebrado(b, x, y,
-            "Os .sapp são nativos do sistema; os .app ficam em /aplicativos "
-            "(pela ISO, na RAM: somem ao reiniciar).",
+            "Clique num aplicativo para ver as informacoes.",
             COR_TEXTO_FRACO, cfg.conteudo_largura, limite);
 }
 
@@ -1046,6 +1167,56 @@ static void cfg_desenhar_rodape(fer_buffer_t *b)
                            y + cfg.rodape_altura);
 }
 
+/* Barra de progresso da atualizacao em andamento (baixar/aplicar). */
+static void cfg_desenhar_progresso(fer_buffer_t *b, int x, int y,
+                                  int largura, int altura)
+{
+    int th = cfg_texto_altura();
+    int pct = 0;
+    int preenchido;
+    int barra_x, barra_largura, barra_y;
+    char texto[48];
+    char numero[16];
+
+    if (largura < 40 || altura < 8) return;
+    if (cfg.operacao.total > 0) {
+        pct = (int)((cfg.operacao.feitos * 100u) / cfg.operacao.total);
+        if (pct > 100) pct = 100;
+    } else {
+        pct = 50;   /* total desconhecido: barra no meio */
+    }
+
+    if (cfg.operacao.fase == MAILOS_OPERACAO_FASE_INSTALAR)
+        texto_copiar(texto, "Instalando ", sizeof(texto));
+    else if (cfg.operacao.fase == MAILOS_OPERACAO_FASE_BAIXAR)
+        texto_copiar(texto, "Baixando ", sizeof(texto));
+    else
+        texto_copiar(texto, "Consultando...", sizeof(texto));
+    if (cfg.operacao.fase != 0) {
+        if (cfg.operacao.total > 0) {
+            cfg_numero_texto((u32)pct, numero, sizeof(numero));
+            texto_concatenar(texto, numero, sizeof(texto));
+            texto_concatenar(texto, "%", sizeof(texto));
+        } else {
+            cfg_tamanho_texto(cfg.operacao.feitos, numero, sizeof(numero));
+            texto_concatenar(texto, numero, sizeof(texto));
+        }
+    }
+
+    cfg_texto(b, x, y + (altura - th) / 2, texto, COR_TEXTO);
+    barra_x = x + cfg_texto_largura(texto) + 10;
+    barra_largura = x + largura - barra_x;
+    if (barra_largura < 20) return;
+    barra_y = y + (altura - 12) / 2;
+
+    fer_retangulo(b, barra_x, barra_y, barra_largura, 12, COR_BOTAO_BORDA);
+    fer_retangulo(b, barra_x + 1, barra_y + 1, barra_largura - 2, 10,
+                  COR_BOTAO_OFF);
+    preenchido = (barra_largura - 4) * pct / 100;
+    if (preenchido > 0)
+        fer_retangulo(b, barra_x + 2, barra_y + 2, preenchido, 8, COR_AZUL);
+}
+
 /* Desenha tudo na area interna e pede a recomposicao ao servidor grafico.
  * Retorno: 0 ok; -1 janela fechada. */
 int cfg_desenhar(void)
@@ -1069,11 +1240,15 @@ int cfg_desenhar(void)
     else if (cfg.secao == CFG_SECAO_APLICATIVOS) cfg_desenhar_aplicativos(&buffer);
     else cfg_desenhar_sobre(&buffer);
 
-    for (int i = 0; i < cfg.botoes_visiveis; i++)
-        cfg_desenhar_botao(&buffer, cfg.botao_x[i], cfg.botao_y,
-                           cfg.botao_largura[i], cfg.botao_altura,
-                           cfg_rotulo_botao(cfg.botao_acao[i]), 1,
-                           cfg.botao_hover == i);
+    if (cfg.operacao_ativa)
+        cfg_desenhar_progresso(&buffer, cfg.conteudo_x, cfg.botao_y,
+                               cfg.conteudo_largura, cfg.botao_altura);
+    else
+        for (int i = 0; i < cfg.botoes_visiveis; i++)
+            cfg_desenhar_botao(&buffer, cfg.botao_x[i], cfg.botao_y,
+                               cfg.botao_largura[i], cfg.botao_altura,
+                               cfg_rotulo_botao(cfg.botao_acao[i]), 1,
+                               cfg.botao_hover == i);
 
     cfg_desenhar_rodape(&buffer);
     if (cfg.dialogo != CFG_DIALOGO_NENHUM) cfg_desenhar_dialogo(&buffer);

@@ -207,5 +207,7 @@ void interrupcoes_iniciar(void)
     timer_iniciar();
     teclado_iniciar();
     mouse_iniciar();
+    /* o teclado so e liberado quando o shell aparece (teclado_habilitar) */
+    teclado_desabilitar();
     interrupcoes_habilitar();
 }

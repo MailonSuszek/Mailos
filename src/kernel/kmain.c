@@ -30,13 +30,14 @@
 #include "imagem.h"
 #include "versao.h"
 #include "crypto.h"
+#include "teclado.h"
 
 /* Identificacao do nucleo. Com logo, ela e mostrada depois da splash (a
  * splash limpa a tela); sem logo, no inicio, como sempre. */
 static void mostrar_titulo(void)
 {
     /* identificacao no padrao <nome>-<construcao>, sempre derivada de
-     * versao.h: "0.28.2026" vira "0_28_2026" (nucleo-0_28_2026) */
+     * versao.h: "0.29.2026" vira "0_29_2026" (nucleo-0_29_2026) */
     char construcao[16];
     int n = 0;
     for (int i = 0; MAILOS_CONSTRUCAO[i] && n < (int)sizeof(construcao) - 1; i++) {
@@ -152,6 +153,9 @@ void kmain(void)
     if (imagem_disco) kfree(imagem_disco);
 
     /* shell passa para o espaco de usuario (ring 3); nao roda mais em nucleo */
+
+    /* so agora o teclado passa a valer: a logo ja saiu e o shell vai aparecer */
+    teclado_habilitar();
 
     /* entra em ring 3 com o shell e o servidor grafico como processos
      * separados; nunca retorna */

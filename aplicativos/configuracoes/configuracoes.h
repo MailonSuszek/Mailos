@@ -53,7 +53,6 @@ typedef unsigned char u8;
 #define CFG_ACAO_INSTALAR  2
 #define CFG_ACAO_REINICIAR 3
 #define CFG_ACAO_REDE      4
-#define CFG_ACAO_SOBRE     5
 
 /* Fonte de texto: 12x24 do sistema (arquivo) ou 5x7 embutida (reserva). */
 typedef struct {
@@ -84,6 +83,11 @@ typedef struct {
     int listou;                    /* ja consultou o GitHub nesta instancia */
     int instalado;                 /* pacote aplicado: oferece reiniciar */
 
+    /* operacao demorada (consultar/baixar/aplicar) em andamento no nucleo */
+    int operacao_ativa;
+    int operacao_listando;
+    operacao_status_t operacao;
+
     /* Rede */
     info_rede_t rede;
     int rede_ok;
@@ -99,6 +103,11 @@ typedef struct {
     /* Aplicativos (nativos .sapp e externos .app) */
     info_app_t apps[MAILOS_APPS_MAXIMO];
     int total_apps;
+    int app_selecionado;            /* item clicado: mostra os detalhes (-1 = nenhum) */
+    int apps_lista_y;               /* inicio da lista no desenho (usado no clique) */
+    int apps_area_altura;           /* altura da area rolavel da lista */
+    int apps_visiveis;             /* linhas que cabem na area */
+    int apps_rolagem;              /* primeira linha visivel */
 
     /* Sobre */
     info_sistema_t sistema;
@@ -139,10 +148,13 @@ void cfg_mac_texto(const u8 *mac, char *saida, int maximo);
 void cfg_tamanho_texto(u32 bytes, char *saida, int maximo);
 void cfg_metricas(void);
 int  cfg_desenhar(void);
+int  cfg_apps_barra_clique(int x, int y);
 
 /* atualizar.sapp */
 void cfg_atualizar_consultar(void);
 void cfg_atualizar_aplicar(void);
+void cfg_atualizar_pendente(void);
+void cfg_operacao_passo(void);
 
 /* rede.sapp */
 void cfg_rede_consultar(void);
@@ -152,6 +164,7 @@ void cfg_sistema_consultar(void);
 
 /* aplicativos.sapp */
 void cfg_apps_consultar(void);
+int  cfg_app_comando(const char *nome, char *saida, int maximo);
 
 /* sobre.sapp */
 void cfg_sobre_consultar(void);

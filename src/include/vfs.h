@@ -62,4 +62,13 @@ void vfs_caminho_absoluto(const char *caminho, char *saida, u32 tamanho);
 int  vfs_existe(const char *caminho);
 void vfs_sincronizar(void);
 
+/* Atualizacao baixada esperando o reinicio: marca o pacote, consulta o nome
+ * pendente e aplica (chamado pelo SYS_REINICIAR).
+ *   vfs_marcar_atualizacao_pendente: 0 ok, -1 erro
+ *   vfs_atualizacao_pendente: 1 = ha pendente (nome em 'saida'), 0 = nenhum
+ *   vfs_aplicar_pendente: 0 = nada, 1 = aplicou, negativo = erro */
+int  vfs_marcar_atualizacao_pendente(const char *nome);
+int  vfs_atualizacao_pendente(char *saida, u32 tamanho);
+int  vfs_aplicar_pendente(void);
+
 #endif

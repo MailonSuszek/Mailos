@@ -327,11 +327,20 @@ void pac_metricas(void)
     if (pac.botao_y < 0) pac.botao_y = 0;
 
     pac.botoes_visiveis = 0;
-    {
+    if (!pac.operacao_ativa) {
         int x = 12;
         pac_adicionar_botao(&x, "Verificar", PAC_ACAO_VERIFICAR);
-        if (pac.total_pacotes > 0 && !pac.instalado)
-            pac_adicionar_botao(&x, "Instalar", PAC_ACAO_INSTALAR);
+        if (pac.total_pacotes > 0 && pac.item_selecionado >= 0) {
+            int estado = pac_estado_pacote(pac.item_selecionado);
+            if (estado == 1)
+                pac_adicionar_botao(&x, "Abrir", PAC_ACAO_ABRIR);
+            else if (estado == 2)
+                pac_adicionar_botao(&x, "Atualizar", PAC_ACAO_INSTALAR);
+            else
+                pac_adicionar_botao(&x, "Instalar", PAC_ACAO_INSTALAR);
+            if (estado >= 1)
+                pac_adicionar_botao(&x, "Desinstalar", PAC_ACAO_DESINSTALAR);
+        }
     }
     if (pac.botao_hover >= pac.botoes_visiveis) pac.botao_hover = -1;
 
@@ -382,6 +391,8 @@ static const char *pac_rotulo_botao(int acao)
     switch (acao) {
         case PAC_ACAO_VERIFICAR: return "Verificar";
         case PAC_ACAO_INSTALAR:  return "Instalar";
+        case PAC_ACAO_ABRIR:     return "Abrir";
+        case PAC_ACAO_DESINSTALAR: return "Desinstalar";
         default: return "";
     }
 }
@@ -419,6 +430,56 @@ static void pac_desenhar_pacote(fer_buffer_t *b, int indice, int y)
     if (max_nome > 0)
         pac_texto_limite(b, x + 12, y + (pac.linha_altura - th) / 2, p->nome,
                          selecionado ? COR_AZUL : COR_TEXTO, max_nome);
+}
+
+/* Barra de progresso da operacao em andamento (baixar/instalar). */
+static void pac_desenhar_progresso(fer_buffer_t *b, int x, int y,
+                                  int largura, int altura)
+{
+    int th = pac_texto_altura();
+    int pct = 0;
+    int preenchido;
+    int barra_x, barra_largura, barra_y;
+    char texto[48];
+    char numero[16];
+
+    if (largura < 40 || altura < 8) return;
+    if (pac.operacao.total > 0) {
+        pct = (int)((pac.operacao.feitos * 100u) / pac.operacao.total);
+        if (pct > 100) pct = 100;
+    } else {
+        pct = 50;   /* total desconhecido: barra no meio */
+    }
+
+    if (pac.operacao.fase == MAILOS_OPERACAO_FASE_INSTALAR)
+        texto_copiar(texto, "Instalando ", sizeof(texto));
+    else if (pac.operacao.fase == MAILOS_OPERACAO_FASE_BAIXAR)
+        texto_copiar(texto, "Baixando ", sizeof(texto));
+    else
+        texto_copiar(texto, "Consultando...", sizeof(texto));
+    if (pac.operacao.fase != 0) {
+        if (pac.operacao.total > 0) {
+            pac_numero_texto((u32)pct, numero, sizeof(numero));
+            texto_concatenar(texto, numero, sizeof(texto));
+            texto_concatenar(texto, "%", sizeof(texto));
+        } else {
+            pac_tamanho_texto(pac.operacao.feitos, numero, sizeof(numero));
+            texto_concatenar(texto, numero, sizeof(texto));
+        }
+    }
+
+    pac_texto(b, x, y + (altura - th) / 2, texto, COR_TEXTO);
+    barra_x = x + pac_texto_largura(texto) + 10;
+    barra_largura = x + largura - barra_x;
+    if (barra_largura < 20) return;
+    barra_y = y + (altura - 12) / 2;
+
+    fer_retangulo(b, barra_x, barra_y, barra_largura, 12, COR_BOTAO_BORDA);
+    fer_retangulo(b, barra_x + 1, barra_y + 1, barra_largura - 2, 10,
+                  COR_BOTAO_OFF);
+    preenchido = (barra_largura - 4) * pct / 100;
+    if (preenchido > 0)
+        fer_retangulo(b, barra_x + 2, barra_y + 2, preenchido, 8, COR_AZUL);
 }
 
 /* Desenha tudo na area interna e pede a recomposicao ao servidor grafico.
@@ -478,15 +539,19 @@ int pac_desenhar(void)
         /* so abaixo das linhas desenhadas, para nao cobrir nenhuma */
         if (yi >= fim_linhas && yi + th <= limite)
             pac_texto_limite(&buffer, x, yi,
-                             "Pacote instalado. Nao precisa reiniciar.",
+                             "Pacote instalado.",
                              COR_VERDE, pac.largura - 24);
     }
 
-    for (int i = 0; i < pac.botoes_visiveis; i++)
-        pac_desenhar_botao(&buffer, pac.botao_x[i], pac.botao_y,
-                           pac.botao_largura[i], pac.botao_altura,
-                           pac_rotulo_botao(pac.botao_acao[i]), 1,
-                           pac.botao_hover == i);
+    if (pac.operacao_ativa)
+        pac_desenhar_progresso(&buffer, x, pac.botao_y, pac.largura - 24,
+                               pac.botao_altura);
+    else
+        for (int i = 0; i < pac.botoes_visiveis; i++)
+            pac_desenhar_botao(&buffer, pac.botao_x[i], pac.botao_y,
+                               pac.botao_largura[i], pac.botao_altura,
+                               pac_rotulo_botao(pac.botao_acao[i]), 1,
+                               pac.botao_hover == i);
 
     if (pac.rodape_altura > 0) {
         int yr = pac.altura - pac.rodape_altura;

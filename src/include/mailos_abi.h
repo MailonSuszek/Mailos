@@ -83,6 +83,9 @@ enum {
     SYS_REMOVER_APP = 48,
     SYS_GITHUB_LISTAR_APPS = 49,
     SYS_GITHUB_BAIXAR_APP = 50,
+    SYS_OPERACAO_INICIAR = 51,
+    SYS_OPERACAO_ESTADO = 52,
+    SYS_OPERACAO_LISTA = 53,
     SYS_YIELD = SYS_CEDER
 };
 
@@ -229,6 +232,34 @@ typedef struct {
 } evento_entrada_t;
 
 /* ------------------------------------------------------------------------- */
+/* Operacoes demoradas (SYS_OPERACAO_INICIAR / SYS_OPERACAO_ESTADO)          */
+/*                                                                          */
+/* O nucleo executa a operacao numa tarefa propria e o app acompanha pelo    */
+/* estado, desenhando a barra de progresso enquanto ela roda.                */
+/* ------------------------------------------------------------------------- */
+#define MAILOS_OPERACAO_ATUALIZACAO 1   /* baixa e aplica um pacote .auto */
+#define MAILOS_OPERACAO_APP        2    /* baixa e instala um .app */
+#define MAILOS_OPERACAO_LISTAR_APPS          3  /* consulta os .app do GitHub */
+#define MAILOS_OPERACAO_LISTAR_ATUALIZACOES  4  /* consulta os .auto do GitHub */
+
+#define MAILOS_OPERACAO_LIVRE   0
+#define MAILOS_OPERACAO_RODANDO 1
+#define MAILOS_OPERACAO_PRONTA  2
+#define MAILOS_OPERACAO_ERRO    3
+
+#define MAILOS_OPERACAO_FASE_BAIXAR   1
+#define MAILOS_OPERACAO_FASE_INSTALAR 2
+
+typedef struct {
+    int estado;                    /* MAILOS_OPERACAO_* */
+    int fase;                      /* FASE_BAIXAR / FASE_INSTALAR (0 = fim) */
+    unsigned int feitos;           /* bytes baixados ou entradas instaladas */
+    unsigned int total;            /* total esperado (0 = desconhecido) */
+    int resultado;                 /* 0 = ok; negativo = erro */
+    char nome_salvo[64];           /* nome do pacote baixado */
+} operacao_status_t;
+
+/* ------------------------------------------------------------------------- */
 /* VFS (SYS_ESTAT)                                                          */
 /* ------------------------------------------------------------------------- */
 /* valores de vfs_info_t.tipo (os mesmos do UltraFS) */
@@ -326,6 +357,8 @@ _Static_assert(sizeof(evento_entrada_t) == 40,
 _Static_assert(sizeof(vfs_info_t) == 80, "layout de vfs_info_t mudou");
 _Static_assert(sizeof(info_app_t) == 72, "layout de info_app_t mudou");
 _Static_assert(sizeof(cabecalho_app_t) == 28, "layout de cabecalho_app_t mudou");
+_Static_assert(sizeof(operacao_status_t) == 84,
+               "layout de operacao_status_t mudou");
 _Static_assert(sizeof(cabecalho_mimg_t) == 24, "layout de cabecalho_mimg_t mudou");
 _Static_assert(__builtin_offsetof(cabecalho_mimg_t, passo) == 12,
                "offset de passo no MIMG mudou");

@@ -12,4 +12,8 @@ u32  timer_ticks(void);
 u32  timer_segundos(void);
 void timer_esperar_ticks(u32 ticks);
 
+/* Gancho opcional chamado a cada tick esperado (a corrotina de operacoes
+ * usa para devolver a CPU ao app enquanto espera rede/disco). */
+extern void (*timer_gancho_espera)(void);
+
 #endif

@@ -13,6 +13,8 @@
 typedef struct {
     int abrir_imagem;                   /* 1 = abrir o visualizador de imagens */
     int abrir_docs;                     /* 1 = abrir o app Docs (texto) */
+    int abrir_executavel;               /* 1 = abrir o .sapp/.app pedido */
+    int arquivos_atualizar;             /* 1 = recarregar a lista do Gerenciador */
     char caminho[PEDIDO_CAMINHO_MAX];    /* arquivo pedido */
 } pedido_apps_t;
 

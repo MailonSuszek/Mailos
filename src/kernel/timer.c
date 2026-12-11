@@ -7,6 +7,8 @@
 static volatile u32 ticks;
 static volatile u32 segundos;
 
+void (*timer_gancho_espera)(void);
+
 void timer_iniciar(void)
 {
     u32 divisor = 1193182 / TIMER_FREQUENCIA;
@@ -41,5 +43,6 @@ void timer_esperar_ticks(u32 quantidade)
          * hlt com IF=0 nunca acordaria. O sti so vale apos o hlt, entao
          * nao ha janela perdida entre a checagem e a parada. */
         __asm__ volatile("sti; hlt");
+        if (timer_gancho_espera) timer_gancho_espera();
     }
 }

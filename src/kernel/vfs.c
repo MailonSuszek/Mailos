@@ -19,6 +19,7 @@
 #include "comp.h"
 #include "bootinfo.h"
 #include "iso9660.h"
+#include "operacao.h"
 
 #define VFS_INODE_DEV 0xFFFFFFFEu
 
@@ -1575,6 +1576,7 @@ static int instalar_app_comp(const char *origem, char *nome_salvo,
         return -2;
     }
 
+    operacao_progresso(0, 2, MAILOS_OPERACAO_FASE_INSTALAR);
     compactado = (u8 *)kmalloc(info.tamanho_compactado);
     original = (u8 *)kmalloc(info.tamanho_original);
     if (!compactado || !original) { resultado = -4; goto fim; }
@@ -1589,6 +1591,7 @@ static int instalar_app_comp(const char *origem, char *nome_salvo,
         resultado = -4;
         goto fim;
     }
+    operacao_progresso(1, 2, MAILOS_OPERACAO_FASE_INSTALAR);
 
     if (!caminho_de_app(destino, sizeof(destino), raiz_apps_externos(),
                         info.nome)) {
@@ -1606,6 +1609,7 @@ static int instalar_app_comp(const char *origem, char *nome_salvo,
     }
     vfs_fechar(fd_destino);
     vfs_sincronizar();
+    operacao_progresso(2, 2, MAILOS_OPERACAO_FASE_INSTALAR);
     if (nome_salvo && tamanho_nome) {
         strncpy(nome_salvo, info.nome, tamanho_nome - 1);
         nome_salvo[tamanho_nome - 1] = 0;
@@ -1902,11 +1906,13 @@ int vfs_aplicar_pacote(const char *nome)
     if (!fonte_abrir_pacote(caminho, &fonte)) return -1;
     int vistos = 0;
     int valido = 1;
+    int total_entradas = 0;
     for (;;) {
         entrada_tar_t entrada;
         int r = tar_ler_cabecalho(&fonte, &entrada);
         if (r < 0) { valido = 0; break; }
         if (r == 0) break;
+        total_entradas++;
         if (!nome_pacote_valido(entrada.nome)) { valido = 0; break; }
         int qual;
         int mascara = pacote_entrada_boot(entrada.nome, entrada.tamanho, &qual);
@@ -1931,12 +1937,16 @@ int vfs_aplicar_pacote(const char *nome)
     u8 *buf_inimin = NULL, *buf_inicio = NULL, *buf_nucleo = NULL, *buf_shell = NULL;
     u32 tam_inimin = 0, tam_inicio = 0, tam_nucleo = 0, tam_shell = 0;
     int ok = 1;
+    int entradas_lidas = 0;
     if (!fonte_abrir_pacote(caminho, &fonte)) return -3;
     for (;;) {
         entrada_tar_t entrada;
         int r = tar_ler_cabecalho(&fonte, &entrada);
         if (r < 0) { ok = 0; break; }
         if (r == 0) break;
+        entradas_lidas++;
+        operacao_progresso((u32)entradas_lidas, (u32)total_entradas,
+                           MAILOS_OPERACAO_FASE_INSTALAR);
         const char *destino = destino_do_pacote(entrada.nome);
         int qual;
         pacote_entrada_boot(entrada.nome, entrada.tamanho, &qual);
@@ -1997,4 +2007,57 @@ int vfs_aplicar_pacote(const char *nome)
     if (!registrar_atualizacao(nome)) return -3;
     vfs_sincronizar();
     return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* Atualizacao pendente: o pacote e baixado na hora, mas so e aplicado  */
+/* quando o sistema reinicia - a sessao em uso continua normalmente.   */
+/* ------------------------------------------------------------------ */
+#define ATUALIZACAO_PENDENTE "/atualização/PENDENTE.TXT"
+
+int vfs_marcar_atualizacao_pendente(const char *nome)
+{
+    if (!vfs_pronto || !disco_montado_global || !nome || !*nome) return -1;
+    if (vfs_existe(ATUALIZACAO_PENDENTE)) vfs_remover(ATUALIZACAO_PENDENTE);
+    if (!vfs_criar(ATUALIZACAO_PENDENTE, VFS_TIPO_ARQUIVO)) return -1;
+    int fd = vfs_abrir(ATUALIZACAO_PENDENTE, VFS_ESCREVER);
+    if (fd < 0) return -1;
+    int ok = escrever_tudo(fd, (const u8 *)nome, (u32)strlen(nome));
+    vfs_fechar(fd);
+    vfs_sincronizar();
+    return ok ? 0 : -1;
+}
+
+/* Nome do pacote pendente; 0 = nenhum. */
+int vfs_atualizacao_pendente(char *saida, u32 tamanho)
+{
+    int fd, lido;
+    if (!vfs_pronto || !disco_montado_global || !saida || tamanho < 2) return 0;
+    saida[0] = 0;
+    if (!vfs_existe(ATUALIZACAO_PENDENTE)) return 0;
+    fd = vfs_abrir(ATUALIZACAO_PENDENTE, VFS_LER);
+    if (fd < 0) return 0;
+    lido = vfs_ler(fd, saida, tamanho - 1);
+    vfs_fechar(fd);
+    if (lido <= 0) { saida[0] = 0; return 0; }
+    saida[lido] = 0;
+    while (lido > 0 && (saida[lido - 1] == '\n' || saida[lido - 1] == '\r'))
+        saida[--lido] = 0;
+    return lido > 0;
+}
+
+/* Aplica a atualizacao pendente (chamado antes de reiniciar).
+ * Retorno: 0 = nao havia nada; 1 = aplicou; negativo = erro. */
+int vfs_aplicar_pendente(void)
+{
+    char nome[64];
+    int r;
+    if (!vfs_atualizacao_pendente(nome, sizeof(nome))) return 0;
+    r = vfs_aplicar_pacote(nome);
+    if (r == 0) {
+        vfs_remover(ATUALIZACAO_PENDENTE);
+        vfs_sincronizar();
+        return 1;
+    }
+    return r;
 }
