@@ -36,6 +36,13 @@ int janela_abrir(const char *titulo, int x, int y, int largura, int altura);
 int janela_abrir_fantasma(const char *titulo, int x, int y, int largura,
                           int altura);
 
+/* Como janela_abrir, mas cria a janela do teclado virtual: ela aparece na
+ * pilha e recebe o mouse, mas NUNCA recebe o foco do teclado - as teclas
+ * continuam indo para a janela em foco (ou para o shell).
+ * Retorno: indice (0 .. JANELA_TOTAL-1) ou -1 em erro. */
+int janela_abrir_teclado(const char *titulo, int x, int y, int largura,
+                         int altura);
+
 /* Pede ao servidor grafico para fechar a janela. Retorno: 0 ok, -1 erro. */
 int janela_fechar(int janela);
 

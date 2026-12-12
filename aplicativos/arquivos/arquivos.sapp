@@ -1252,7 +1252,7 @@ int arquivos_iniciar(void)
     arq.entradas[0].nome[0] = 0;
     char titulo[GRAF_TITULO_MAX];
     int x, y, largura, altura;
-    versao_nome(titulo, sizeof(titulo), "ARQUIVOS");
+    texto_copiar(titulo, "ARQUIVOS", sizeof(titulo));
     if (id > 0) texto_concatenar(titulo, " 2", sizeof(titulo));
     arq_geometria_inicial(id, &x, &y, &largura, &altura);
     arq.janela = janela_abrir(titulo, x, y, largura, altura);

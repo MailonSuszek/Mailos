@@ -182,7 +182,7 @@ int imagem_iniciar(const char *caminho)
     if (caminho) texto_copiar(imagem.caminho, caminho, sizeof(imagem.caminho));
     imagem_definir_nome();
 
-    versao_nome(titulo, sizeof(titulo), "IMAGEM");
+    texto_copiar(titulo, "IMAGEM", sizeof(titulo));
     texto_concatenar(titulo, " - ", sizeof(titulo));
     texto_concatenar(titulo, imagem.nome, sizeof(titulo));
     if (id > 0) texto_concatenar(titulo, " 2", sizeof(titulo));

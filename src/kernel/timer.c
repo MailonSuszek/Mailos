@@ -4,6 +4,7 @@
 #include "scheduler.h"
 #include "usuario.h"
 #include "rede.h"
+#include "usb.h"
 
 static volatile u32 ticks;
 static volatile u32 segundos;
@@ -31,6 +32,7 @@ void timer_interrupcao(void)
      * no contexto da IRQ do timer, a cada 2 ticks (20 ms em 100 Hz).
      * rede_processar() tem guarda contra reentrada. */
     if ((ticks & 1u) == 0 && rede_presente()) rede_processar();
+    usb_processar();
 }
 
 u32 timer_ticks(void) { return ticks; }

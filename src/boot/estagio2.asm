@@ -1,11 +1,11 @@
 ; ============================================================================
 ; Mailos Beta v0.1 - Bootloader estagio 2 (El Torito sem emulacao, CD-ROM)
-; Carregado em 0x00008000 pelo estagio 1 (lido do CD-ROM, arquivo separado).
+; Carregado em 0x00001000 pelo estagio 1 (lido do CD-ROM, arquivo separado).
 ; Obtem mapa E820, le o nucleo direto do CD-ROM (ISO9660: /NUCLEO/MAILOS.KRN)
 ; para 0x00010000, configura VBE 1024x768x32 e entra em modo protegido.
 ; ============================================================================
 [BITS 16]
-[ORG 0x8000]
+[ORG 0x1000]
 
 KERNEL_LOAD_SEG   equ 0x1000       ; 0x10000 fisico
 KERNEL_INFO       equ 0x4FF4       ; legado: tamanho do nucleo carregado
@@ -37,7 +37,9 @@ CD_SETOR          equ 2048
 ISO_LOAD          equ 0x00200000
 ISO_STAGING       equ 0x00090000   ; area de lote (logo e carregada depois)
 ISO_STAGING_SEG   equ 0x9000
-ISO_LOTE_SETORES  equ 24          ; 48 KiB por lote (cabe antes da EBDA)
+; 8 setores = 16 KiB por lote: a leitura fica em 0x90000..0x94000. Lotes
+; maiores chegavam a 0x98000, faixa que alguns BIOS (Ventoy/2012) usam.
+ISO_LOTE_SETORES  equ 8
 ISO_MAX_SETORES   equ 8192        ; 16 MiB, igual a BOOT_ISO_MAX
 
 inicio:
@@ -51,14 +53,37 @@ inicio:
     mov dl, [0x7B00]
     mov [unidade_boot], dl
     mov dword [ORIGEM_BOOT], 1       ; iniciado pela ISO: atualizacao so no disco
+    ; setores do dispositivo por setor da ISO (1 = CD 2048, 4 = disco USB
+    ; de 512 bytes), detectado pelo estagio 1
+    mov eax, [0x7B04]
+    cmp eax, 4
+    je .escala_ok
+    mov eax, 1
+.escala_ok:
+    mov [iso_escala], eax
 
     call habilitar_a20
+    mov si, m_a20
+    call mensagem
     call obter_mapa_memoria
+    mov si, m_mem
+    call mensagem
     call carregar_nucleo
+    mov si, m_krn
+    call mensagem
     call carregar_shell
+    mov si, m_shell
+    call mensagem
     call carregar_iso
+    mov si, m_iso
+    call mensagem
     call carregar_logo
+    mov si, m_logo
+    call mensagem
     call configurar_video
+    mov si, m_video
+    call mensagem
+    call copiar_logo_pm
     call publicar_info_boot
     call entrar_protegido
 
@@ -71,6 +96,19 @@ falha_boot:
     cli
     hlt
     jmp falha_boot
+
+; mensagem: ds:si = texto zero-terminado (int10 teletype, modo texto)
+mensagem:
+    mov ah, 0x0E
+    mov bx, 0x0007
+.laco:
+    lodsb
+    test al, al
+    jz .fim
+    int 0x10
+    jmp .laco
+.fim:
+    ret
 
 habilitar_a20:
     mov ax, 0x2401
@@ -150,8 +188,17 @@ obter_mapa_memoria:
 ; usando int 0x13 AH=0x42 (EDD). CF=1 em erro.
 ; ---------------------------------------------------------------------------
 cd_ler_setor:
+    push eax
+    push edx
+    mov ecx, [iso_escala]
+    mul ecx                          ; eax = LBA no dispositivo, edx = 0
     mov [dap_lba_lo], eax
-    mov dword [dap_lba_hi], 0
+    mov [dap_lba_hi], edx
+    mov eax, [ler_setores]
+    mul ecx
+    mov [dap_contagem], ax
+    pop edx
+    pop eax
     mov [dap_buf_seg], si
     mov [dap_buf_off], di
     mov si, dap
@@ -374,8 +421,10 @@ carregar_iso:
     cmp eax, ISO_MAX_SETORES
     ja .fim
     mov [iso_setores], eax
-    mov dword [iso_lba], 0
-    mov dword [iso_destino], ISO_LOAD
+    ; setores 0..15 = area de sistema da ISO (zeros): o leitor ISO9660 nunca
+    ; os le, e alguns BIOS travam ao ler o setor 0 do disco virtual
+    mov dword [iso_lba], 16
+    mov dword [iso_destino], ISO_LOAD + 16 * CD_SETOR
 .lote:
     mov eax, [iso_lba]
     cmp eax, [iso_setores]
@@ -386,22 +435,38 @@ carregar_iso:
     jbe .tamanho_ok
     mov ecx, ISO_LOTE_SETORES
 .tamanho_ok:
+    ; le o lote UM setor por vez (BIOS reais costumam limitar leituras
+    ; grandes) e depois copia o lote inteiro para acima de 1 MB
     mov [iso_lote], ecx
-    mov [dap_contagem], cx
-    mov eax, [iso_lba]
-    mov si, ISO_STAGING_SEG
+    mov dword [iso_lido], 0
+    mov word [staging_seg], ISO_STAGING_SEG
+.ler_um:
+    mov eax, [iso_lido]
+    cmp eax, [iso_lote]
+    jae .copiar
+    add eax, [iso_lba]
+    mov si, [staging_seg]
     xor di, di
+    mov dword [ler_setores], 1
     call cd_ler_setor
-    jc .pronto
+    jc .copiar
+    add word [staging_seg], CD_SETOR / 16
+    inc dword [iso_lido]
+    jmp .ler_um
+.copiar:
+    mov eax, [iso_lido]
+    test eax, eax
+    jz .pronto
+    mov [iso_lote], eax
     call copiar_lote_pm
     jmp .lote
 .pronto:
-    mov word [dap_contagem], 1
+    mov dword [ler_setores], 1
     mov eax, [iso_lba]
     shl eax, 11
+    cmp eax, 16 * CD_SETOR          ; nada copiado alem da area de sistema
+    jbe .fim
     mov [iso_tamanho], eax
-    test eax, eax
-    jz .fim
     mov dword [iso_endereco], ISO_LOAD
 .fim:
     ret
@@ -457,9 +522,67 @@ copiar_lote_pm:
     ret
 
 ; ---------------------------------------------------------------------------
-; Le a logo opcional /IMAGEM/LOGO.IMG do CD-ROM para 0x00090000.
-; Guarda o tamanho em LOGO_INFO. Nao falha o boot se ausente ou grande demais:
-; nesse caso o kernel apenas pula a tela da logo.
+; Copia a logo da ISO em memoria para 0x00090000 em MODO PROTEGIDO. O destino
+; passa de 0x98000, area que alguns BIOS usam durante int13/int10 - por isso a
+; copia e feita pela CPU, depois do video e antes de entrar no nucleo.
+; ---------------------------------------------------------------------------
+copiar_logo_pm:
+    cmp dword [LOGO_INFO], 0
+    je .fim
+    ; so copia se a logo inteira esta dentro da ISO carregada
+    mov eax, [logo_origem]
+    add eax, [logo_bytes]
+    mov edx, ISO_LOAD
+    add edx, [iso_tamanho]
+    cmp eax, edx
+    jbe .copia
+    mov dword [LOGO_INFO], 0         ; ISO incompleta: sem logo
+    ret
+.copia:
+    cli
+    xor ax, ax
+    mov ds, ax
+    lgdt [gdt_desc]
+    mov eax, cr0
+    or eax, 1
+    mov cr0, eax
+    jmp 0x08:.pm
+[BITS 32]
+.pm:
+    mov ax, 0x10
+    mov ds, ax
+    mov es, ax
+    mov esi, [logo_origem]
+    mov edi, LOGO_LOAD
+    mov ecx, [logo_bytes]
+    add ecx, 3
+    shr ecx, 2
+    cld
+    rep movsd
+    jmp 0x18:.pm16
+[BITS 16]
+.pm16:
+    mov ax, 0x10
+    mov ds, ax
+    mov es, ax
+    mov eax, cr0
+    and eax, 0xFFFFFFFE
+    mov cr0, eax
+    jmp 0x0000:.real
+[BITS 16]
+.real:
+    xor ax, ax
+    mov ds, ax
+    mov es, ax
+    sti
+.fim:
+    ret
+
+; ---------------------------------------------------------------------------
+; Localiza a logo opcional /IMAGEM/LOGO.IMG no CD-ROM (o conteudo e copiado
+; depois do video por copiar_logo_pm). Guarda o tamanho em LOGO_INFO. Nao
+; falha o boot se ausente ou grande demais: nesse caso o kernel apenas pula
+; a tela da logo.
 ; ---------------------------------------------------------------------------
 carregar_logo:
     mov dword [LOGO_INFO], 0
@@ -481,27 +604,10 @@ carregar_logo:
     cmp ecx, LOGO_MAX_BYTES
     ja .fim                          ; nao cabe entre o shell e a EBDA
     mov [LOGO_INFO], ecx
-    add ecx, CD_SETOR - 1
-    shr ecx, 11                      ; setores de 2048
-    mov dword [k_restantes], ecx
-    mov dword [k_nucleo_lba], eax
-    mov word [k_dest_seg], LOGO_LOAD_SEG
-.ler_setor:
-    cmp dword [k_restantes], 0
-    je .ok
-    mov eax, [k_nucleo_lba]
-    mov si, [k_dest_seg]
-    xor di, di
-    call cd_ler_setor
-    jnc .proximo
-    mov dword [LOGO_INFO], 0
-    jmp .fim
-.proximo:
-    add word [k_dest_seg], CD_SETOR / 16
-    inc dword [k_nucleo_lba]
-    dec dword [k_restantes]
-    jmp .ler_setor
-.ok:
+    mov [logo_bytes], ecx
+    shl eax, 11                      ; origem na ISO em memoria
+    add eax, ISO_LOAD
+    mov [logo_origem], eax
 .fim:
     ret
 
@@ -665,6 +771,20 @@ iso_lote       dd 0
 iso_destino    dd 0
 iso_endereco   dd 0
 iso_tamanho    dd 0
+iso_escala     dd 1
+ler_setores    dd 1
+iso_lido       dd 0
+staging_seg    dw 0
+logo_origem    dd 0
+logo_bytes     dd 0
+
+m_a20   db "A20 ", 0
+m_mem   db "MEM ", 0
+m_krn   db "KRN ", 0
+m_shell db "SHL ", 0
+m_iso   db "ISO ", 0
+m_logo  db "LOG ", 0
+m_video db "VID", 0
 
 nome_boot      db "NUCLEO", 0
 nome_kernel    db "MAILOS.KRN", 0

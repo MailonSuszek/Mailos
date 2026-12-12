@@ -422,7 +422,7 @@ int pac_iniciar(void)
 
     char titulo[GRAF_TITULO_MAX];
     int x, y, largura, altura;
-    versao_nome(titulo, sizeof(titulo), "PACOTES");
+    texto_copiar(titulo, "PACOTES", sizeof(titulo));
     if (id > 0) texto_concatenar(titulo, " 2", sizeof(titulo));
     pac_geometria_inicial(id, &x, &y, &largura, &altura);
     pac.janela = janela_abrir(titulo, x, y, largura, altura);

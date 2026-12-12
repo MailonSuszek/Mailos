@@ -32,7 +32,8 @@ static const char mapa_shift[128] = {
 
 void teclado_iniciar(void)
 {
-    while (porta_ler_b(0x64) & 0x01) porta_ler_b(0x60);
+    for (u32 i = 0; i < 100000 && (porta_ler_b(0x64) & 0x01); i++)
+        (void)porta_ler_b(0x60);
     shift_esq = shift_dir = ctrl = alt = caps = extendido = 0;
 }
 
@@ -49,7 +50,8 @@ void teclado_desabilitar(void)
 void teclado_habilitar(void)
 {
     shift_esq = shift_dir = ctrl = alt = caps = extendido = 0;
-    while (porta_ler_b(0x64) & 0x01) porta_ler_b(0x60);
+    for (u32 i = 0; i < 100000 && (porta_ler_b(0x64) & 0x01); i++)
+        (void)porta_ler_b(0x60);
     {
         u8 mascara = porta_ler_b(0x21);
         porta_escrever_b(0x21, (u8)(mascara & (u8)~0x02));
@@ -70,6 +72,7 @@ void teclado_interrupcao(void)
 {
     u8 estado = porta_ler_b(0x64);
     if (!(estado & 0x01)) return;
+    if (estado & 0x20) return;         /* byte do mouse: deixa para a IRQ12 */
     u8 codigo = porta_ler_b(0x60);
 
     if (codigo == 0xE0) { extendido = 1; return; }
@@ -128,5 +131,14 @@ void teclado_interrupcao(void)
         }
     }
     eventos_tecla(!solto, identificador, caractere, teclado_modificadores());
+}
+
+/* Injeta uma tecla como se viesse do teclado fisico: entra na fila de
+ * caracteres do shell e na fila de eventos das janelas. Usado pelo teclado
+ * virtual (teclado.sapp) pela chamada SYS_TECLA_INJETAR. */
+void teclado_injetar(u32 codigo, int caractere, u32 modificadores)
+{
+    if (caractere) entrada_inserir((char)caractere);
+    eventos_tecla(1, codigo, caractere, modificadores);
 }
 

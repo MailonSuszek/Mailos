@@ -25,6 +25,7 @@
 #include "github.h"
 #include "video.h"
 #include "eventos.h"
+#include "teclado.h"
 #include "usuario.h"
 #include "operacao.h"
 
@@ -272,14 +273,26 @@ void syscall_despachar(registros_t *r)
             r->eax = (u32)usuario_heap_liberar((void *)r->ebx);
             break;
         case SYS_DESLIGAR:
-            energia_desligar();
+            energia_solicitar(MAILOS_ENERGIA_DESLIGAR);
             r->eax = 0;
             break;
         case SYS_REINICIAR:
-            /* se ha atualizacao baixada esperando, aplica agora: a sessao em
-             * uso continua normalmente ate o reinicio */
-            vfs_aplicar_pendente();
-            energia_reiniciar();
+            /* fica pendente: o shell mostra a mensagem no console (atras das
+             * janelas) e chama SYS_ENERGIA_EXECUTAR */
+            energia_solicitar(MAILOS_ENERGIA_REINICIAR);
+            r->eax = 0;
+            break;
+        case SYS_ENERGIA_PENDENTE:
+            r->eax = (u32)energia_pendente_acao();
+            break;
+        case SYS_ENERGIA_EXECUTAR:
+            energia_executar((int)r->ebx);
+            r->eax = 0;
+            break;
+        case SYS_TECLA_INJETAR:
+            /* teclado virtual: mesma rota do teclado fisico (fila do shell
+             * e fila de eventos das janelas) */
+            teclado_injetar((u32)r->ebx, (int)r->ecx, (u32)r->edx);
             r->eax = 0;
             break;
         case SYS_IPC_CRIAR: {

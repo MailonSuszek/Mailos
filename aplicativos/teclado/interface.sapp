@@ -1,0 +1,215 @@
+/* Mailos Beta v0.1 - Teclado virtual: interface
+ *
+ * Layout proporcional das teclas (o mesmo usado pelo clique) e desenho da
+ * janela: fundo, teclas com hover/pressionada/Shift ativo e rotulos com a
+ * fonte 5x7 embutida.
+ *
+ * Linhas 0..3: digitos e letras. Linha 4: Shift, espaco, apagar e Enter.
+ */
+#include "teclado.h"
+#include "janela.jan"
+#include "fonte5x7.h"
+
+#define COR_FUNDO       FER_RGB(238, 242, 248)
+#define COR_TECLA       FER_RGB(255, 255, 255)
+#define COR_TECLA_BORDA FER_RGB(198, 208, 222)
+#define COR_HOVER       FER_RGB(216, 230, 247)
+#define COR_HOVER_BORDA FER_RGB(52, 101, 164)
+#define COR_PRESSA      FER_RGB(180, 205, 235)
+#define COR_TEXTO       FER_RGB(43, 58, 85)
+#define COR_ESPECIAL    FER_RGB(240, 243, 247)
+#define COR_ATIVO       FER_RGB(216, 230, 247)
+#define COR_ATIVO_BORDA FER_RGB(52, 101, 164)
+
+#define TEC_MARGEM 10
+#define TEC_ESPACO 6
+#define TEC_ESCALA 2
+
+/* linhas de texto simples (cada caractere e uma tecla) */
+static const char *const tec_linhas[TEC_MAX_LINHAS - 1] = {
+    "1234567890",
+    "qwertyuiop",
+    "asdfghjkl",
+    "zxcvbnm,.",
+};
+
+/* ultima linha: teclas de acao */
+static const tec_tecla_t tec_especiais[] = {
+    { "MAIUSC", 0,    0x2A, TEC_ACAO_MAIUSCULA, 3 },
+    { "ESPACO", ' ',  0x39, TEC_ACAO_TEXTO,     6 },
+    { "APAGAR", '\b', 0x0E, TEC_ACAO_TEXTO,     3 },
+    { "ENTER",  '\n', 0x1C, TEC_ACAO_TEXTO,     3 },
+};
+
+/* tabela montada uma vez a partir das linhas de texto */
+static tec_tecla_t tec_tabela[TEC_MAX_LINHAS][TEC_MAX_TECLAS];
+static char tec_rotulos[TEC_MAX_LINHAS][TEC_MAX_TECLAS][2];
+static int tec_pronta;
+
+static int tec_comprimento(const char *texto)
+{
+    int n = 0;
+    if (!texto) return 0;
+    while (texto[n]) n++;
+    return n;
+}
+
+static void tec_montar(void)
+{
+    if (tec_pronta) return;
+    for (int linha = 0; linha < TEC_MAX_LINHAS - 1; linha++) {
+        const char *texto = tec_linhas[linha];
+        for (int i = 0; texto[i] && i < TEC_MAX_TECLAS; i++) {
+            char c = texto[i];
+            char visivel = (c >= 'a' && c <= 'z') ? (char)(c - 'a' + 'A') : c;
+            tec_rotulos[linha][i][0] = visivel;
+            tec_rotulos[linha][i][1] = 0;
+            tec_tabela[linha][i].rotulo = tec_rotulos[linha][i];
+            tec_tabela[linha][i].caractere = c;
+            tec_tabela[linha][i].codigo = 0;
+            tec_tabela[linha][i].acao = TEC_ACAO_TEXTO;
+            tec_tabela[linha][i].peso = 1;
+        }
+    }
+    for (int i = 0; i < 4; i++)
+        tec_tabela[TEC_MAX_LINHAS - 1][i] = tec_especiais[i];
+    tec_pronta = 1;
+}
+
+int tec_total_linhas(void)
+{
+    return TEC_MAX_LINHAS;
+}
+
+int tec_total_teclas(int linha)
+{
+    if (linha < 0 || linha >= TEC_MAX_LINHAS) return 0;
+    if (linha == TEC_MAX_LINHAS - 1) return 4;
+    return tec_comprimento(tec_linhas[linha]);
+}
+
+const tec_tecla_t *tec_tecla(int linha, int indice)
+{
+    tec_montar();
+    if (linha < 0 || linha >= TEC_MAX_LINHAS ||
+        indice < 0 || indice >= tec_total_teclas(linha))
+        return 0;
+    return &tec_tabela[linha][indice];
+}
+
+static int tec_altura_tecla(void)
+{
+    int altura = (teclado.altura - 2 * TEC_MARGEM -
+                  (TEC_MAX_LINHAS - 1) * TEC_ESPACO) / TEC_MAX_LINHAS;
+    if (altura < 10) altura = 10;
+    return altura;
+}
+
+/* Retangulo da tecla (coordenadas da area interna da janela). */
+void tec_retangulo(int linha, int indice, int *x, int *y, int *w, int *h)
+{
+    int total = tec_total_teclas(linha);
+    int pesos = 0;
+    int unidade;
+    int px = TEC_MARGEM;
+
+    for (int i = 0; i < total; i++) pesos += tec_tecla(linha, i)->peso;
+    unidade = pesos ? (teclado.largura - 2 * TEC_MARGEM -
+                       (total - 1) * TEC_ESPACO) / pesos : 0;
+    for (int i = 0; i < indice; i++)
+        px += unidade * tec_tecla(linha, i)->peso + TEC_ESPACO;
+    *x = px;
+    *y = TEC_MARGEM + linha * (tec_altura_tecla() + TEC_ESPACO);
+    *w = unidade * tec_tecla(linha, indice)->peso;
+    *h = tec_altura_tecla();
+}
+
+/* Tecla sob o ponto (x, y). Retorno: 1 achou (linha/indice preenchidos). */
+int tec_achar(int x, int y, int *linha, int *indice)
+{
+    for (int l = 0; l < TEC_MAX_LINHAS; l++) {
+        for (int i = 0; i < tec_total_teclas(l); i++) {
+            int tx, ty, tw, th;
+            tec_retangulo(l, i, &tx, &ty, &tw, &th);
+            if (x >= tx && x < tx + tw && y >= ty && y < ty + th) {
+                if (linha) *linha = l;
+                if (indice) *indice = i;
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+/* Largura do texto na fonte 5x7 (5 colunas + 1 de espaco por caractere). */
+static int tec_texto_largura(const char *texto, int escala)
+{
+    int n = tec_comprimento(texto);
+    return n ? n * 6 * escala - escala : 0;
+}
+
+static void tec_texto(fer_buffer_t *b, int x, int y, const char *texto,
+                      u32 cor, int escala)
+{
+    int cursor = x;
+    if (!texto) return;
+    for (const char *t = texto; *t; t++) {
+        const unsigned char *linhas = fonte5x7_glifo(*t);
+        if (linhas) {
+            for (int linha = 0; linha < 7; linha++)
+                for (int coluna = 0; coluna < 5; coluna++)
+                    if (linhas[linha] & (0x10 >> coluna))
+                        fer_ponto(b, cursor + coluna * escala,
+                                  y + linha * escala, cor);
+        }
+        cursor += 6 * escala;
+    }
+}
+
+void tec_desenhar(void)
+{
+    fer_buffer_t b;
+    if (janela_buffer(teclado.janela, &b) != 0) return;
+    fer_limpar(&b, COR_FUNDO);
+    for (int linha = 0; linha < TEC_MAX_LINHAS; linha++) {
+        for (int i = 0; i < tec_total_teclas(linha); i++) {
+            const tec_tecla_t *tecla = tec_tecla(linha, i);
+            int x, y, w, h;
+            int hover = teclado.hover_linha == linha &&
+                        teclado.hover_tecla == i;
+            int pressa = teclado.pressionada_linha == linha &&
+                         teclado.pressionada_tecla == i;
+            int ativo = tecla->acao == TEC_ACAO_MAIUSCULA &&
+                        teclado.maiuscula;
+            int especial = linha == TEC_MAX_LINHAS - 1;
+            u32 fundo;
+            u32 borda;
+            int escala = TEC_ESCALA;
+            int largura_texto;
+            int tx, ty;
+
+            tec_retangulo(linha, i, &x, &y, &w, &h);
+            if (pressa) fundo = COR_PRESSA;
+            else if (hover) fundo = COR_HOVER;
+            else if (ativo) fundo = COR_ATIVO;
+            else if (especial) fundo = COR_ESPECIAL;
+            else fundo = COR_TECLA;
+            borda = (hover || ativo) ? COR_HOVER_BORDA : COR_TECLA_BORDA;
+            fer_retangulo(&b, x, y, w, h, borda);
+            if (w > 2 && h > 2)
+                fer_retangulo(&b, x + 1, y + 1, w - 2, h - 2, fundo);
+
+            largura_texto = tec_texto_largura(tecla->rotulo, escala);
+            if (largura_texto > w - 8) {
+                escala = 1;
+                largura_texto = tec_texto_largura(tecla->rotulo, escala);
+            }
+            tx = x + (w - largura_texto) / 2;
+            ty = y + (h - 7 * escala) / 2;
+            if (tx < x + 2) tx = x + 2;
+            if (ty < y + 2) ty = y + 2;
+            tec_texto(&b, tx, ty, tecla->rotulo, COR_TEXTO, escala);
+        }
+    }
+    janela_atualizar(teclado.janela, 0, 0, teclado.largura, teclado.altura);
+}

@@ -1,0 +1,145 @@
+LICENÇA DE CÓDIGO DISPONÍVEL DO MAILOS
+Versão 1.0 — 11 de dezembro de 2026
+
+Copyright (c) 2026 Mailon Suszek. Todos os direitos reservados.
+
+Este projeto é disponibilizado sob uma licença de CÓDIGO DISPONÍVEL
+(source-available). Ele NÃO é software de código aberto (open source): o
+código-fonte é público para consulta, estudo e compilação, mas o Sistema não
+pode ser modificado nem redistribuído sem autorização expressa do Titular.
+
+RESUMO (não substitui os termos abaixo)
+  PODE: ver e estudar o código-fonte; compilar e executar o Sistema sem
+        modificações, para uso pessoal ou educacional; criar, compilar, usar
+        e distribuir seus próprios Aplicativos (.app).
+  NÃO PODE: modificar, adaptar ou criar obras derivadas do Sistema;
+            redistribuir o Sistema ou binários compilados sem autorização.
+
+1. DEFINIÇÕES
+
+1.1 "Sistema" significa o sistema operacional Mailos, em qualquer versão,
+    incluindo, sem limitação: código-fonte, cabeçalhos, scripts de compilação,
+    bootloader, kernel, bibliotecas, aplicativos de sistema (.sapp),
+    documentação, imagens, ícones, fontes, arquivos de mídia, imagens de ISO,
+    pacotes de atualização (.auto) e quaisquer binários compilados, bem como
+    qualquer parte ou combinação desses elementos.
+
+1.2 "Aplicativo" ou ".app" significa um programa independente desenvolvido
+    por você que utiliza as interfaces públicas do Sistema, não incorpora
+    código-fonte ou binários do Sistema e não modifica o Sistema.
+
+1.3 "Titular" significa Mailon Suszek, titular dos direitos autorais do
+    Sistema.
+
+1.4 "Uso Pessoal" significa uso por uma pessoa física, para fins próprios ou
+    educacionais, sem finalidade comercial. Uso comercial, institucional ou
+    por pessoa jurídica depende de autorização escrita do Titular.
+
+2. DIREITOS CONCEDIDOS
+
+2.1 Você pode acessar, ler e estudar o código-fonte do Sistema.
+
+2.2 Você pode compilar o Sistema, desde que o código-fonte utilizado seja
+    exatamente o disponibilizado pelo Titular, sem qualquer modificação,
+    adaptação ou acréscimo.
+
+2.3 Você pode executar o Sistema compilado, sem modificações, para Uso
+    Pessoal.
+
+2.4 Você pode criar, compilar, usar e distribuir Aplicativos (.app),
+    inclusive para fins comerciais, desde que os Aplicativos não incorporem
+    código-fonte ou binários do Sistema e não o modifiquem. Os Aplicativos
+    são de propriedade de seus respectivos autores, que podem licenciá-los
+    como desejarem.
+
+2.5 Você pode citar o nome "Mailos" para indicar compatibilidade do seu
+    Aplicativo com o Sistema, desde que a citação não sugira endosso,
+    patrocínio ou vínculo oficial sem autorização.
+
+3. RESTRIÇÕES
+
+3.1 É proibido modificar, adaptar, traduzir, alterar ou criar obras derivadas
+    do Sistema, no todo ou em parte, por qualquer meio.
+
+3.2 É proibido incorporar o Sistema, no todo ou em parte, em outro produto,
+    projeto ou obra, ou utilizá-lo como base para um produto derivado.
+
+3.3 É proibido distribuir, sublicenciar, vender, alugar, emprestar ou
+    disponibilizar o Sistema ou seus binários compilados, com ou sem
+    modificações, sem autorização prévia e por escrito do Titular.
+
+3.4 É proibido remover, ocultar ou alterar avisos de direitos autorais,
+    marcas, créditos ou identificações de versão do Sistema.
+
+3.5 É proibido utilizar o nome, o logotipo ou outros sinais distintivos do
+    Mailos para identificar produtos derivados, modificados ou não oficiais
+    sem autorização escrita do Titular.
+
+4. APLICATIVOS (.APP)
+
+4.1 É permitido usar os cabeçalhos e as interfaces públicas do Sistema para
+    compilar Aplicativos, na medida necessária para essa finalidade.
+
+4.2 Os Aplicativos não podem copiar, incorporar ou redistribuir partes
+    substanciais do código-fonte ou dos binários do Sistema, nem contornar as
+    restrições desta licença.
+
+4.3 O Titular não assume qualquer responsabilidade por Aplicativos de
+    terceiros, incluindo seu funcionamento, segurança ou licenciamento.
+
+5. DIREITOS AUTORAIS E RESERVA DE DIREITOS
+
+5.1 O Sistema é protegido pelas leis de direitos autorais e tratados
+    internacionais aplicáveis.
+
+5.2 Todos os direitos não concedidos expressamente nesta licença são
+    reservados ao Titular. A disponibilização pública do código-fonte não
+    implica renúncia, cessão ou transferência de direitos.
+
+6. ISENÇÃO DE GARANTIAS
+
+6.1 O SISTEMA É FORNECIDO "NO ESTADO EM QUE SE ENCONTRA" ("AS IS"), SEM
+    GARANTIAS DE QUALQUER ESPÉCIE, EXPRESSAS OU IMPLÍCITAS, INCLUINDO, SEM
+    LIMITAÇÃO, GARANTIAS DE COMERCIALIZAÇÃO, ADEQUAÇÃO A UM PROPÓSITO
+    ESPECÍFICO, TÍTULO E NÃO VIOLAÇÃO.
+
+6.2 O TITULAR NÃO GARANTE QUE O SISTEMA FUNCIONE SEM ERROS, SEM
+    INTERRUPÇÕES OU QUE SEJA COMPATÍVEL COM QUALQUER HARDWARE OU SOFTWARE.
+
+7. LIMITAÇÃO DE RESPONSABILIDADE
+
+7.1 EM NENHUMA HIPÓTESE O TITULAR SERÁ RESPONSÁVEL POR DANOS DIRETOS,
+    INDIRETOS, INCIDENTAIS, ESPECIAIS, CONSEQUENCIAIS OU PUNITIVOS,
+    INCLUINDO PERDA DE DADOS, LUCROS CESSANTES OU DANOS A EQUIPAMENTOS,
+    DECORRENTES DO USO OU DA IMPOSSIBILIDADE DE USO DO SISTEMA, AINDA QUE
+    AVISADO DA POSSIBILIDADE DE TAIS DANOS.
+
+8. VIGÊNCIA E RESCISÃO
+
+8.1 Esta licença é válida enquanto você cumprir seus termos.
+
+8.2 O descumprimento de qualquer disposição encerra automaticamente os
+    direitos concedidos, sem aviso prévio.
+
+8.3 Em caso de encerramento, você deve cessar imediatamente o uso do Sistema
+    e destruir todas as cópias em seu poder, exceto os Aplicativos de sua
+    autoria.
+
+9. DISPOSIÇÕES GERAIS
+
+9.1 A invalidade ou inaplicabilidade de qualquer disposição não afeta as
+    demais, que permanecem em pleno vigor.
+
+9.2 A tolerância do Titular quanto a qualquer violação não constitui renúncia
+    ao direito de exigir seu cumprimento posteriormente.
+
+9.3 Esta licença é o acordo integral entre você e o Titular quanto ao uso do
+    Sistema e substitui quaisquer entendimentos anteriores sobre o mesmo
+    objeto.
+
+9.4 Esta licença é regida pelas leis da República Federativa do Brasil.
+    Fica eleito o foro do domicílio do Titular para dirimir eventuais
+    controvérsias.
+
+Para solicitar autorização de uso comercial, redistribuição ou qualquer outro
+direito não concedido nesta licença, entre em contato com o Titular.

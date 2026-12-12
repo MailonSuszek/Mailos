@@ -65,8 +65,9 @@ static void ultra_confirmar(void)
     if (modo == ULTRA_MODO_FORMATAR) ultra_formatar_selecionado();
     else if (modo == ULTRA_MODO_INSTALAR) ultra_instalar_selecionado();
     else if (modo == ULTRA_MODO_REINICIAR) {
+        ultra_definir_mensagem("Reiniciando o Mailos...", 0);
+        ultra_desenhar();
         ultra_syscall(SYS_REINICIAR, 0, 0, 0);
-        ultra_definir_mensagem("Nao foi possivel reiniciar.", 1);
     }
     ultra.precisa_redesenhar = 1;
 }
@@ -247,7 +248,7 @@ int ultra_iniciar(void)
 
     char titulo[GRAF_TITULO_MAX];
     int x, y, largura, altura;
-    versao_nome(titulo, sizeof(titulo), "ULTRA");
+    texto_copiar(titulo, "ULTRA", sizeof(titulo));
     if (id > 0) texto_concatenar(titulo, " 2", sizeof(titulo));
     ultra_geometria_inicial(id, &x, &y, &largura, &altura);
     ultra.janela = janela_abrir(titulo, x, y, largura, altura);

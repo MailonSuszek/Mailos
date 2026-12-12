@@ -314,10 +314,10 @@ O Mailos possui um mecanismo próprio de atualização pela internet, integrado 
 Cada compilação gera um pacote no formato:
 
 ```text
-0_30_2026_a.auto
+0_31_2026_a.auto
 ```
 
-A construção (`0.30.2026`) vira `0_30_2026` (pontos trocados por `_`) e a letra avança a cada compilação (`_a`, `_b`, ..., `_z`, `_aa`...). Quando a construção muda, a letra recomeça em `_a`.
+A construção (`0.31.2026`) vira `0_31_2026` (pontos trocados por `_`) e a letra avança a cada compilação (`_a`, `_b`, ..., `_z`, `_aa`...). Quando a construção muda, a letra recomeça em `_a`.
 
 Os pacotes são publicados nos Releases do GitHub. Os três Releases mais recentes com pacotes `.auto` ficam disponíveis para consulta pelo sistema.
 
@@ -342,7 +342,7 @@ O Mailos está em desenvolvimento ativo. Sua estrutura inclui inicialização pr
 
 **Versão atual:** Beta v0.1
 
-**Construção:** 0.30.2026
+**Construção:** 0.31.2026
 
 ---
 

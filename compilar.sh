@@ -222,6 +222,7 @@ mkdir -p build build/pacote_tmp
     echo "  sapp/docs.sapp"
     echo "  sapp/pacote.sapp"
     echo "  sapp/tarefas.sapp"
+    echo "  sapp/teclado.sapp"
     echo "  docs/LEIAME.TXT"
     echo "  atualização/gere.atua"
     echo "  inicio/disco/inimin.disk"
@@ -267,6 +268,7 @@ Layout (cada arquivo separado, sem imagem de disquete dentro):
   sapp/docs.sapp           Docs (leitor/editor de texto .txt; salva na pasta do usuario)
   sapp/pacote.sapp         Pacotes (lista e instala os .app externos do GitHub)
   sapp/tarefas.sapp        Tarefas (gerenciador de tarefas: PID, estado, CPU e memoria)
+  sapp/teclado.sapp        Teclado virtual (TAB no shell abre; clique nas teclas)
   usr/imagem.img           cabecalho do decodificador de imagens MIMG
   usr/libimagem.img        decodificador de imagens MIMG compilado
   imagem/logo.img          logo do boot (exibida 3 s antes do shell)
@@ -430,6 +432,16 @@ for fonte in aplicativos/tarefas/*.sapp; do
         -x c -c "$fonte" -o "build/userspace/tar_${nome}.o"
 done
 
+echo "      gcc aplicativos/teclado/*.sapp (Teclado virtual)"
+for fonte in aplicativos/teclado/*.sapp; do
+    nome="$(basename "$fonte" .sapp)"
+    gcc -m32 -std=gnu11 -O2 -ffreestanding -fno-pie -fno-pic -fno-stack-protector \
+        -fno-builtin -fno-zero-initialized-in-bss -mno-sse -mno-mmx -mno-80387 \
+        -msoft-float -nostdlib \
+        -Isrc/include -Iaplicativos/teclado -I bibliotecas -I grafico \
+        -x c -c "$fonte" -o "build/userspace/tec_${nome}.o"
+done
+
 echo "      gcc atualização/gerenciador.c (espaco de usuario ring 3)"
 gcc -m32 -std=gnu11 -O2 -ffreestanding -fno-pie -fno-pic -fno-stack-protector \
     -fno-builtin -mno-sse -mno-mmx -mno-80387 -msoft-float -nostdlib \
@@ -525,11 +537,12 @@ ld -m elf_i386 -T src/userspace/shell.ld -o build/userspace/shell.elf \
     build/userspace/doc_docs.o build/userspace/doc_interface.o \
     build/userspace/pac_pacote.o build/userspace/pac_interface.o \
     build/userspace/tar_tarefas.o build/userspace/tar_interface.o \
+    build/userspace/tec_teclado.o build/userspace/tec_interface.o \
     build/libimagem.img build/libeventos.evt build/libfer.fer \
     build/libjanela.jan build/libtexto.str
 # shell.usr sem as secoes .app_*: cada app vira um executavel SEPARADO, so
 # com o seu proprio codigo (secoes e enderecos definidos em shell.ld)
-objcopy -R .app_arquivos -R .app_ultra -R .app_config -R .app_imagem -R .app_docs -R .app_pacote -R .app_tarefas -O binary \
+objcopy -R .app_arquivos -R .app_ultra -R .app_config -R .app_imagem -R .app_docs -R .app_pacote -R .app_tarefas -R .app_teclado -O binary \
     build/userspace/shell.elf build/shell.usr
 objcopy --only-section=.app_arquivos -O binary build/userspace/shell.elf build/arquivos.sapp
 objcopy --only-section=.app_ultra -O binary build/userspace/shell.elf build/ultra.sapp
@@ -538,6 +551,7 @@ objcopy --only-section=.app_imagem -O binary build/userspace/shell.elf build/ima
 objcopy --only-section=.app_docs -O binary build/userspace/shell.elf build/docs.sapp
 objcopy --only-section=.app_pacote -O binary build/userspace/shell.elf build/pacote.sapp
 objcopy --only-section=.app_tarefas -O binary build/userspace/shell.elf build/tarefas.sapp
+objcopy --only-section=.app_teclado -O binary build/userspace/shell.elf build/teclado.sapp
 
 echo "[2/6] Montando assembly..."
 for asm in src/boot/entrada.asm src/kernel/*.asm; do
@@ -578,6 +592,7 @@ cp build/imagem.sapp build/iso/sapp/imagem.sapp
 cp build/docs.sapp build/iso/sapp/docs.sapp
 cp build/pacote.sapp build/iso/sapp/pacote.sapp
 cp build/tarefas.sapp build/iso/sapp/tarefas.sapp
+cp build/teclado.sapp build/iso/sapp/teclado.sapp
 # na ISO: apenas a pasta atualização/ vazia, para passar ao disco - e ali que
 # o comando "atualizar" baixa do GitHub e instala os pacotes .auto
 mkdir -p build/iso/atualização

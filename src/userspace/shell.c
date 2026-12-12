@@ -24,6 +24,7 @@
 #include "api_apps.h"
 #include "pedido_apps.h"
 #include "entrada.h"
+#include "versao_util.h"
 
 typedef unsigned int u32;
 typedef unsigned char u8;
@@ -70,6 +71,9 @@ extern int  pac_abertos(void);
 extern int  tar_iniciar(void);
 extern void tar_bombear(void);
 extern int  tar_abertos(void);
+extern int  teclado_iniciar(void);
+extern void teclado_bombear(void);
+extern int  teclado_abertos(void);
 static int app_arquivos_carregado;
 static int app_ultra_carregado;
 static int app_config_carregado;
@@ -77,6 +81,7 @@ static int app_imagem_carregado;
 static int app_docs_carregado;
 static int app_pacote_carregado;
 static int app_tarefas_carregado;
+static int app_teclado_carregado;
 
 /* Aplicativos de sistema: cada um e um .sapp SEPARADO, carregado na sua
  * propria area reservada da imagem (ver src/userspace/shell.ld). O shell
@@ -85,9 +90,10 @@ static int app_tarefas_carregado;
  * o shell continua funcionando. O shell.usr nao leva as secoes .app_*.
  * Os executaveis (/sapp/arquivos.sapp, /sapp/ultra.sapp,
  * /sapp/configuracoes.sapp, /sapp/imagem.sapp, /sapp/docs.sapp,
- * /sapp/pacote.sapp e /sapp/tarefas.sapp) sao extraidos das secoes
- * .app_arquivos, .app_ultra, .app_config, .app_imagem, .app_docs,
- * .app_pacote e .app_tarefas: cada arquivo tem so o seu aplicativo. */
+ * /sapp/pacote.sapp, /sapp/tarefas.sapp e /sapp/teclado.sapp) sao
+ * extraidos das secoes .app_arquivos, .app_ultra, .app_config, .app_imagem,
+ * .app_docs, .app_pacote, .app_tarefas e .app_teclado: cada arquivo tem so
+ * o seu aplicativo. */
 #define APP_ARQUIVOS_ENDERECO 0x40F00000u
 #define APP_ULTRA_ENDERECO    0x40F20000u
 #define APP_CONFIG_ENDERECO   0x40F40000u
@@ -95,6 +101,7 @@ static int app_tarefas_carregado;
 #define APP_DOCS_ENDERECO   0x40F80000u
 #define APP_PACOTE_ENDERECO 0x40FA0000u
 #define APP_TAREFAS_ENDERECO 0x40FC0000u
+#define APP_TECLADO_ENDERECO 0x40FE0000u
 
 /* origem do boot (1 = ISO), guardada para os pedidos atendidos na ociosidade */
 static int shell_origem_iso;
@@ -266,6 +273,23 @@ static void comando_pac(int origem_iso);
 static void comando_tarefas(int origem_iso);
 static int shell_abrir_executavel(const char *caminho);
 
+/* Desligar/reiniciar pedido por um app (ou pelo shell): a mensagem vai para
+ * o console com as janelas escondidas e redesenhadas por cima, entao ela
+ * fica atras de qualquer janela aberta. */
+static void executar_energia_pendente(void)
+{
+    int acao = syscall(SYS_ENERGIA_PENDENTE, 0, 0, 0);
+    if (acao == MAILOS_ENERGIA_DESLIGAR) {
+        print("\nDesligando o Mailos...\n");
+        syscall(SYS_ENERGIA_EXECUTAR, MAILOS_ENERGIA_DESLIGAR, 0, 0);
+        print("Nao foi possivel desligar.\n");
+    } else if (acao == MAILOS_ENERGIA_REINICIAR) {
+        print("\nReiniciando o Mailos...\n");
+        syscall(SYS_ENERGIA_EXECUTAR, MAILOS_ENERGIA_REINICIAR, 0, 0);
+        print("Nao foi possivel reiniciar.\n");
+    }
+}
+
 static void bombear_apps(void)
 {
     /* pedido de outro app (ex.: duplo clique numa foto): carrega o
@@ -317,6 +341,11 @@ static void bombear_apps(void)
         tar_bombear();
         if (!tar_abertos()) app_tarefas_carregado = 0;
     }
+    if (app_teclado_carregado) {
+        teclado_bombear();
+        if (!teclado_abertos()) app_teclado_carregado = 0;
+    }
+    executar_energia_pendente();
 }
 
 static int ler_linha(char *buf, int max, const char *prompt)
@@ -338,6 +367,16 @@ static int ler_linha(char *buf, int max, const char *prompt)
             /* o teclado pertence a janela em foco: descarta a tecla (o shell
              * so volta a digitar quando o mouse clicar na area do console) */
             bombear_apps();
+            continue;
+        }
+        if (c == '\t') {
+            /* TAB abre o teclado virtual (sem comando): janela que nunca
+             * recebe o foco, entao as teclas clicadas continuam vindo para
+             * a linha do shell */
+            if (!app_teclado_carregado &&
+                garantir_app(shell_origem_iso, "teclado.sapp",
+                             APP_TECLADO_ENDERECO, &app_teclado_carregado))
+                teclado_iniciar();
             continue;
         }
         if (c == '\n' || c == '\r') {
@@ -519,6 +558,7 @@ static int app_externo_cabecalho(const char *caminho, cabecalho_app_t *saida)
     if (saida->magia != MAILOS_APP_MAGIA ||
         saida->versao != MAILOS_APP_VERSAO) return 0;
     saida->comando[sizeof(saida->comando) - 1] = 0;
+    saida->descricao[sizeof(saida->descricao) - 1] = 0;
     return saida->comando[0] != 0;
 }
 
@@ -704,39 +744,60 @@ static void comando_tarefas(int origem_iso)
 static void comando_desligar(void)
 {
     syscall(SYS_DESLIGAR, 0, 0, 0);
-    print("Nao foi possivel desligar.\n");
+    executar_energia_pendente();
 }
 
-/* Limpa a tela do console. Com janelas abertas, esconde antes e mostra depois
- * (mesmo motivo do print): o servidor grafico redesenha as janelas por cima. */
+/* Identificacao no topo do console: mesmo texto do titulo do nucleo
+ * (kmain), montado a partir de SYS_SOBRE - sem guardar numero fixo. */
+static void shell_titulo(void)
+{
+    info_sistema_t sistema;
+    char nome[32];
+    sistema.versao[0] = 0;
+    sistema.origem = 0;
+    syscall(SYS_SOBRE, (u32)&sistema, 0, 0);
+    sistema.versao[sizeof(sistema.versao) - 1] = 0;
+    versao_nome(nome, sizeof(nome), "nucleo");
+    console_escrever("Mailos Beta v");
+    console_escrever(sistema.versao);
+    console_escrever(" - ");
+    console_escrever(nome);
+    console_escrever("\n");
+}
+
+/* Limpa a tela do console, mantendo a identificacao do sistema no topo.
+ * Com janelas abertas, esconde antes e mostra depois (mesmo motivo do
+ * print): o servidor grafico redesenha as janelas por cima. */
 static void comando_limpar(void)
 {
     if (grafico_janelas_ativas > 0) {
         grafico_sincronizar(GRAF_PAUSAR);
         syscall(SYS_LIMPAR, 0, 0, 0);
+        shell_titulo();
         grafico_sincronizar(GRAF_RETOMAR);
     } else {
         syscall(SYS_LIMPAR, 0, 0, 0);
+        shell_titulo();
     }
 }
 
 static void comando_reiniciar(void)
 {
     syscall(SYS_REINICIAR, 0, 0, 0);
-    print("Nao foi possivel reiniciar.\n");
+    executar_energia_pendente();
 }
 
 static void comando_ajuda(int origem_iso)
 {
-    print("Comandos disponiveis:\n");
+    print("Comandos disponíveis:\n");
     if (origem_iso)
-        print("  ultra                   abre o Ultra: discos, formatar e instalar\n");
+        print("  ultra                   abre o Instalador ultra\n");
     else
         print("  ultra                   abre o Ultra: discos\n");
-    print("  arquivos                abre o Gerenciador de Arquivos\n");
-    print("  config                  abre as Configuracoes\n");
-    print("  pac                     abre o gerenciador de pacotes (.app do GitHub)\n");
     print("  tarefas                 abre o Gerenciador de Tarefas\n");
+    print("  arquivos                abre o Gerenciador de Arquivos\n");
+    print("  config                  abre as Configurações\n");
+    print("  pac                     abre o Gerenciador de Pacotes\n");
     print("  limpar                  limpa a tela\n");
     print("  desligar                desliga o computador\n");
     print("  reiniciar               reinicia o computador\n");
@@ -757,14 +818,16 @@ static void comando_ajuda(int origem_iso)
                          sizeof(caminho));
             if (!app_externo_cabecalho(caminho, &cabecalho)) continue;
             if (!mostrou) {
-                print("Aplicativos externos:\n");
+                print("\ncomandos externos:\n\n");
                 mostrou = 1;
             }
             print("  ");
             print(cabecalho.comando);
-            print("  (");
-            print(apps[i].nome);
-            print(")\n");
+            if (cabecalho.descricao[0]) {
+                print("   ");
+                print(cabecalho.descricao);
+            }
+            print("\n");
         }
     }
 }

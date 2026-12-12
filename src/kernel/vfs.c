@@ -1262,40 +1262,53 @@ int vfs_ultima_atualizacao(char *saida, u32 tamanho)
     return lido > 0;
 }
 
-/* Arquivos que o "instalar" copia da ISO para o disco. Cada arquivo do
- * sistema existe UMA vez so: separado na ISO. O kernel nao carrega copias
- * embutidas de outros arquivos - ele le da ISO montada em /iso. */
-static const char *const copiar_iso_disco[][2] = {
-    { "docs/LEIAME.TXT", "/docs/LEIAME.TXT" },
-    { "usr/mailos-12x24.fnt", "/fontes/mailos-12x24.fnt" },
-    { "usr/gfx.gfx", "/usr/gfx.gfx" },
-    { "usr/libgfx.gfx", "/usr/libgfx.gfx" },
-    { "usr/fer.fer", "/usr/fer.fer" },
-    { "usr/libfer.fer", "/usr/libfer.fer" },
-    { "usr/janela.jan", "/usr/janela.jan" },
-    { "usr/libjanela.jan", "/usr/libjanela.jan" },
-    { "usr/imagem.img", "/usr/imagem.img" },
-    { "usr/libimagem.img", "/usr/libimagem.img" },
-    { "usr/texto.str", "/usr/texto.str" },
-    { "usr/libtexto.str", "/usr/libtexto.str" },
-    { "usr/console.con", "/usr/console.con" },
-    { "usr/libconsole.con", "/usr/libconsole.con" },
-    { "usr/memoria.mem", "/usr/memoria.mem" },
-    { "usr/libmemoria.mem", "/usr/libmemoria.mem" },
-    { "usr/eventos.evt", "/usr/eventos.evt" },
-    { "usr/libeventos.evt", "/usr/libeventos.evt" },
-    { "imagem/logo.img", "/imagem/logo.img" },
-    { "sapp/arquivos.sapp", "/sapp/arquivos.sapp" },
-    { "sapp/ultra.sapp", "/sapp/ultra.sapp" },
-    { "sapp/configuracoes.sapp", "/sapp/configuracoes.sapp" },
-    { "sapp/imagem.sapp", "/sapp/imagem.sapp" },
-    { "sapp/docs.sapp", "/sapp/docs.sapp" },
-    /* copias dos bootloaders de disco: o "instalar" tambem os grava nos
-     * setores de boot; aqui ficam como arquivos visiveis em /disco (mesmo
-     * destino que o pacote de atualizacao usa) */
-    { "inicio/disco/inimin.disk", "/disco/inimin.disk" },
-    { "inicio/disco/inicio.disk", "/disco/inicio.disk" },
-};
+/* copia um arquivo da ISO montada (/iso) para o disco Ultra */
+static int instalar_da_iso(const char *origem_iso, const char *destino);
+
+/* Copia TODOS os arquivos de uma pasta da ISO para uma pasta do disco.
+ * Assim o instalador nunca fica desatualizado: qualquer app ou biblioteca
+ * novo que entra na ISO entra tambem no sistema instalado. desvio_nome /
+ * desvio_destino (opcional) mandam um arquivo para outro destino (ex.: a
+ * fonte do console fica em /fontes). Retorno: 1 ok, 0 erro. */
+static int instalar_pasta_da_iso(const char *pasta_iso, const char *pasta_disco,
+                                 const char *desvio_nome,
+                                 const char *desvio_destino)
+{
+    vfs_info_t entradas[32];
+    char caminho_lista[100];
+    char relativo[100];
+    char destino[100];
+    int total;
+
+    if (strlen(pasta_iso) + 6 >= sizeof(caminho_lista)) return 0;
+    strcpy(caminho_lista, "/iso/");
+    strcat(caminho_lista, pasta_iso);
+    total = vfs_listar_diretorio(caminho_lista, entradas, 32);
+    if (total < 0) return 0;
+    for (int i = 0; i < total; i++) {
+        if (entradas[i].tipo != VFS_TIPO_ARQUIVO) continue;
+        entradas[i].nome[sizeof(entradas[i].nome) - 1] = 0;
+        if (!entradas[i].nome[0]) continue;
+        if (strlen(pasta_iso) + 1 + strlen(entradas[i].nome) >= sizeof(relativo))
+            continue;
+        strcpy(relativo, pasta_iso);
+        strcat(relativo, "/");
+        strcat(relativo, entradas[i].nome);
+        if (desvio_nome && strcmp(entradas[i].nome, desvio_nome) == 0) {
+            if (strlen(desvio_destino) >= sizeof(destino)) continue;
+            strcpy(destino, desvio_destino);
+        } else {
+            if (strlen(pasta_disco) + 1 + strlen(entradas[i].nome) >=
+                sizeof(destino))
+                continue;
+            strcpy(destino, pasta_disco);
+            strcat(destino, "/");
+            strcat(destino, entradas[i].nome);
+        }
+        if (!instalar_da_iso(relativo, destino)) return 0;
+    }
+    return 1;
+}
 
 /* copia um arquivo da ISO montada (/iso) para o disco Ultra */
 static int instalar_da_iso(const char *origem_iso, const char *destino)
@@ -1403,9 +1416,16 @@ int vfs_instalar_sistema(const char *nome)
                           (const u8 *)nucleo_endereco, tamanho_nucleo)) return -2;
     if (!instalar_arquivo("/usr/shell.usr",
                           (const u8 *)shell_endereco, tamanho_shell)) return -2;
-    for (u32 i = 0; i < sizeof(copiar_iso_disco) / sizeof(copiar_iso_disco[0]); i++) {
-        if (!instalar_da_iso(copiar_iso_disco[i][0], copiar_iso_disco[i][1])) return -2;
-    }
+    /* pastas do sistema: copia tudo o que a ISO traz (a versao em uso) */
+    if (!instalar_pasta_da_iso("sapp", "/sapp", 0, 0)) return -2;
+    if (!instalar_pasta_da_iso("usr", "/usr", "mailos-12x24.fnt",
+                               "/fontes/mailos-12x24.fnt")) return -2;
+    if (!instalar_pasta_da_iso("imagem", "/imagem", 0, 0)) return -2;
+    if (!instalar_pasta_da_iso("docs", "/docs", 0, 0)) return -2;
+    /* copias dos bootloaders de disco: o "instalar" tambem os grava nos
+     * setores de boot; aqui ficam como arquivos visiveis em /disco (mesmo
+     * destino que o pacote de atualizacao usa) */
+    if (!instalar_pasta_da_iso("inicio/disco", "/disco", 0, 0)) return -2;
 
     vfs_sincronizar();
     return 0;

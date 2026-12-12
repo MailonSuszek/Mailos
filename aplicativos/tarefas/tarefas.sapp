@@ -196,7 +196,7 @@ int tar_iniciar(void)
 
     char titulo[GRAF_TITULO_MAX];
     int x, y, largura, altura;
-    versao_nome(titulo, sizeof(titulo), "TAREFAS");
+    texto_copiar(titulo, "TAREFAS", sizeof(titulo));
     if (id > 0) texto_concatenar(titulo, " 2", sizeof(titulo));
     tar_geometria_inicial(id, &x, &y, &largura, &altura);
     tar.janela = janela_abrir(titulo, x, y, largura, altura);

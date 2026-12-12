@@ -317,7 +317,7 @@ int docs_iniciar(const char *caminho)
                     texto_comeca_com(docs.caminho, "/iso/usuario/") ||
                     texto_comeca_com(docs.caminho, "/iso/tpra/");
 
-    versao_nome(titulo, sizeof(titulo), "DOCS");
+    texto_copiar(titulo, "DOCS", sizeof(titulo));
     texto_concatenar(titulo, " - ", sizeof(titulo));
     texto_concatenar(titulo, docs.nome, sizeof(titulo));
     if (id > 0) texto_concatenar(titulo, " 2", sizeof(titulo));

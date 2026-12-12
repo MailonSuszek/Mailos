@@ -134,6 +134,8 @@ typedef struct {
     int x, y;
     int largura, altura;
     char titulo[GRAF_TITULO_MAX];
+    /* 1 = janela do teclado virtual: nunca recebe o foco do teclado */
+    int sem_foco;
     /* fundo salvo da tela: so o servidor usa, entao fica no heap (o .bss da
      * imagem e reservado para o conteudo, que os apps escrevem direto) */
     u32 *fundo;
@@ -609,9 +611,10 @@ static void janela_trazer_frente(int indice)
 }
 
 /* Cria uma janela (geometria + titulo). `fantasma` = 1 nao conta no limite
- * das janelas normais (visualizador de imagens). Retorno: indice ou -1. */
+ * das janelas normais (visualizador de imagens); `sem_foco` = 1 nunca
+ * recebe o foco do teclado (teclado virtual). Retorno: indice ou -1. */
 static int janela_criar(int x, int y, int largura, int altura, const char *titulo,
-                        int fantasma)
+                        int fantasma, int sem_foco)
 {
     int indice = -1;
     int normais = 0;
@@ -646,6 +649,7 @@ static int janela_criar(int x, int y, int largura, int altura, const char *titul
     if (!j->fundo) return -1;
     j->ativa = 1;
     j->fantasma = fantasma;
+    j->sem_foco = sem_foco;
     j->largura = largura;
     j->altura = altura;
     j->x = limitar(x, 0, (int)modo.largura - largura);
@@ -665,13 +669,25 @@ static int janela_criar(int x, int y, int largura, int altura, const char *titul
     ordem[total_janelas++] = indice;
     grafico_janelas_ativas = total_janelas;
     grafico_cursor_visivel = total_janelas > 0;
-    grafico_foco_shell = 0;                  /* janela nova recebe o foco */
+    if (!sem_foco)
+        grafico_foco_shell = 0;              /* janela nova recebe o foco */
     janelas_superficies[indice].pixels = j->conteudo;
     janelas_superficies[indice].passo = JANELA_CONTEUDO_PASSO;
     janelas_superficies[indice].largura = janela_interna_largura(j);
     janelas_superficies[indice].altura = janela_interna_altura(j);
     janelas_superficies[indice].ativa = 1;   /* por ultimo: estado consistente */
     return indice;
+}
+
+/* Janela que recebe o teclado: a do topo que aceita foco (o teclado virtual
+ * nunca aceita). -1 = nenhuma (teclado vai para o shell). */
+static int janela_foco_teclado(void)
+{
+    for (int k = total_janelas - 1; k >= 0; k--) {
+        janela_t *j = &janelas[ordem[k]];
+        if (j->ativa && !j->sem_foco) return ordem[k];
+    }
+    return -1;
 }
 
 static void janela_encerrar(int indice)
@@ -694,7 +710,8 @@ static void janela_encerrar(int indice)
     }
     grafico_janelas_ativas = total_janelas;
     grafico_cursor_visivel = total_janelas > 0;
-    if (total_janelas == 0) grafico_foco_shell = 1;  /* sem janelas: shell */
+    /* sem janela que aceite teclado (sobrou so o teclado virtual): shell */
+    if (janela_foco_teclado() < 0) grafico_foco_shell = 1;
 }
 
 /* Devolve o indice da janela (slot) no ponto, do topo para a base. */
@@ -892,7 +909,8 @@ static void tratar_mouse(const evento_t *evento)
         if (indice >= 0) {
             janela_t *j = &janelas[indice];
             int ja_no_topo = (ordem[total_janelas - 1] == indice);
-            grafico_foco_shell = 0;         /* clique na janela: foco nela */
+            if (!j->sem_foco)
+                grafico_foco_shell = 0;     /* clique na janela: foco nela */
             if (!ja_no_topo) {
                 janelas_ocultar();
                 janela_trazer_frente(indice);
@@ -954,9 +972,10 @@ static void tratar_eventos(void)
             /* teclado: entrega a tecla ao app da janela do topo (setas,
              * Enter, Esc...). O shell esta dentro do app enquanto ele roda. */
             if (evento->tipo == EVENTO_TECLA_BAIXO) {
+                int alvo = janela_foco_teclado();
                 /* so entrega a janela quando ela tem o foco do teclado */
-                if (!pausado && total_janelas > 0 && !grafico_foco_shell)
-                    evento_enviar(ordem[total_janelas - 1], GRAF_EVENTO_TECLA,
+                if (!pausado && alvo >= 0 && !grafico_foco_shell)
+                    evento_enviar(alvo, GRAF_EVENTO_TECLA,
                                   0, 0, (int)evento->codigo,
                                   evento->caractere, evento->modificadores,
                                   evento->ticks);
@@ -1059,7 +1078,8 @@ void servidor_iniciar(void)
             } else if (tipo == GRAF_LIMPAR) {
                 superficies_limpar();
             } else if (tipo == GRAF_JANELA_ABRIR ||
-                       tipo == GRAF_JANELA_ABRIR_FANTASMA) {
+                       tipo == GRAF_JANELA_ABRIR_FANTASMA ||
+                       tipo == GRAF_JANELA_ABRIR_TECLADO) {
                 int x = 80 + total_janelas * 40;
                 int y = 60 + total_janelas * 40;
                 int largura = JANELA_PADRAO_LARGURA;
@@ -1089,7 +1109,9 @@ void servidor_iniciar(void)
                 janelas_ocultar();
                 grafico_ultima_janela = janela_criar(x, y, largura, altura,
                                                     titulo,
-                                                    tipo == GRAF_JANELA_ABRIR_FANTASMA);
+                                                    tipo == GRAF_JANELA_ABRIR_FANTASMA ||
+                                                    tipo == GRAF_JANELA_ABRIR_TECLADO,
+                                                    tipo == GRAF_JANELA_ABRIR_TECLADO);
                 janelas_mostrar();
                 cursor_redesenhar();
                 grafico_janelas_criadas++;

@@ -6,4 +6,8 @@
 
 void usb_iniciar(void);
 
+/* Processa o mouse USB (chamado pelo timer, em contexto de interrupcao). */
+void usb_processar(void);
+
+
 #endif

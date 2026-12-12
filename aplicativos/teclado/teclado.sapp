@@ -1,0 +1,227 @@
+/* Mailos Beta v0.1 - Teclado virtual: instancias, eventos e injecao
+ *
+ * Abre a janela do teclado (que nunca recebe o foco de teclado), trata os
+ * cliques/movimento do mouse e injeta cada tecla clicada no sistema pela
+ * chamada SYS_TECLA_INJETAR - a mesma rota do teclado fisico, entao o
+ * caractere entra na linha do shell ou o evento vai para a janela em foco.
+ *
+ * Modo cooperativo igual aos outros apps: cada passo carrega o estado da
+ * instancia no global "teclado", processa e guarda de volta.
+ */
+#include "teclado.h"
+#include "grafico_protocolo.h"
+#include "janela.jan"
+
+tec_estado_t teclado;
+
+typedef struct {
+    int usado;
+    int janela;
+    int fila_total;
+    grafico_evento_t fila[TEC_FILA_EVENTOS];
+    tec_estado_t estado;
+} tec_instancia_t;
+
+static tec_instancia_t instancias[TEC_MAX_INSTANCIAS];
+
+/* copia por bytes (o espaco de usuario freestanding nao tem memcpy) */
+static void tec_bytes_copiar(void *destino, const void *origem, unsigned int n)
+{
+    unsigned char *d = (unsigned char *)destino;
+    const unsigned char *o = (const unsigned char *)origem;
+    while (n--) *d++ = *o++;
+}
+
+static void tec_zerar(void *destino, unsigned int n)
+{
+    unsigned char *d = (unsigned char *)destino;
+    while (n--) *d++ = 0;
+}
+
+static void tec_usar(int id)
+{
+    tec_bytes_copiar(&teclado, &instancias[id].estado, sizeof(teclado));
+}
+
+static void tec_guardar(int id)
+{
+    tec_bytes_copiar(&instancias[id].estado, &teclado, sizeof(teclado));
+}
+
+/* Descarta os eventos ainda na fila da janela que acabou de fechar. */
+static void tec_descartar_eventos(int janela)
+{
+    grafico_evento_t descarte;
+    while (janela_evento_janela(janela, &descarte)) { }
+}
+
+/* Geometria inicial: teclado largo e baixo, na parte de baixo da tela. */
+static void tec_geometria_inicial(int id, int *x, int *y,
+                                  int *largura, int *altura)
+{
+    int tela_largura = 1024;
+    int tela_altura = 768;
+    fer_modo_t modo;
+    if (fer_iniciar(&modo) && modo.largura && modo.altura) {
+        tela_largura = (int)modo.largura;
+        tela_altura = (int)modo.altura;
+    }
+
+    int l = tela_largura - 200;
+    int a = 280;
+    if (l > 640) l = 640;
+    if (l < 320) l = 320;
+    *largura = l;
+    *altura = a;
+    *x = (tela_largura - l) / 2 + id * 24;
+    *y = tela_altura - a - 40 + id * 24;
+    if (*y < 0) *y = 0;
+}
+
+/* Injeta a tecla clicada: Shift deixa as letras maiusculas; as teclas de
+ * acao (Shift) so mudam o estado do teclado. */
+static void tec_acionar(int linha, int indice)
+{
+    const tec_tecla_t *tecla = tec_tecla(linha, indice);
+    int caractere;
+    if (!tecla) return;
+    if (tecla->acao == TEC_ACAO_MAIUSCULA) {
+        teclado.maiuscula = !teclado.maiuscula;
+        teclado.precisa_redesenhar = 1;
+        return;
+    }
+    caractere = tecla->caractere;
+    if (caractere >= 'a' && caractere <= 'z' && teclado.maiuscula)
+        caractere = caractere - 'a' + 'A';
+    teclado_syscall(SYS_TECLA_INJETAR, tecla->codigo, (u32)caractere, 0);
+}
+
+/* Processa um evento da fila da instancia. */
+static void tec_evento(const grafico_evento_t *evento)
+{
+    int linha, indice;
+    int achou;
+
+    if (evento->tipo == GRAF_EVENTO_MOVER) {
+        achou = tec_achar(evento->x, evento->y, &linha, &indice);
+        if ((achou ? linha : -1) != teclado.hover_linha ||
+            (achou ? indice : -1) != teclado.hover_tecla) {
+            teclado.hover_linha = achou ? linha : -1;
+            teclado.hover_tecla = achou ? indice : -1;
+            teclado.precisa_redesenhar = 1;
+        }
+    } else if (evento->tipo == GRAF_EVENTO_BOTAO_BAIXO) {
+        if (tec_achar(evento->x, evento->y, &linha, &indice)) {
+            teclado.pressionada_linha = linha;
+            teclado.pressionada_tecla = indice;
+            teclado.precisa_redesenhar = 1;
+        }
+    } else if (evento->tipo == GRAF_EVENTO_BOTAO_CIMA) {
+        if (teclado.pressionada_linha >= 0 &&
+            tec_achar(evento->x, evento->y, &linha, &indice) &&
+            linha == teclado.pressionada_linha &&
+            indice == teclado.pressionada_tecla)
+            tec_acionar(linha, indice);
+        teclado.pressionada_linha = -1;
+        teclado.pressionada_tecla = -1;
+        teclado.precisa_redesenhar = 1;
+    }
+}
+
+/* Um passo da instancia: processa os eventos, acompanha o tamanho da area
+ * interna e redesenha quando algo mudou. Nao bloqueia. */
+static void tec_passo(int id)
+{
+    tec_usar(id);
+
+    if (!janela_ativa(teclado.janela)) {
+        tec_descartar_eventos(teclado.janela);
+        instancias[id].usado = 0;
+        return;
+    }
+
+    {
+        janela_superficie_t superficie;
+        if (janela_superficie(teclado.janela, &superficie) == 0 &&
+            (superficie.largura != teclado.largura ||
+             superficie.altura != teclado.altura)) {
+            teclado.largura = superficie.largura;
+            teclado.altura = superficie.altura;
+            teclado.precisa_redesenhar = 1;
+        }
+    }
+
+    while (instancias[id].fila_total > 0) {
+        grafico_evento_t evento = instancias[id].fila[0];
+        for (int k = 1; k < instancias[id].fila_total; k++)
+            instancias[id].fila[k - 1] = instancias[id].fila[k];
+        instancias[id].fila_total--;
+        tec_evento(&evento);
+    }
+
+    if (teclado.precisa_redesenhar) {
+        tec_desenhar();
+        teclado.precisa_redesenhar = 0;
+    }
+    tec_guardar(id);
+}
+
+/* Abre o teclado virtual (uma janela). Retorno: id da instancia ou -1. */
+int teclado_iniciar(void)
+{
+    int id = -1;
+    char titulo[GRAF_TITULO_MAX];
+    int x, y, largura, altura;
+    static const char nome[] = "TECLADO";
+
+    for (int i = 0; i < TEC_MAX_INSTANCIAS; i++)
+        if (!instancias[i].usado) { id = i; break; }
+    if (id < 0) return -1;
+
+    tec_zerar(&teclado, sizeof(teclado));
+    teclado.hover_linha = teclado.hover_tecla = -1;
+    teclado.pressionada_linha = teclado.pressionada_tecla = -1;
+
+    {
+        int i = 0;
+        for (; i < GRAF_TITULO_MAX - 1 && nome[i]; i++)
+            titulo[i] = nome[i];
+        titulo[i] = 0;
+    }
+    tec_geometria_inicial(id, &x, &y, &largura, &altura);
+    teclado.janela = janela_abrir_teclado(titulo, x, y, largura, altura);
+    if (teclado.janela < 0) return -1;
+    teclado.largura = largura;
+    teclado.altura = altura;
+    teclado.precisa_redesenhar = 1;
+
+    instancias[id].usado = 1;
+    instancias[id].janela = teclado.janela;
+    instancias[id].fila_total = 0;
+    tec_guardar(id);
+    return id;
+}
+
+/* Um passo de cada instancia aberta (chamado pelo shell). */
+void teclado_bombear(void)
+{
+    for (int i = 0; i < TEC_MAX_INSTANCIAS; i++) {
+        grafico_evento_t evento;
+        if (!instancias[i].usado) continue;
+        while (instancias[i].fila_total < TEC_FILA_EVENTOS &&
+               janela_evento_janela(instancias[i].janela, &evento)) {
+            tec_bytes_copiar(&instancias[i].fila[instancias[i].fila_total++],
+                             &evento, sizeof(evento));
+        }
+        tec_passo(i);
+    }
+}
+
+/* Quantas instancias do teclado estao abertas. */
+int teclado_abertos(void)
+{
+    int total = 0;
+    for (int i = 0; i < TEC_MAX_INSTANCIAS; i++)
+        if (instancias[i].usado) total++;
+    return total;
+}

@@ -121,8 +121,9 @@ static void cfg_confirmar_dialogo(void)
         cfg_desenhar();   /* mostra o aviso antes da chamada demorada */
         cfg_atualizar_aplicar();
     } else if (dialogo == CFG_DIALOGO_REINICIAR) {
+        cfg_definir_mensagem("Reiniciando o Mailos...", 0);
+        cfg_desenhar();
         cfg_syscall(SYS_REINICIAR, 0, 0, 0);
-        cfg_definir_mensagem("Não foi possível reiniciar.", 1);
     }
     cfg.precisa_redesenhar = 1;
 }
@@ -361,7 +362,7 @@ int cfg_iniciar(void)
 
     char titulo[GRAF_TITULO_MAX];
     int x, y, largura, altura;
-    versao_nome(titulo, sizeof(titulo), "CONFIGURACOES");
+    texto_copiar(titulo, "CONFIGURACOES", sizeof(titulo));
     if (id > 0) texto_concatenar(titulo, " 2", sizeof(titulo));
     cfg_geometria_inicial(id, &x, &y, &largura, &altura);
     cfg.janela = janela_abrir(titulo, x, y, largura, altura);

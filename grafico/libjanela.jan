@@ -80,6 +80,13 @@ int janela_abrir_fantasma(const char *titulo, int x, int y, int largura,
     return jan_abrir(titulo, x, y, largura, altura, GRAF_JANELA_ABRIR_FANTASMA);
 }
 
+/* Janela do teclado virtual: nunca recebe o foco do teclado. */
+int janela_abrir_teclado(const char *titulo, int x, int y, int largura,
+                         int altura)
+{
+    return jan_abrir(titulo, x, y, largura, altura, GRAF_JANELA_ABRIR_TECLADO);
+}
+
 int janela_fechar(int janela)
 {
     mensagem_ipc_t mensagem;

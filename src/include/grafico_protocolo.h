@@ -23,6 +23,9 @@
 #define GRAF_CONTEUDO_ATUALIZAR 8
 #define GRAF_JANELA_FECHAR     9
 #define GRAF_JANELA_ABRIR_FANTASMA 10
+/* janela do teclado virtual: aparece na pilha mas NUNCA recebe o foco do
+ * teclado - as teclas injetadas continuam indo para a janela em foco/shell */
+#define GRAF_JANELA_ABRIR_TECLADO  11
 
 /* dados da mensagem GRAF_SUPERFICIE */
 typedef struct {

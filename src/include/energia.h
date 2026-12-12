@@ -7,5 +7,8 @@
 void energia_iniciar(void);
 void energia_desligar(void);
 void energia_reiniciar(void);
+void energia_solicitar(int acao);
+int  energia_pendente_acao(void);
+void energia_executar(int acao);
 
 #endif

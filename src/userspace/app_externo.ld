@@ -7,7 +7,8 @@
  * secao .app_pacote do shell.ld.
  *
  * O comeco do binario e o cabecalho_app_t (mailos_abi.h): magia, versao,
- * comando e entrada. O shell le o cabecalho para saber o que executar.
+ * comando, descricao e entrada. O shell le o cabecalho para saber o que
+ * executar e o que mostrar em "ajuda".
  */
 OUTPUT_FORMAT(elf32-i386)
 ENTRY(_start)
